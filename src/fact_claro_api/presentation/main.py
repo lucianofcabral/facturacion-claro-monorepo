@@ -1,0 +1,36 @@
+"""Fábrica de la aplicación FastAPI.
+
+Arma la app, registra CORS, el mapeo de excepciones de dominio a HTTP y los
+routers de la capa de presentación. No importa la UI (no existe): el core
+(`domain` / `application` / `infrastructure`) no conoce HTTP.
+"""
+
+from fastapi import FastAPI
+from fastapi.middleware.cors import CORSMiddleware
+
+from fact_claro_api.presentation.errors import register_exception_handlers
+from fact_claro_api.presentation.routers import auth, ciclos, facturas
+
+
+def create_app() -> FastAPI:
+    app = FastAPI(title="Fact Claro API", version="0.1.0")
+
+    app.add_middleware(
+        CORSMiddleware,
+        allow_origins=["*"],
+        allow_credentials=False,
+        allow_methods=["*"],
+        allow_headers=["*"],
+    )
+
+    register_exception_handlers(app)
+
+    app.include_router(auth.router)
+    app.include_router(ciclos.router)
+    app.include_router(facturas.router)
+
+    @app.get("/health", tags=["health"])
+    def health() -> dict:
+        return {"status": "ok"}
+
+    return app
