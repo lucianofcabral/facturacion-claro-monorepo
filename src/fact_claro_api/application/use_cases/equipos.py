@@ -1,0 +1,298 @@
+from decimal import Decimal
+
+from fact_claro_api.domain.domain_enums import CondicionEnum
+from fact_claro_api.domain.dto.create import CuotaEquipoCreate, EquipoCreate
+from fact_claro_api.domain.dto.edit import CuotaEquipoEdit, EquipoEdit
+from fact_claro_api.domain.entities import CicloEntity, CuotaEquipoEntity, EquipoEntity
+from fact_claro_api.domain.exceptions import (
+    CicloNoEncontradoError,
+    CuotaEquipoCondicionInvalidaError,
+    CuotaEquipoNoEncontradaError,
+    CuotaEquipoYaExistenError,
+    EquipoCondicionInvalidaError,
+    EquipoIncompletoParaCuotasError,
+    EquipoNoEncontradoError,
+)
+from fact_claro_api.domain.ports.uow import UnitOfWorkPort
+
+
+class NuevoEquipoUseCase:
+    def __init__(self, uow: UnitOfWorkPort):
+        self.uow: UnitOfWorkPort = uow
+
+    def execute(
+        self,
+        equipo_nuevo: EquipoCreate,
+    ) -> EquipoEntity:
+        # Alta de un equipo recién detectado: solo linea_id + aniomes_primera_cuota.
+        # Las cuotas (cant_cuotas, aniomes_ultima_cuota) se generan después,
+        # en CrearCuotasUseCase, cuando se conocen los montos a cuotificar.
+        with self.uow as uow:
+            if equipo_nuevo.condicion == CondicionEnum.EMPLEADOS_SOLO_EXCEDENTES:
+                raise EquipoCondicionInvalidaError(
+                    condicion=equipo_nuevo.condicion.value
+                )
+            eq_e: EquipoEntity = uow.equipos.add(equipo_nuevo)
+            uow.commit()
+            return eq_e
+
+
+class ListarEquiposUseCase:
+    def __init__(self, uow: UnitOfWorkPort):
+        self.uow: UnitOfWorkPort = uow
+
+    def execute(self) -> list[EquipoEntity]:
+        with self.uow as uow:
+            return uow.equipos.get_equipos()
+
+
+class EditarEquipoUseCase:
+    def __init__(self, uow: UnitOfWorkPort):
+        self.uow: UnitOfWorkPort = uow
+
+    def execute(self, equipo_edit: EquipoEdit) -> EquipoEntity:
+        with self.uow as uow:
+            if equipo_edit.condicion == CondicionEnum.EMPLEADOS_SOLO_EXCEDENTES:
+                raise EquipoCondicionInvalidaError(
+                    condicion=equipo_edit.condicion.value
+                )
+            eq_e: EquipoEntity = uow.equipos.update(equipo_edit)
+            uow.commit()
+            return eq_e
+
+
+class ListarCuotasEquipoUseCase:
+    def __init__(self, uow: UnitOfWorkPort):
+        self.uow: UnitOfWorkPort = uow
+
+    def execute(self, equipo_id: int) -> list[CuotaEquipoEntity]:
+        with self.uow as uow:
+            return uow.cuota_equipos.get_cuotas(equipo_id=equipo_id)
+
+
+class CrearCuotasUseCase:
+    def __init__(self, uow: UnitOfWorkPort):
+        self.uow: UnitOfWorkPort = uow
+
+    def execute(
+        self,
+        equipo_id: int,
+        cant_cuotas: int,
+        monto_cuota_bruto: float,
+        monto_cuota_neto: float,
+        monto_cuota_impuestos: float,
+    ) -> EquipoEntity | None:
+
+        with self.uow as uow:
+            hay_cuotas = uow.cuota_equipos.get_cuotas(equipo_id=equipo_id)
+            if hay_cuotas:
+                raise CuotaEquipoYaExistenError(equipo_id)
+
+            equipo: EquipoEntity | None = uow.equipos.get_x_id(equipo_id)
+            if not equipo:
+                raise EquipoNoEncontradoError(equipo_id)
+
+            if equipo.cobranza is None or equipo.condicion is None:
+                raise EquipoIncompletoParaCuotasError(
+                    equipo_id, "falta cobranza o condición"
+                )
+
+            if equipo.condicion == CondicionEnum.EMPLEADOS_SOLO_EXCEDENTES:
+                raise CuotaEquipoCondicionInvalidaError(
+                    equipo_id=equipo_id, condicion=equipo.condicion.value
+                )
+
+            # Crear las cuotas
+            a, m = divmod(equipo.aniomes_primera_cuota, 100)
+            for i in range(cant_cuotas):
+                aniomes_cuota = uow.ciclos.get_amhasta(anio=a, mes=m, n=i)
+                a_c, m_c = divmod(aniomes_cuota, 100)
+                ciclo = uow.ciclos.get_x_keys(anio=a_c, mes=m_c)
+                if ciclo is None:
+                    raise ValueError(
+                        f"No existe ciclo para aniomes_cuota={aniomes_cuota}"
+                    )
+                cuota = CuotaEquipoCreate(
+                    equipo_id=equipo_id,
+                    ciclo_id=ciclo.id,
+                    cobranza_id=equipo.cobranza.id,
+                    condicion=equipo.condicion,
+                    nro_cuota=i + 1,
+                    monto_cuota_bruto=monto_cuota_bruto,
+                    monto_cuota_neto=monto_cuota_neto,
+                    monto_cuota_impuestos=monto_cuota_impuestos,
+                )
+                uow.cuota_equipos.add(cuota)
+
+            aniomes_ultima_cuota = uow.ciclos.get_amhasta(
+                anio=a, mes=m, n=cant_cuotas - 1
+            )
+            uow.equipos.update(
+                EquipoEdit(
+                    id=equipo_id,
+                    descripcion=equipo.descripcion,
+                    cant_cuotas=cant_cuotas,
+                    aniomes_ultima_cuota=aniomes_ultima_cuota,
+                )
+            )
+            uow.commit()
+            return uow.equipos.get_x_id(equipo_id)
+
+
+def _aniomes(ciclo: CicloEntity) -> int:
+    """Normaliza el ciclo a AAAAMM (evita depender de `anio_mes` opcional)."""
+    return ciclo.anio * 100 + ciclo.mes
+
+
+def _sincronizar_agregados(uow: UnitOfWorkPort, equipo_id: int) -> None:
+    """Recomputa `cant_cuotas` y `aniomes_ultima_cuota` desde las cuotas reales.
+
+    Un equipo sin cuotas vuelve a los centinelas `None`/`None`, igual que un
+    equipo recién dado de alta.
+    """
+    equipo = uow.equipos.get_x_id(equipo_id)
+    if equipo is None:
+        raise EquipoNoEncontradoError(equipo_id)
+    cuotas = uow.cuota_equipos.get_cuotas(equipo_id=equipo_id)
+    cant_cuotas = len(cuotas) if cuotas else None
+    aniomes_ultima_cuota = max(_aniomes(c.ciclo) for c in cuotas) if cuotas else None
+    uow.equipos.update(
+        EquipoEdit(
+            id=equipo_id,
+            descripcion=equipo.descripcion,
+            cant_cuotas=cant_cuotas,
+            aniomes_ultima_cuota=aniomes_ultima_cuota,
+        )
+    )
+
+
+class EditarCuotaEquipoUseCase:
+    """CE-1: actualiza los montos de una cuota sin mover su PK."""
+
+    def __init__(self, uow: UnitOfWorkPort):
+        self.uow: UnitOfWorkPort = uow
+
+    def execute(self, cuota_edit: CuotaEquipoEdit) -> CuotaEquipoEntity:
+        with self.uow as uow:
+            actual = uow.cuota_equipos.get_x_id(
+                cuota_edit.equipo_id, cuota_edit.ciclo_id
+            )
+            if actual is None:
+                raise CuotaEquipoNoEncontradaError(
+                    cuota_edit.equipo_id, cuota_edit.ciclo_id
+                )
+            # El nro_cuota persistido manda: el formulario de edición no lo toca.
+            cuota_edit = cuota_edit.model_copy(update={"nro_cuota": actual.nro_cuota})
+            resultado = uow.cuota_equipos.update(cuota_edit)
+            _sincronizar_agregados(uow, cuota_edit.equipo_id)
+            uow.commit()
+            return resultado
+
+
+class AgregarCuotaEquipoUseCase:
+    """CE-2: agrega una cuota y mantiene `nro_cuota` contiguo 1..N.
+
+    La condición y la cobranza se derivan del equipo (nunca de input del
+    usuario); se rechaza explícitamente la condición ESE.
+    """
+
+    def __init__(self, uow: UnitOfWorkPort):
+        self.uow: UnitOfWorkPort = uow
+
+    def execute(
+        self,
+        equipo_id: int,
+        ciclo_id: int,
+        monto_cuota_neto: float | Decimal,
+        monto_cuota_impuestos: float | Decimal,
+        monto_cuota_bruto: float | Decimal,
+    ) -> CuotaEquipoEntity:
+        montos = (monto_cuota_neto, monto_cuota_impuestos, monto_cuota_bruto)
+        with self.uow as uow:
+            equipo = uow.equipos.get_x_id(equipo_id)
+            if equipo is None:
+                raise EquipoNoEncontradoError(equipo_id)
+
+            ciclo = uow.ciclos.get_x_id(ciclo_id)
+            if ciclo is None:
+                # Sólo se conoce el ciclo_id: sentinela documentado (mismo
+                # criterio que sql_ciclo_repo.update).
+                raise CicloNoEncontradoError(0, 0)
+
+            if uow.cuota_equipos.exists(equipo_id, ciclo_id):
+                raise CuotaEquipoYaExistenError(equipo_id)
+
+            if any(monto < 0 for monto in montos):
+                raise ValueError("Los montos de la cuota no pueden ser negativos")
+
+            if equipo.cobranza is None or equipo.condicion is None:
+                raise EquipoIncompletoParaCuotasError(
+                    equipo_id, "falta cobranza o condición"
+                )
+
+            if equipo.condicion == CondicionEnum.EMPLEADOS_SOLO_EXCEDENTES:
+                raise CuotaEquipoCondicionInvalidaError(
+                    equipo_id=equipo_id, condicion=equipo.condicion.value
+                )
+
+            cuotas = uow.cuota_equipos.get_cuotas(equipo_id=equipo_id)
+            target = 1 + sum(
+                1 for cuota in cuotas if _aniomes(cuota.ciclo) < _aniomes(ciclo)
+            )
+            # Renumerar DESCENDENTE para no colisionar el nro que se libera.
+            for cuota in sorted(cuotas, key=lambda c: c.nro_cuota, reverse=True):
+                if cuota.nro_cuota >= target:
+                    uow.cuota_equipos.update(
+                        CuotaEquipoEdit(
+                            equipo_id=equipo_id,
+                            ciclo_id=cuota.ciclo.id,
+                            nro_cuota=cuota.nro_cuota + 1,
+                        )
+                    )
+
+            resultado = uow.cuota_equipos.add(
+                CuotaEquipoCreate(
+                    equipo_id=equipo_id,
+                    ciclo_id=ciclo_id,
+                    cobranza_id=equipo.cobranza.id,
+                    condicion=equipo.condicion,
+                    nro_cuota=target,
+                    monto_cuota_neto=monto_cuota_neto,
+                    monto_cuota_impuestos=monto_cuota_impuestos,
+                    monto_cuota_bruto=monto_cuota_bruto,
+                )
+            )
+            _sincronizar_agregados(uow, equipo_id)
+            uow.commit()
+            return resultado
+
+
+class EliminarCuotaEquipoUseCase:
+    """CE-3: elimina la cuota de `(equipo_id, ciclo_id)` y renumera 1..N."""
+
+    def __init__(self, uow: UnitOfWorkPort):
+        self.uow: UnitOfWorkPort = uow
+
+    def execute(self, equipo_id: int, ciclo_id: int) -> None:
+        with self.uow as uow:
+            cuota = uow.cuota_equipos.get_x_id(equipo_id, ciclo_id)
+            if cuota is None:
+                raise CuotaEquipoNoEncontradaError(equipo_id, ciclo_id)
+
+            nro_eliminado = cuota.nro_cuota
+            uow.cuota_equipos.delete_x_id(equipo_id, ciclo_id)
+
+            restantes = uow.cuota_equipos.get_cuotas(equipo_id=equipo_id)
+            # Renumerar ASCENDENTE: cada hueco se cierra desde abajo.
+            for restante in sorted(restantes, key=lambda c: c.nro_cuota):
+                if restante.nro_cuota > nro_eliminado:
+                    uow.cuota_equipos.update(
+                        CuotaEquipoEdit(
+                            equipo_id=equipo_id,
+                            ciclo_id=restante.ciclo.id,
+                            nro_cuota=restante.nro_cuota - 1,
+                        )
+                    )
+
+            _sincronizar_agregados(uow, equipo_id)
+            uow.commit()
