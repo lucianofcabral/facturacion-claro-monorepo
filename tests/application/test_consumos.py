@@ -1,0 +1,233 @@
+"""Tests de application/use_cases/consumos.py con FakeUnitOfWork (sin Postgres)."""
+
+import pytest
+
+from fact_claro_api.application.use_cases.consumos import (
+    AsociarConsumoAEquipo,
+    AsociarConsumosAEquipos,
+    ListarConsumosParaAsociar,
+)
+from fact_claro_api.domain.domain_enums import TipoFacturaEnum
+from fact_claro_api.domain.dto.create import EquipoCreate, LineaCreate
+from fact_claro_api.domain.entities import (
+    CicloEntity,
+    ConceptoEntity,
+    ConsumoLineaEntity,
+    FacturaEntity,
+    LineaEntity,
+)
+from fact_claro_api.domain.exceptions import (
+    ConsumoLineaNoEncontradoError,
+    DomainError,
+    EquipoNoEncontradoError,
+)
+from tests.application.fakes import FakeUnitOfWork
+
+
+@pytest.fixture
+def uow():
+    return FakeUnitOfWork()
+
+
+def _crear_linea(uow: FakeUnitOfWork, nro_linea: str = "1122334455") -> LineaEntity:
+    return uow.lineas.add(LineaCreate(nro_linea=nro_linea))
+
+
+def _crear_equipo(
+    uow: FakeUnitOfWork, linea: LineaEntity, *, id_serie: int = 1
+) -> LineaEntity:
+    equipo = uow.equipos.add(
+        EquipoCreate(
+            linea_id=linea.id,
+            descripcion="iPhone 15",
+            nro_serie=f"SERIE{id_serie}",
+            aniomes_primera_cuota=202601,
+        )
+    )
+    return equipo
+
+
+_CONSUMO_NEXT_ID = 1000
+
+
+def _crear_consumo(
+    uow: FakeUnitOfWork,
+    linea: LineaEntity,
+    *,
+    equipo_id: int | None = None,
+    monto_bruto: float = 121.0,
+    anio: int = 2026,
+    mes: int = 1,
+    consumo_id: int | None = None,
+    concepto: ConceptoEntity | None = None,
+) -> ConsumoLineaEntity:
+    global _CONSUMO_NEXT_ID
+    if consumo_id is None:
+        _CONSUMO_NEXT_ID += 1
+        consumo_id = _CONSUMO_NEXT_ID
+    ciclo = CicloEntity(
+        id=anio * 100 + mes, anio=anio, mes=mes, anio_mes=anio * 100 + mes
+    )
+    factura = FacturaEntity(
+        id=anio * 100 + mes,
+        ciclo=ciclo,
+        nro_factura=f"F{anio}{mes:02d}",
+        tipo_factura=TipoFacturaEnum.CONSUMOS,
+    )
+    if concepto is None:
+        concepto = ConceptoEntity(id=1, id_concepto="DAT001", concepto="Datos")
+    consumo = ConsumoLineaEntity(
+        id=consumo_id,
+        factura=factura,
+        linea=linea,
+        concepto=concepto,
+        plan=None,
+        equipo_id=equipo_id,
+        monto_bruto=monto_bruto,
+    )
+    return uow.consumo_lineas.seed(consumo)
+
+
+class TestAsociarConsumoAEquipo:
+    def test_asocia_consumo_a_equipo(self, uow):
+        linea = _crear_linea(uow)
+        equipo = _crear_equipo(uow, linea)
+        consumo = _crear_consumo(uow, linea)
+
+        AsociarConsumoAEquipo(uow).execute(consumo.id, equipo.id)
+
+        assert uow.consumo_lineas.get_x_id(consumo.id).equipo_id == equipo.id
+
+    def test_desasocia_consumo(self, uow):
+        linea = _crear_linea(uow)
+        equipo = _crear_equipo(uow, linea)
+        consumo = _crear_consumo(uow, linea, equipo_id=equipo.id)
+
+        AsociarConsumoAEquipo(uow).execute(consumo.id, None)
+
+        assert uow.consumo_lineas.get_x_id(consumo.id).equipo_id is None
+
+    def test_consumo_inexistente_lanza_error(self, uow):
+        with pytest.raises(ConsumoLineaNoEncontradoError):
+            AsociarConsumoAEquipo(uow).execute(999, None)
+
+    def test_equipo_inexistente_lanza_error(self, uow):
+        linea = _crear_linea(uow)
+        consumo = _crear_consumo(uow, linea)
+
+        with pytest.raises(EquipoNoEncontradoError):
+            AsociarConsumoAEquipo(uow).execute(consumo.id, 999)
+
+    def test_equipo_de_otra_linea_lanza_error(self, uow):
+        linea = _crear_linea(uow)
+        otra_linea = _crear_linea(uow, "9988776655")
+        equipo = _crear_equipo(uow, otra_linea, id_serie=2)
+        consumo = _crear_consumo(uow, linea)
+
+        with pytest.raises(DomainError):
+            AsociarConsumoAEquipo(uow).execute(consumo.id, equipo.id)
+
+
+class TestAsociarConsumosAEquipos:
+    def test_asocia_varios_consumos_de_la_misma_linea(self, uow):
+        linea = _crear_linea(uow)
+        equipo = _crear_equipo(uow, linea)
+        c1 = _crear_consumo(uow, linea, consumo_id=800)
+        c2 = _crear_consumo(uow, linea, consumo_id=801)
+        c3 = _crear_consumo(uow, linea, consumo_id=802)
+
+        AsociarConsumosAEquipos(uow).execute([c1.id, c2.id, c3.id], equipo.id)
+
+        assert uow.commit_count == 1
+        for consumo_id in (800, 801, 802):
+            assert uow.consumo_lineas.get_x_id(consumo_id).equipo_id == equipo.id
+
+    def test_consumo_de_otra_linea_no_asocia_ninguno(self, uow):
+        linea = _crear_linea(uow)
+        otra_linea = _crear_linea(uow, "9988776655")
+        equipo = _crear_equipo(uow, linea)
+        c_ok = _crear_consumo(uow, linea, consumo_id=810)
+        c_otra = _crear_consumo(uow, otra_linea, consumo_id=811)
+
+        with pytest.raises(DomainError):
+            AsociarConsumosAEquipos(uow).execute([c_ok.id, c_otra.id], equipo.id)
+
+        assert uow.consumo_lineas.get_x_id(810).equipo_id is None
+        assert uow.consumo_lineas.get_x_id(811).equipo_id is None
+        assert uow.commit_count == 0
+
+    def test_consumo_inexistente_lanza_error(self, uow):
+        linea = _crear_linea(uow)
+        equipo = _crear_equipo(uow, linea)
+        c_ok = _crear_consumo(uow, linea, consumo_id=820)
+
+        with pytest.raises(ConsumoLineaNoEncontradoError):
+            AsociarConsumosAEquipos(uow).execute([c_ok.id, 999], equipo.id)
+
+        assert uow.consumo_lineas.get_x_id(820).equipo_id is None
+
+    def test_equipo_inexistente_lanza_error(self, uow):
+        linea = _crear_linea(uow)
+        c1 = _crear_consumo(uow, linea, consumo_id=830)
+
+        with pytest.raises(EquipoNoEncontradoError):
+            AsociarConsumosAEquipos(uow).execute([c1.id], 999)
+
+
+class TestListarConsumosParaAsociar:
+    def test_filtro_like_por_nro_linea(self, uow):
+        linea_a = _crear_linea(uow, "1111111111")
+        linea_b = _crear_linea(uow, "2222222222")
+        _crear_consumo(uow, linea_a, consumo_id=700)
+        _crear_consumo(uow, linea_a, consumo_id=701)
+        _crear_consumo(uow, linea_b, consumo_id=702)
+
+        resultado = ListarConsumosParaAsociar(uow).execute(nro_linea_like="111")
+
+        assert {c.id for c in resultado} == {700, 701}
+        assert all(c.nro_linea == "1111111111" for c in resultado)
+
+    def test_filtro_like_por_concepto(self, uow):
+        linea = _crear_linea(uow)
+        concepto_voz = ConceptoEntity(id=2, id_concepto="VOZ001", concepto="Voz")
+        _crear_consumo(uow, linea, consumo_id=710)
+        _crear_consumo(uow, linea, concepto=concepto_voz, consumo_id=711)
+        _crear_consumo(uow, linea, concepto=concepto_voz, consumo_id=712)
+
+        resultado = ListarConsumosParaAsociar(uow).execute(concepto_like="voz")
+
+        assert {c.id for c in resultado} == {711, 712}
+
+    def test_excluye_consumos_asociados(self, uow):
+        linea = _crear_linea(uow, "1111111111")
+        equipo = _crear_equipo(uow, linea)
+        _crear_consumo(uow, linea, monto_bruto=100.0, consumo_id=100)
+        _crear_consumo(
+            uow, linea, monto_bruto=250.0, consumo_id=600, equipo_id=equipo.id
+        )
+
+        resultado = ListarConsumosParaAsociar(uow).execute()
+
+        ids = {c.id for c in resultado}
+        assert 100 in ids
+        assert 600 not in ids  # asociado, siempre fuera
+        assert all(c.anio == 2026 and c.mes == 1 for c in resultado)
+
+    def test_execute_paginado_pagina_y_total(self, uow):
+        linea = _crear_linea(uow, "1111111111")
+        equipo = _crear_equipo(uow, linea)
+        for i in range(25):
+            _crear_consumo(uow, linea, monto_bruto=100.0, consumo_id=1000 + i)
+        _crear_consumo(
+            uow, linea, monto_bruto=200.0, consumo_id=9999, equipo_id=equipo.id
+        )
+
+        pagina = ListarConsumosParaAsociar(uow).execute_paginado(page=1, page_size=10)
+
+        assert pagina.total == 25  # el asociado queda fuera
+        assert len(pagina.filas) == 10
+        assert [c.id for c in pagina.filas] == list(range(1000, 1010))
+
+        ultima = ListarConsumosParaAsociar(uow).execute_paginado(page=3, page_size=10)
+        assert ultima.total == 25
+        assert [c.id for c in ultima.filas] == list(range(1020, 1025))
