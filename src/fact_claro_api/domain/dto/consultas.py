@@ -1,0 +1,259 @@
+"""DTOs de consultas de estado."""
+
+from datetime import date
+from decimal import Decimal
+
+from pydantic import BaseModel
+
+
+class CobranzaEstado(BaseModel):
+    """Resumen del estado de una cobranza para la UI.
+
+    `tiene_cuotas_pendientes` es True si existe al menos una cuota cuyo
+    ciclo no tiene un cierre activo.
+    """
+
+    id: int
+    cod_cobranza: str
+    cobranza: str | None
+    cant_lineas: int
+    tiene_cuotas_pendientes: bool
+
+
+class CicloConCierre(BaseModel):
+    """Ciclo con datos de su cierre activo para la card de la UI.
+
+    `fecha_cierre` proviene del cierre; el resto, del ciclo anidado.
+    """
+
+    anio: int
+    mes: int
+    anio_mes: int
+    nombre_largo: str | None
+    fecha_inicio: date | None
+    fecha_fin: date | None
+    fecha_cierre: date | None
+
+
+class CicloCard(BaseModel):
+    """Ciclo para la grilla del home con métricas de la factura.
+
+    `cant_documentos` es la cantidad de archivos subidos al ciclo,
+    `cant_lineas` la cantidad de líneas distintas con consumo y
+    `cant_cuotas` la cantidad de filas de cuotas de equipos. `iva27`,
+    `iva21` e `iva10_5` son los importes de IVA derivados del dataset de
+    la factura y `total_factura` es el mismo total que imprime el PDF en
+    la línea "TOTAL FACTURA:" (el `total_final` del FacturaValores, que
+    incluye las cuotas de equipos).
+    """
+
+    anio: int
+    mes: int
+    anio_mes: int
+    nombre_largo: str | None
+    fecha_cierre: date | None
+    cant_documentos: int
+    cant_lineas: int
+    cant_cuotas: int
+    iva27: Decimal
+    iva21: Decimal
+    iva10_5: Decimal
+    total_factura: Decimal
+
+
+class DatasetGeneralPreview(BaseModel):
+    """Vista previa del dataset general de un ciclo (filas efímeras para UI/Excel).
+
+    `columnas` fija el orden de las columnas; cada elemento de `filas` es un
+    dict cuyas claves coinciden con esos nombres.
+    """
+
+    columnas: list[str]
+    filas: list[dict]
+
+
+class DatasetCobranzaPreview(BaseModel):
+    """Vista previa del dataset por cobranza de un ciclo (filas efímeras).
+
+    Igual forma que DatasetGeneralPreview: `columnas` fija el orden y cada
+    elemento de `filas` es un dict con claves que coinciden con esos nombres.
+    """
+
+    columnas: list[str]
+    filas: list[dict]
+
+
+class DatasetProductoresOtrosPreview(BaseModel):
+    """Vista previa del dataset productores y otros de un ciclo (filas efímeras).
+
+    Igual forma que DatasetCobranzaPreview: `columnas` fija el orden y cada
+    elemento de `filas` es un dict con claves que coinciden con esos nombres.
+    """
+
+    columnas: list[str]
+    filas: list[dict]
+
+
+class DatasetConcejoPreview(BaseModel):
+    """Vista previa del dataset por concejo de un ciclo (filas efímeras).
+
+    Igual forma que DatasetCobranzaPreview: `columnas` fija el orden y cada
+    elemento de `filas` es un dict con claves que coinciden con esos nombres.
+    """
+
+    columnas: list[str]
+    filas: list[dict]
+
+
+class DatasetEmpleadosPreview(BaseModel):
+    """Vista previa del dataset por empleados de un ciclo (filas efímeras).
+
+    Igual forma que DatasetCobranzaPreview: `columnas` fija el orden y cada
+    elemento de `filas` es un dict con claves que coinciden con esos nombres.
+    """
+
+    columnas: list[str]
+    filas: list[dict]
+
+
+class DatasetSegurometalPreview(BaseModel):
+    """Vista previa del dataset segurometal de un ciclo (filas efímeras).
+
+    Igual forma que DatasetGeneralPreview: `columnas` fija el orden y cada
+    elemento de `filas` es un dict con claves que coinciden con esos nombres.
+    """
+
+    columnas: list[str]
+    filas: list[dict]
+
+
+class ResumenLineaPreview(BaseModel):
+    """Resumen por línea de las cobranzas seleccionadas de un ciclo.
+
+    Se construye proyectando las filas del snapshot persistido de la planilla
+    "general" del cierre vigente: solo línea, propietario, usuario, cobranza,
+    monto bruto, cantidad de cuotas de equipos e importe bruto de las cuotas.
+
+    Igual forma que DatasetGeneralPreview: `columnas` fija el orden y cada
+    elemento de `filas` es un dict con claves que coinciden con esos nombres.
+    """
+
+    columnas: list[str]
+    filas: list[dict]
+
+
+class ConsumoPorTipo(BaseModel):
+    """Suma de neto/impuestos/bruto agrupada por un tipo (plan o concepto).
+
+    Se usa en el resumen del ciclo para mostrar los consumos de la factura
+    agrupados por tipo de plan (Servicios Móviles/Fijos) o por tipo de
+    concepto (Abonos, Excedentes, A nivel de Cuenta), excluyendo los
+    consumos con equipo asociado y los conceptos con `extra_factura`
+    (los que no cuentan en la factura).
+    """
+
+    tipo: str
+    neto: Decimal
+    impuestos: Decimal
+    bruto: Decimal
+
+
+class ConsumoCandidato(BaseModel):
+    """Un consumo individual con datos planos para la UI de detección."""
+
+    id: int
+    nro_linea: str
+    concepto: str | None
+    monto_bruto: float
+    equipo_id: int | None
+    nro_serie: str | None
+    anio: int | None = None
+    mes: int | None = None
+
+
+class PaginaConsumos(BaseModel):
+    """Página de consumos candidatos para la UI con paginación server-side.
+
+    `filas` son solo los consumos de la página actual; `total` es la
+    cantidad total que matchea los filtros (para pintar el paginador).
+    """
+
+    filas: list[ConsumoCandidato]
+    total: int
+
+
+class EquipoResumen(BaseModel):
+    """Resumen de un equipo para la tabla de asociación de consumos.
+
+    `valor_bruto` es el valor bruto del equipo y `valor_cuota_bruto` el
+    monto bruto de su cuota del primer ciclo (nro_cuota=1).
+    """
+
+    id: int
+    nro_linea: str
+    descripcion: str
+    valor_bruto: float | None
+    valor_cuota_bruto: float | None
+    aniomes_primera_cuota: int
+
+
+class AsientoValores(BaseModel):
+    """Valores calculados del asiento contable de un cierre.
+
+    Todos los montos son Decimales redondeados a 2 decimales. `haber` es la
+    contrapartida derivada de los DEBE redondeados para que el asiento cuadre.
+    """
+
+    servicios_telefonos: Decimal
+    iva27: Decimal
+    iva21: Decimal
+    iva10_5: Decimal
+    iibb: Decimal
+    total_iva: Decimal
+    sm_equipos: Decimal
+    sm_lineas: Decimal
+    sm_total: Decimal
+    no_computable: Decimal
+    haber: Decimal
+
+
+class FacturaValores(BaseModel):
+    """Valores calculados de la factura de Claro de un cierre.
+
+    Todos los montos son Decimales redondeados a 2 decimales. `total_final`
+    es la suma de la factura base (`total_factura`) más las cuotas de
+    equipos. `no_computable` es el IVA no computable del asiento del mismo
+    ciclo.
+    """
+
+    nro_factura: str
+    consumo_movil: Decimal
+    consumo_fijo: Decimal
+    consumo_neto: Decimal
+    cargo_neto: Decimal
+    cargo_imp: Decimal
+    cargo_bruto: Decimal
+    total_sin_imp: Decimal
+    iva27: Decimal
+    iva21: Decimal
+    iva10_5: Decimal
+    imint: Decimal
+    impuestos: Decimal
+    total_factura: Decimal
+    cuota_equipos: Decimal
+    cuota_equipos_neto: Decimal
+    cuota_equipos_imp: Decimal
+    cuota_smm: Decimal
+    cuota_smm_neto: Decimal
+    cuota_smm_imp: Decimal
+    cuota_otros: Decimal
+    cuota_otros_neto: Decimal
+    cuota_otros_imp: Decimal
+    consumo_sm_neto: Decimal
+    consumo_sm_imp: Decimal
+    consumo_sm_bruto: Decimal
+    consumo_otro_neto: Decimal
+    consumo_otro_imp: Decimal
+    consumo_otro_bruto: Decimal
+    total_final: Decimal
+    no_computable: Decimal
