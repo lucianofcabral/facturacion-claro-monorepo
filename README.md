@@ -89,6 +89,8 @@ uv run fact-claro-api
 - `GET /ciclos` — ciclos paginados con totales (Bearer)
 - `GET /ciclos/activos` — ciclos con cierre vigente (Bearer)
 - `POST /ciclos/{ciclo_id}/factura` — genera y devuelve la factura PDF (Bearer)
+- `GET /ciclos/{ciclo_id}/resumen` — resumen por línea del cierre vigente (Bearer; `?cod_cobranzas=` repetible o separado por comas)
+- `GET /ciclos/{ciclo_id}/resumen/cobranzas` — cobranzas del snapshot para el selector (Bearer)
 
 ## Tests
 

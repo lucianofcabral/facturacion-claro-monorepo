@@ -9,7 +9,13 @@ from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
 
 from fact_claro_api.presentation.errors import register_exception_handlers
-from fact_claro_api.presentation.routers import auth, catalogos, ciclos, facturas
+from fact_claro_api.presentation.routers import (
+    auth,
+    catalogos,
+    ciclos,
+    facturas,
+    resumen,
+)
 
 
 def create_app() -> FastAPI:
@@ -28,6 +34,7 @@ def create_app() -> FastAPI:
     app.include_router(auth.router)
     app.include_router(ciclos.router)
     app.include_router(facturas.router)
+    app.include_router(resumen.router)
     app.include_router(catalogos.router)
 
     @app.get("/health", tags=["health"])
