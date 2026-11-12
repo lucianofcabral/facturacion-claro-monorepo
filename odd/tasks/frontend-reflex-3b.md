@@ -28,7 +28,7 @@ chico y verificable por vez, con su commit.
 - **T5** — Replicar a cobranzas: listar + alta + editar (sin borrar) (S2) — 3b-5 ✅
 - **T6** — Replicar a líneas: listar + alta + editar + inactivar/activar
   (toggle `active`), FK cobranza + condición (S2) — 3b-6 ✅
-- **T7** — Cierre: verificación integral + commits (S1–S4)
+- **T7** — Cierre: verificación integral + commits (S1–S4) ✅
 
 ## Log
 
@@ -61,3 +61,7 @@ chico y verificable por vez, con su commit.
   ciclo live POST/PUT(toggle)/PUT(edición) + limpieza por SQL. Hubo un RED
   real de compilación (UntypedVarError al indexar la cobranza anidada) que se
   corrigió aplanando `cobranza_codigo` en `lineas_filtradas`.
+- **L10** — Cierre 3b: los 4 catálogos completos (conceptos, planes, cobranzas,
+  líneas), cada uno con su commit. Backend `tests/presentation` 41 passed (intacto).
+  Pendiente de core (decisión del usuario, más adelante): `plan.active` por
+  defecto en alta.
