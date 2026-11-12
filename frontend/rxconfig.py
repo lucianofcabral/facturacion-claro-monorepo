@@ -17,7 +17,7 @@ config = rx.Config(
         rx.plugins.SitemapPlugin(),
         # Tema global de Radix: tema claro con acento azul.
         rx.plugins.RadixThemesPlugin(
-            theme=rx.theme(appearance="light", accent_color="blue"),
+            theme=rx.theme(appearance="dark", accent_color="blue"),
         ),
     ],
 )
