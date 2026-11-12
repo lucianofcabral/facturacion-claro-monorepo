@@ -137,3 +137,53 @@ async def delete_concepto(token: str, id_concepto: str) -> None:
         raise ApiError("No se pudo conectar con la API.") from exc
     if response.status_code != httpx.codes.NO_CONTENT:
         raise ApiError(_error_detail(response), response.status_code)
+
+
+async def list_planes(token: str) -> list[dict[str, Any]]:
+    """Llama a ``GET /planes`` con el token y devuelve la lista."""
+    try:
+        async with _new_client() as client:
+            response = await client.get("/planes", headers=auth_headers(token))
+    except httpx.HTTPError as exc:
+        raise ApiError("No se pudo conectar con la API.") from exc
+    if response.status_code != httpx.codes.OK:
+        raise ApiError(_error_detail(response), response.status_code)
+    return response.json()
+
+
+async def create_plan(token: str, data: dict) -> dict[str, Any]:
+    """Llama a ``POST /planes`` y devuelve la entidad creada (201).
+
+    El 409 trae el detalle del backend cuando el ``id_plan`` ya existe.
+    """
+    try:
+        async with _new_client() as client:
+            response = await client.post(
+                "/planes",
+                json=data,
+                headers=auth_headers(token),
+            )
+    except httpx.HTTPError as exc:
+        raise ApiError("No se pudo conectar con la API.") from exc
+    if response.status_code != httpx.codes.CREATED:
+        raise ApiError(_error_detail(response), response.status_code)
+    return response.json()
+
+
+async def update_plan(token: str, id: int, data: dict) -> dict[str, Any]:
+    """Llama a ``PUT /planes/{id}`` (id interno) y devuelve la entidad.
+
+    El toggle de activo usa este mismo endpoint con ``{"active": bool}``.
+    """
+    try:
+        async with _new_client() as client:
+            response = await client.put(
+                f"/planes/{id}",
+                json=data,
+                headers=auth_headers(token),
+            )
+    except httpx.HTTPError as exc:
+        raise ApiError("No se pudo conectar con la API.") from exc
+    if response.status_code != httpx.codes.OK:
+        raise ApiError(_error_detail(response), response.status_code)
+    return response.json()

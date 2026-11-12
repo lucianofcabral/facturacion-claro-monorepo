@@ -21,6 +21,11 @@ TIPO_CONCEPTO_OPCIONES = [
     "A nivel de Cuenta",
 ]
 
+TIPO_PLAN_OPCIONES = [
+    "Servicios Móviles",
+    "Servicios Fijos",
+]
+
 
 class AuthState(rx.State):
     """Token + usuario autenticado y estado del formulario de login."""
@@ -369,3 +374,241 @@ class ConceptosState(rx.State):
             return
         self._reset_nuevo()
         yield ConceptosState.load
+
+
+class PlanesState(rx.State):
+    """Listado, alta, edición e inactivación del catálogo de planes.
+
+    El borrado no se usa: un plan se inactiva con ``PUT /planes/{id}``.
+    """
+
+    planes: list[dict] = []
+    cargando: bool = False
+    error: str = ""
+
+    # Filtro de la tabla.
+    solo_inactivos: bool = False
+
+    # Diálogo de edición.
+    editando: bool = False
+    edit_id: int = 0
+    edit_descripcion: str = ""
+    edit_tipo: str = TIPO_VACIO
+    edit_activo: bool = True
+    guardando: bool = False
+
+    # Diálogo de alta.
+    nuevo_abierto: bool = False
+    nuevo_id_plan: str = ""
+    nuevo_descripcion: str = ""
+    nuevo_tipo: str = TIPO_VACIO
+    nuevo_guardando: bool = False
+    nuevo_error: str = ""
+
+    @rx.var
+    def planes_filtrados(self) -> list[dict]:
+        """Filas a mostrar: con el checkbox activo, solo los inactivos."""
+        if self.solo_inactivos:
+            return [p for p in self.planes if not p.get("active")]
+        return self.planes
+
+    @rx.event
+    async def load(self):
+        """Trae los planes de la API usando el token de ``AuthState``."""
+        auth = await self.get_state(AuthState)
+        if not auth.token:
+            # Sin sesión no se llama a la API (check_auth ya redirige al login).
+            self.planes = []
+            self.error = ""
+            return
+        self.cargando = True
+        self.error = ""
+        yield  # muestra el spinner antes de la llamada HTTP
+        try:
+            self.planes = await api.list_planes(auth.token)
+        except api.ApiError as exc:
+            self.planes = []
+            self.error = exc.detail
+        finally:
+            self.cargando = False
+
+    @rx.event
+    def set_solo_inactivos(self, value: bool):
+        self.solo_inactivos = value
+
+    @rx.event
+    async def toggle_activo(self, plan: dict):
+        """Invierte ``active`` del plan con un PUT y recarga el listado."""
+        auth = await self.get_state(AuthState)
+        if not auth.token:
+            self.error = "Sesión no iniciada."
+            return
+        id_plan = int(plan.get("id") or 0)
+        if not id_plan:
+            self.error = "No hay plan seleccionado."
+            return
+        self.error = ""
+        yield
+        try:
+            await api.update_plan(
+                auth.token,
+                id_plan,
+                {"active": not bool(plan.get("active"))},
+            )
+        except api.ApiError as exc:
+            self.error = exc.detail
+            return
+        yield PlanesState.load
+
+    # --- Edición -----------------------------------------------------------
+
+    def _reset_edicion(self):
+        """Helper (no event): deja el formulario de edición vacío y cerrado."""
+        self.editando = False
+        self.edit_id = 0
+        self.edit_descripcion = ""
+        self.edit_tipo = TIPO_VACIO
+        self.edit_activo = True
+        self.guardando = False
+
+    @rx.event
+    def abrir_edicion(self, plan: dict):
+        """Prellena el diálogo con la fila clickeada."""
+        self.edit_id = int(plan.get("id") or 0)
+        self.edit_descripcion = str(plan.get("descripcion") or "")
+        self.edit_tipo = str(plan.get("tipo_plan") or TIPO_VACIO)
+        self.edit_activo = bool(plan.get("active"))
+        self.editando = True
+        self.error = ""
+
+    @rx.event
+    def cerrar_edicion(self):
+        self._reset_edicion()
+
+    @rx.event
+    def set_editando(self, value: bool):
+        """Sincroniza el ``open`` del diálogo (incluye cerrar con Escape)."""
+        if value:
+            self.editando = True
+        else:
+            self._reset_edicion()
+
+    @rx.event
+    def set_edit_descripcion(self, value: str):
+        self.edit_descripcion = value
+
+    @rx.event
+    def set_edit_tipo(self, value: str):
+        self.edit_tipo = value
+
+    @rx.event
+    def set_edit_activo(self, value: bool):
+        self.edit_activo = value
+
+    @rx.event
+    async def guardar_edicion(self):
+        """Guarda los cambios con ``PUT /planes/{id}`` y recarga la tabla."""
+        auth = await self.get_state(AuthState)
+        if not auth.token:
+            self.error = "Sesión no iniciada."
+            return
+        if not self.edit_id:
+            self.error = "No hay plan seleccionado para editar."
+            return
+        descripcion = self.edit_descripcion.strip()
+        if len(descripcion) > 50:
+            self.error = "La descripción no puede superar los 50 caracteres."
+            return
+        data = {
+            "descripcion": descripcion or None,
+            "tipo_plan": None if self.edit_tipo == TIPO_VACIO else self.edit_tipo,
+            "active": self.edit_activo,
+        }
+        self.guardando = True
+        self.error = ""
+        yield  # spinner en el botón Guardar
+        try:
+            await api.update_plan(auth.token, self.edit_id, data)
+        except api.ApiError as exc:
+            self.error = exc.detail
+            self.guardando = False
+            return
+        self._reset_edicion()
+        yield PlanesState.load
+
+    # --- Alta --------------------------------------------------------------
+
+    def _reset_nuevo(self):
+        """Helper (no event): deja el formulario de alta vacío y cerrado."""
+        self.nuevo_abierto = False
+        self.nuevo_id_plan = ""
+        self.nuevo_descripcion = ""
+        self.nuevo_tipo = TIPO_VACIO
+        self.nuevo_guardando = False
+        self.nuevo_error = ""
+
+    @rx.event
+    def abrir_nuevo(self):
+        """Abre el diálogo de alta con el formulario limpio."""
+        self._reset_nuevo()
+        self.nuevo_abierto = True
+
+    @rx.event
+    def cerrar_nuevo(self):
+        self._reset_nuevo()
+
+    @rx.event
+    def set_nuevo_abierto(self, value: bool):
+        """Sincroniza el ``open`` del diálogo de alta."""
+        if value:
+            self.nuevo_abierto = True
+        else:
+            self._reset_nuevo()
+
+    @rx.event
+    def set_nuevo_id_plan(self, value: str):
+        self.nuevo_id_plan = value
+
+    @rx.event
+    def set_nuevo_descripcion(self, value: str):
+        self.nuevo_descripcion = value
+
+    @rx.event
+    def set_nuevo_tipo(self, value: str):
+        self.nuevo_tipo = value
+
+    @rx.event
+    async def guardar_nuevo(self):
+        """Crea el plan con ``POST /planes`` y recarga la tabla."""
+        auth = await self.get_state(AuthState)
+        if not auth.token:
+            self.nuevo_error = "Sesión no iniciada."
+            return
+        id_plan = self.nuevo_id_plan.strip()
+        if not id_plan:
+            self.nuevo_error = "Ingresá el id del plan."
+            return
+        if not 3 <= len(id_plan) <= 10:
+            self.nuevo_error = "El id del plan debe tener entre 3 y 10 caracteres."
+            return
+        descripcion = self.nuevo_descripcion.strip()
+        if len(descripcion) > 50:
+            self.nuevo_error = "La descripción no puede superar los 50 caracteres."
+            return
+        data = {
+            "id_plan": id_plan,
+            "descripcion": descripcion or None,
+            "tipo_plan": None if self.nuevo_tipo == TIPO_VACIO else self.nuevo_tipo,
+        }
+        self.nuevo_guardando = True
+        self.nuevo_error = ""
+        yield  # spinner en el botón Guardar
+        try:
+            await api.create_plan(auth.token, data)
+        except api.ApiError as exc:
+            # 409: el id_plan ya existe (detalle del backend).
+            self.nuevo_error = exc.detail
+            self.nuevo_guardando = False
+            return
+        self._reset_nuevo()
+        yield PlanesState.load

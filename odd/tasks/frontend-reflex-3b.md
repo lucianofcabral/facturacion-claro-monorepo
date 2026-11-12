@@ -23,7 +23,8 @@ chico y verificable por vez, con su commit.
 - **T2** — Filtro "Sólo Extra Factura" (checkbox) + botones Editar/Borrar
   cableados (S1, S2) — 3b-2 ✅
 - **T3** — Alta de concepto: formulario + POST (S1, S2) — 3b-3 ✅
-- **T4** — Replicar a planes: listar + alta + editar + borrar (S2) — 3b-4
+- **T4** — Replicar a planes: listar + alta + editar + inactivar/activar
+  (toggle `active`) (S2) — 3b-4 ✅
 - **T5** — Replicar a cobranzas: listar + alta + editar (sin borrar) (S2) — 3b-5
 - **T6** — Replicar a líneas: listar + alta + editar + borrar (S2) — 3b-6
 - **T7** — Cierre: verificación integral + commits (S1–S4)
@@ -47,3 +48,8 @@ chico y verificable por vez, con su commit.
 - **L6** — 3b-3 verificado: 13 checks ad-hoc OK (MockTransport + State) y
   `reflex export` EXIT=0. Ciclo live: POST `ZZZ_TMP2` → 201, duplicado → 409,
   DELETE → 204; seed limpio de vuelta en 8 conceptos.
+- **L7** — 3b-4 verificado: 21 checks ad-hoc OK y `reflex export` EXIT=0;
+  ciclo live POST/PUT(false)/PUT(true)/DELETE OK. Hallazgo: `POST /planes`
+  devuelve `active: null` (PlanCreate no manda `active` y la DB `plan.active`
+  no tiene default) → un plan nuevo se ve "Inactivo" hasta activarlo. Es un
+  fix de backend (core), a decidir más adelante.

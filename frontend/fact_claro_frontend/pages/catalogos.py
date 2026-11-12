@@ -1,7 +1,7 @@
 """Páginas de catálogos.
 
-Conceptos ya tiene listado, filtro, alta, edición y borrado (slices 3b-1 a
-3b-3); planes, cobranzas y líneas siguen como placeholders hasta sus slices.
+Conceptos (3b-1..3b-3) y planes (3b-4) ya tienen pantallas reales; cobranzas y
+líneas siguen como placeholders hasta sus slices.
 """
 
 import reflex as rx
@@ -9,9 +9,41 @@ import reflex as rx
 from ..components.layout import section_page, shell
 from ..state import (
     TIPO_CONCEPTO_OPCIONES,
+    TIPO_PLAN_OPCIONES,
     TIPO_VACIO,
     ConceptosState,
+    PlanesState,
 )
+
+
+def tipo_select(opciones: list[str], value, on_change) -> rx.Component:
+    """Select de enum (valores del catálogo + opción vacía "—")."""
+    return rx.select.root(
+        rx.select.trigger(placeholder="—", width="100%"),
+        rx.select.content(
+            rx.select.group(
+                rx.select.item("—", value=TIPO_VACIO),
+                *[rx.select.item(tipo, value=tipo) for tipo in opciones],
+            ),
+            position="popper",
+        ),
+        value=value,
+        on_change=on_change,
+    )
+
+
+def campo_switch(label: str, checked, on_change) -> rx.Component:
+    """Fila label + switch para un booleano del formulario."""
+    return rx.hstack(
+        rx.text(label, size="2", weight="medium"),
+        rx.spacer(),
+        rx.switch(checked=checked, on_change=on_change),
+        width="100%",
+        align="center",
+    )
+
+
+# --- Conceptos -------------------------------------------------------------
 
 
 def conceptos_tabla() -> rx.Component:
@@ -84,35 +116,6 @@ def conceptos_filtro() -> rx.Component:
     )
 
 
-def concepto_tipo_select(value, on_change) -> rx.Component:
-    """Select de tipo de concepto (los 3 valores del enum + "—")."""
-    return rx.select.root(
-        rx.select.trigger(placeholder="—", width="100%"),
-        rx.select.content(
-            rx.select.group(
-                rx.select.item("—", value=TIPO_VACIO),
-                *[
-                    rx.select.item(tipo, value=tipo)
-                    for tipo in TIPO_CONCEPTO_OPCIONES
-                ],
-            ),
-            position="popper",
-        ),
-        value=value,
-        on_change=on_change,
-    )
-
-
-def concepto_extra_switch(checked, on_change) -> rx.Component:
-    return rx.hstack(
-        rx.text("Extra factura", size="2", weight="medium"),
-        rx.spacer(),
-        rx.switch(checked=checked, on_change=on_change),
-        width="100%",
-        align="center",
-    )
-
-
 def conceptos_dialogo_edicion() -> rx.Component:
     """Diálogo único de edición, abierto desde la fila (``abrir_edicion``)."""
     return rx.dialog.root(
@@ -133,7 +136,8 @@ def conceptos_dialogo_edicion() -> rx.Component:
                 ),
                 rx.vstack(
                     rx.text("Tipo de concepto", size="2", weight="medium"),
-                    concepto_tipo_select(
+                    tipo_select(
+                        TIPO_CONCEPTO_OPCIONES,
                         ConceptosState.edit_tipo,
                         ConceptosState.set_edit_tipo,
                     ),
@@ -141,7 +145,8 @@ def conceptos_dialogo_edicion() -> rx.Component:
                     width="100%",
                     align="start",
                 ),
-                concepto_extra_switch(
+                campo_switch(
+                    "Extra factura",
                     ConceptosState.edit_extra,
                     ConceptosState.set_edit_extra,
                 ),
@@ -214,7 +219,8 @@ def conceptos_dialogo_nuevo() -> rx.Component:
                 ),
                 rx.vstack(
                     rx.text("Tipo de concepto", size="2", weight="medium"),
-                    concepto_tipo_select(
+                    tipo_select(
+                        TIPO_CONCEPTO_OPCIONES,
                         ConceptosState.nuevo_tipo,
                         ConceptosState.set_nuevo_tipo,
                     ),
@@ -222,7 +228,8 @@ def conceptos_dialogo_nuevo() -> rx.Component:
                     width="100%",
                     align="start",
                 ),
-                concepto_extra_switch(
+                campo_switch(
+                    "Extra factura",
                     ConceptosState.nuevo_extra,
                     ConceptosState.set_nuevo_extra,
                 ),
@@ -366,10 +373,277 @@ def conceptos_page() -> rx.Component:
     )
 
 
+# --- Planes ----------------------------------------------------------------
+
+
+def planes_tabla() -> rx.Component:
+    """Tabla de planes con acciones de editar e inactivar/activar por fila."""
+    return rx.table.root(
+        rx.table.header(
+            rx.table.row(
+                rx.table.column_header_cell("id_plan"),
+                rx.table.column_header_cell("Descripción"),
+                rx.table.column_header_cell("Tipo"),
+                rx.table.column_header_cell("Estado"),
+                rx.table.column_header_cell("Acciones"),
+            ),
+        ),
+        rx.table.body(
+            rx.foreach(
+                PlanesState.planes_filtrados,
+                lambda plan: rx.table.row(
+                    rx.table.row_header_cell(plan["id_plan"]),
+                    rx.table.cell(
+                        rx.cond(plan["descripcion"], plan["descripcion"], "—")
+                    ),
+                    rx.table.cell(rx.cond(plan["tipo_plan"], plan["tipo_plan"], "—")),
+                    rx.table.cell(
+                        rx.cond(
+                            plan["active"],
+                            rx.badge("Activo", color_scheme="green", variant="soft"),
+                            rx.badge("Inactivo", color_scheme="gray", variant="soft"),
+                        )
+                    ),
+                    rx.table.cell(
+                        rx.hstack(
+                            rx.button(
+                                rx.icon("pencil", size=14),
+                                "Editar",
+                                size="1",
+                                variant="soft",
+                                on_click=PlanesState.abrir_edicion(plan),
+                            ),
+                            rx.button(
+                                rx.icon("power", size=14),
+                                rx.cond(plan["active"], "Inactivar", "Activar"),
+                                size="1",
+                                variant="soft",
+                                color_scheme=rx.cond(
+                                    plan["active"], "red", "green"
+                                ),
+                                on_click=PlanesState.toggle_activo(plan),
+                            ),
+                            spacing="2",
+                        )
+                    ),
+                ),
+            ),
+        ),
+        width="100%",
+    )
+
+
+def planes_filtro() -> rx.Component:
+    return rx.checkbox(
+        "Sólo inactivos",
+        checked=PlanesState.solo_inactivos,
+        on_change=PlanesState.set_solo_inactivos,
+        size="2",
+    )
+
+
+def planes_dialogo_edicion() -> rx.Component:
+    """Diálogo único de edición de plan (abierto desde la fila)."""
+    return rx.dialog.root(
+        rx.dialog.content(
+            rx.dialog.title("Editar plan"),
+            rx.vstack(
+                rx.vstack(
+                    rx.text("Descripción", size="2", weight="medium"),
+                    rx.input(
+                        value=PlanesState.edit_descripcion,
+                        on_change=PlanesState.set_edit_descripcion,
+                        placeholder="Descripción del plan",
+                        width="100%",
+                    ),
+                    spacing="1",
+                    width="100%",
+                    align="start",
+                ),
+                rx.vstack(
+                    rx.text("Tipo de plan", size="2", weight="medium"),
+                    tipo_select(
+                        TIPO_PLAN_OPCIONES,
+                        PlanesState.edit_tipo,
+                        PlanesState.set_edit_tipo,
+                    ),
+                    spacing="1",
+                    width="100%",
+                    align="start",
+                ),
+                campo_switch(
+                    "Activo",
+                    PlanesState.edit_activo,
+                    PlanesState.set_edit_activo,
+                ),
+                rx.cond(
+                    PlanesState.error != "",
+                    rx.text(
+                        PlanesState.error,
+                        size="2",
+                        color=rx.color("red", 11),
+                        width="100%",
+                    ),
+                    rx.fragment(),
+                ),
+                rx.hstack(
+                    rx.dialog.close(
+                        rx.button("Cancelar", variant="soft", color_scheme="gray")
+                    ),
+                    rx.button(
+                        rx.cond(
+                            PlanesState.guardando,
+                            rx.spinner(size="1"),
+                            rx.text("Guardar"),
+                        ),
+                        on_click=PlanesState.guardar_edicion,
+                        disabled=PlanesState.guardando,
+                    ),
+                    spacing="3",
+                    justify="end",
+                    width="100%",
+                ),
+                spacing="4",
+                width="100%",
+            ),
+            max_width="32em",
+        ),
+        open=PlanesState.editando,
+        on_open_change=PlanesState.set_editando,
+    )
+
+
+def planes_dialogo_nuevo() -> rx.Component:
+    """Diálogo de alta de plan (POST /planes)."""
+    return rx.dialog.root(
+        rx.dialog.content(
+            rx.dialog.title("Nuevo plan"),
+            rx.vstack(
+                rx.vstack(
+                    rx.text("id_plan", size="2", weight="medium"),
+                    rx.input(
+                        value=PlanesState.nuevo_id_plan,
+                        on_change=PlanesState.set_nuevo_id_plan,
+                        placeholder="Ej. PLAN_MOVIL (3 a 10 caracteres)",
+                        width="100%",
+                    ),
+                    spacing="1",
+                    width="100%",
+                    align="start",
+                ),
+                rx.vstack(
+                    rx.text("Descripción", size="2", weight="medium"),
+                    rx.input(
+                        value=PlanesState.nuevo_descripcion,
+                        on_change=PlanesState.set_nuevo_descripcion,
+                        placeholder="Descripción del plan (opcional)",
+                        width="100%",
+                    ),
+                    spacing="1",
+                    width="100%",
+                    align="start",
+                ),
+                rx.vstack(
+                    rx.text("Tipo de plan", size="2", weight="medium"),
+                    tipo_select(
+                        TIPO_PLAN_OPCIONES,
+                        PlanesState.nuevo_tipo,
+                        PlanesState.set_nuevo_tipo,
+                    ),
+                    spacing="1",
+                    width="100%",
+                    align="start",
+                ),
+                rx.cond(
+                    PlanesState.nuevo_error != "",
+                    rx.text(
+                        PlanesState.nuevo_error,
+                        size="2",
+                        color=rx.color("red", 11),
+                        width="100%",
+                    ),
+                    rx.fragment(),
+                ),
+                rx.hstack(
+                    rx.dialog.close(
+                        rx.button("Cancelar", variant="soft", color_scheme="gray")
+                    ),
+                    rx.button(
+                        rx.cond(
+                            PlanesState.nuevo_guardando,
+                            rx.spinner(size="1"),
+                            rx.text("Guardar"),
+                        ),
+                        on_click=PlanesState.guardar_nuevo,
+                        disabled=PlanesState.nuevo_guardando,
+                    ),
+                    spacing="3",
+                    justify="end",
+                    width="100%",
+                ),
+                spacing="4",
+                width="100%",
+            ),
+            max_width="32em",
+        ),
+        open=PlanesState.nuevo_abierto,
+        on_open_change=PlanesState.set_nuevo_abierto,
+    )
+
+
 def planes_page() -> rx.Component:
-    return section_page(
-        "Planes",
-        "Catálogo de planes de telefonía.",
+    return shell(
+        rx.vstack(
+            rx.heading("Planes", size="7", as_="h1"),
+            rx.text(
+                "Catálogo de planes de telefonía.",
+                size="3",
+                color=rx.color("gray", 11),
+            ),
+            spacing="2",
+            width="100%",
+            align="start",
+        ),
+        planes_dialogo_nuevo(),
+        planes_dialogo_edicion(),
+        rx.cond(
+            PlanesState.error != "",
+            rx.text(
+                PlanesState.error,
+                size="2",
+                color=rx.color("red", 11),
+                width="100%",
+            ),
+            rx.fragment(),
+        ),
+        rx.hstack(
+            planes_filtro(),
+            rx.spacer(),
+            rx.button(
+                rx.icon("plus", size=16),
+                "Nuevo plan",
+                size="2",
+                on_click=PlanesState.abrir_nuevo,
+            ),
+            width="100%",
+            align="center",
+        ),
+        rx.cond(
+            PlanesState.cargando,
+            rx.center(rx.spinner(size="3"), width="100%", padding="2em"),
+            rx.cond(
+                PlanesState.planes_filtrados.length() > 0,
+                planes_tabla(),
+                rx.card(
+                    rx.text(
+                        "No hay planes para mostrar.",
+                        size="2",
+                        color=rx.color("gray", 11),
+                    ),
+                    width="100%",
+                ),
+            ),
+        ),
     )
 
 
