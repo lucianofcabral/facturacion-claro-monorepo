@@ -10,6 +10,16 @@ from . import api
 
 TOKEN_STORAGE_KEY = "fact_claro_token"
 
+# Valor centinela para la opción "—" del select de tipo de concepto. Radix no
+# admite items con value vacío, así que se mapea a ``None`` antes del PUT.
+TIPO_VACIO = "__vacio__"
+
+TIPO_CONCEPTO_OPCIONES = [
+    "Abonos y Servicios Mensuales",
+    "Excedentes",
+    "A nivel de Cuenta",
+]
+
 
 class AuthState(rx.State):
     """Token + usuario autenticado y estado del formulario de login."""
@@ -92,11 +102,34 @@ class AuthState(rx.State):
 
 
 class ConceptosState(rx.State):
-    """Listado (solo lectura) del catálogo de conceptos."""
+    """Listado y edición del catálogo de conceptos."""
 
     conceptos: list[dict] = []
     cargando: bool = False
     error: str = ""
+
+    # Filtro de la tabla.
+    solo_extra_factura: bool = False
+
+    # Diálogo de edición (se prellena desde la fila con ``abrir_edicion``).
+    editando: bool = False
+    edit_id: int = 0
+    edit_descripcion: str = ""
+    edit_tipo: str = TIPO_VACIO
+    edit_extra: bool = False
+    guardando: bool = False
+
+    # Confirmación de borrado.
+    confirmando_borrado: bool = False
+    borrar_id_concepto: str = ""
+    borrando: bool = False
+
+    @rx.var
+    def conceptos_filtrados(self) -> list[dict]:
+        """Filas a mostrar: con el checkbox activo, solo ``extra_factura``."""
+        if self.solo_extra_factura:
+            return [c for c in self.conceptos if c.get("extra_factura")]
+        return self.conceptos
 
     @rx.event
     async def load(self):
@@ -117,3 +150,129 @@ class ConceptosState(rx.State):
             self.error = exc.detail
         finally:
             self.cargando = False
+
+    @rx.event
+    def set_solo_extra_factura(self, value: bool):
+        self.solo_extra_factura = value
+
+    # --- Edición -----------------------------------------------------------
+
+    def _reset_edicion(self):
+        """Helper (no event): deja el formulario de edición vacío y cerrado."""
+        self.editando = False
+        self.edit_id = 0
+        self.edit_descripcion = ""
+        self.edit_tipo = TIPO_VACIO
+        self.edit_extra = False
+        self.guardando = False
+
+    @rx.event
+    def abrir_edicion(self, concepto: dict):
+        """Prellena el diálogo con la fila clickeada."""
+        self.edit_id = int(concepto.get("id") or 0)
+        self.edit_descripcion = str(concepto.get("concepto") or "")
+        self.edit_tipo = str(concepto.get("tipo_concepto") or TIPO_VACIO)
+        self.edit_extra = bool(concepto.get("extra_factura"))
+        self.editando = True
+        self.error = ""
+
+    @rx.event
+    def cerrar_edicion(self):
+        self._reset_edicion()
+
+    @rx.event
+    def set_editando(self, value: bool):
+        """Sincroniza el ``open`` del diálogo (incluye cerrar con Escape)."""
+        if value:
+            self.editando = True
+        else:
+            self._reset_edicion()
+
+    @rx.event
+    def set_edit_descripcion(self, value: str):
+        self.edit_descripcion = value
+
+    @rx.event
+    def set_edit_tipo(self, value: str):
+        self.edit_tipo = value
+
+    @rx.event
+    def set_edit_extra(self, value: bool):
+        self.edit_extra = value
+
+    @rx.event
+    async def guardar_edicion(self):
+        """Guarda los cambios con ``PUT /conceptos/{id}`` y recarga la tabla."""
+        auth = await self.get_state(AuthState)
+        if not auth.token:
+            self.error = "Sesión no iniciada."
+            return
+        if not self.edit_id:
+            self.error = "No hay concepto seleccionado para editar."
+            return
+        descripcion = self.edit_descripcion.strip()
+        if descripcion and len(descripcion) < 3:
+            self.error = "La descripción debe tener al menos 3 caracteres."
+            return
+        data = {
+            "descripcion": descripcion or None,
+            "tipo_concepto": None if self.edit_tipo == TIPO_VACIO else self.edit_tipo,
+            "extra_factura": self.edit_extra,
+        }
+        self.guardando = True
+        self.error = ""
+        yield  # spinner en el botón Guardar
+        try:
+            await api.update_concepto(auth.token, self.edit_id, data)
+        except api.ApiError as exc:
+            self.error = exc.detail
+            self.guardando = False
+            return
+        self._reset_edicion()
+        yield ConceptosState.load
+
+    # --- Borrado -----------------------------------------------------------
+
+    @rx.event
+    def abrir_confirmacion(self, id_concepto: str):
+        self.borrar_id_concepto = id_concepto
+        self.confirmando_borrado = True
+        self.error = ""
+
+    def _reset_confirmacion(self):
+        """Helper (no event): cierra y limpia la confirmación de borrado."""
+        self.confirmando_borrado = False
+        self.borrar_id_concepto = ""
+        self.borrando = False
+
+    @rx.event
+    def cerrar_confirmacion(self):
+        self._reset_confirmacion()
+
+    @rx.event
+    def set_confirmando_borrado(self, value: bool):
+        """Sincroniza el ``open`` del alert dialog de confirmación."""
+        if value:
+            self.confirmando_borrado = True
+        else:
+            self._reset_confirmacion()
+
+    @rx.event
+    async def borrar(self, id_concepto: str):
+        """Borra por clave de negocio y recarga; el 409 se muestra como error."""
+        auth = await self.get_state(AuthState)
+        if not auth.token:
+            self.error = "Sesión no iniciada."
+            return
+        self.borrando = True
+        self.error = ""
+        yield
+        try:
+            await api.delete_concepto(auth.token, id_concepto)
+        except api.ApiError as exc:
+            # 409: el backend explica por qué no se puede borrar.
+            self.error = exc.detail
+            self._reset_confirmacion()
+            return
+        self._reset_confirmacion()
+        yield ConceptosState.load

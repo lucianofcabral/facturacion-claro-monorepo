@@ -20,8 +20,9 @@ chico y verificable por vez, con su commit.
 
 - **T1** — Listado de conceptos: tabla con `id_concepto`, `concepto`,
   `tipo_concepto`, `extra_factura` (S1, S2, S3) — 3b-1 ✅
-- **T2** — Alta de concepto: formulario + POST (S1, S2) — 3b-2
-- **T3** — Editar + borrar concepto: formulario + PUT, botón DELETE (S1, S2) — 3b-3
+- **T2** — Filtro "Sólo Extra Factura" (checkbox) + botones Editar/Borrar
+  cableados (S1, S2) — 3b-2 ✅
+- **T3** — Alta de concepto: formulario + POST (S1, S2) — 3b-3
 - **T4** — Replicar a planes: listar + alta + editar + borrar (S2) — 3b-4
 - **T5** — Replicar a cobranzas: listar + alta + editar (sin borrar) (S2) — 3b-5
 - **T6** — Replicar a líneas: listar + alta + editar + borrar (S2) — 3b-6
@@ -35,3 +36,11 @@ chico y verificable por vez, con su commit.
 - **L3** — 3b-1 verificado: `reflex export` EXIT=0; 8/8 checks ad-hoc
   (MockTransport + backend real localhost:8000 con 8 conceptos del seed);
   `on_load=[check_auth, load]` confirmado con `get_load_events`.
+- **L4** — Usuario: "Para concetos agrega como filtro 'Sólo Extra Factura'
+  como check" (y antes: botones de editar/borrar al costado; "inactivar no
+  tiene" → para conceptos es borrar, no inactivar).
+- **L5** — 3b-2 verificado: 12 checks ad-hoc OK (MockTransport + State) y
+  `reflex export` EXIT=0. Hallazgo: la imagen Docker del app era anterior a los
+  endpoints de escritura (openapi solo tenía GET /conceptos) → se reconstruyó
+  (`docker compose up -d --build app`) y se verificó en vivo el ciclo
+  POST→PUT→DELETE contra un concepto temporal (201/200/204, cleanup OK).

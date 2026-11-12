@@ -84,3 +84,37 @@ async def list_conceptos(token: str) -> list[dict[str, Any]]:
     if response.status_code != httpx.codes.OK:
         raise ApiError(_error_detail(response), response.status_code)
     return response.json()
+
+
+async def update_concepto(token: str, id: int, data: dict) -> dict[str, Any]:
+    """Llama a ``PUT /conceptos/{id}`` (id interno) y devuelve la entidad."""
+    try:
+        async with _new_client() as client:
+            response = await client.put(
+                f"/conceptos/{id}",
+                json=data,
+                headers=auth_headers(token),
+            )
+    except httpx.HTTPError as exc:
+        raise ApiError("No se pudo conectar con la API.") from exc
+    if response.status_code != httpx.codes.OK:
+        raise ApiError(_error_detail(response), response.status_code)
+    return response.json()
+
+
+async def delete_concepto(token: str, id_concepto: str) -> None:
+    """Llama a ``DELETE /conceptos/{id_concepto}`` (clave de negocio, str).
+
+    204 significa borrado (o inexistente); el 409 trae el detalle del backend
+    cuando el concepto tiene consumos o cargos asociados.
+    """
+    try:
+        async with _new_client() as client:
+            response = await client.delete(
+                f"/conceptos/{id_concepto}",
+                headers=auth_headers(token),
+            )
+    except httpx.HTTPError as exc:
+        raise ApiError("No se pudo conectar con la API.") from exc
+    if response.status_code != httpx.codes.NO_CONTENT:
+        raise ApiError(_error_detail(response), response.status_code)
