@@ -1,0 +1,63 @@
+# Reverse proxy de fact-claro.
+# Acceso por IP interna / localhost con TLS generado por la propia Caddy (CA interna).
+
+{$SITE_ADDRESS:localhost} {
+    # CA interna: Caddy genera el certificado para la IP/localhost sin depender de
+    # Let's Encrypt. Confiar el root CA una vez por máquina cliente (ver README).
+    tls internal
+
+    # Compresión automática de respuestas.
+    encode gzip zstd
+
+    # --- API FastAPI ---
+    handle /health {
+        reverse_proxy app:8000
+    }
+
+    handle /auth {
+        reverse_proxy app:8000
+    }
+    handle /auth/* {
+        reverse_proxy app:8000
+    }
+
+    handle /ciclos {
+        reverse_proxy app:8000
+    }
+    handle /ciclos/* {
+        reverse_proxy app:8000
+    }
+
+    handle /conceptos {
+        reverse_proxy app:8000
+    }
+    handle /planes {
+        reverse_proxy app:8000
+    }
+    handle /cobranzas {
+        reverse_proxy app:8000
+    }
+    handle /lineas {
+        reverse_proxy app:8000
+    }
+
+    # Docs de FastAPI (Swagger/ReDoc), útiles para verificar.
+    handle /docs {
+        reverse_proxy app:8000
+    }
+    handle /docs/* {
+        reverse_proxy app:8000
+    }
+    handle /openapi.json {
+        reverse_proxy app:8000
+    }
+    handle /redoc {
+        reverse_proxy app:8000
+    }
+
+    # Todo lo demás → frontend (placeholder por ahora).
+    # La caché de estáticos del frontend real se ajusta en Fase 3 (Reflex).
+    handle {
+        reverse_proxy frontend:80
+    }
+}

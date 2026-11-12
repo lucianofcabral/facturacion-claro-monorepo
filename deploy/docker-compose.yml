@@ -1,0 +1,107 @@
+# Stack de producción de fact-claro: db + app + frontend + rpxy.
+# Red interna: solo rpxy publica puertos (80/443). El resto vive aislado.
+#
+# Uso local (dev, en tu docker de acá):
+#   cp deploy/env.example deploy/.env
+#   docker compose -f deploy/docker-compose.yml up -d --build
+#
+# En el server (lo levanta el ingeniero vía Portainer):
+#   1) build + push de la imagen `app` desde tu máquina (ver deploy/README.md)
+#   2) docker compose pull && docker compose up -d
+
+name: fact-claro
+
+services:
+  db:
+    image: postgres:16-alpine
+    environment:
+      POSTGRES_USER: ${DATABASE_USER:-claro}
+      POSTGRES_PASSWORD: ${DATABASE_PASSWORD:-claro}
+      POSTGRES_DB: ${DATABASE_SCHEMA:-fact_claro}
+    ports:
+      # Expone la db en el host para tocarla (psql, DBeaver, etc.).
+      # SOLO para dev: en producción sacá esta línea (la db queda en la red interna).
+      - "5432:5432"
+    volumes:
+      - fact_claro_pgdata:/var/lib/postgresql/data
+      # Estos scripts corren SOLO la primera vez que se crea el volumen.
+      # 01 = esquema, 02 = seed (dev). En producción, en lugar del seed,
+      # restaurá el backup con psql (ver deploy/README.md).
+      - ../sql/create_tables.sql:/docker-entrypoint-initdb.d/01_create_tables.sql:ro
+      - ../sql/seed_dev.sql:/docker-entrypoint-initdb.d/02_seed_dev.sql:ro
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U ${DATABASE_USER:-claro} -d ${DATABASE_SCHEMA:-fact_claro}"]
+      interval: 5s
+      timeout: 5s
+      retries: 10
+    mem_limit: 1g
+    cpus: "1.0"
+    restart: unless-stopped
+    networks: [internal]
+
+  app:
+    build:
+      context: ..
+      dockerfile: Dockerfile
+    image: fecca81/fact-claro-api:0.1.0
+    environment:
+      APP_ENV: prod
+      DATABASE_USER: ${DATABASE_USER:-claro}
+      DATABASE_PASSWORD: ${DATABASE_PASSWORD:-claro}
+      DATABASE_HOST: db
+      DATABASE_PORT: "5432"
+      DATABASE_SCHEMA: ${DATABASE_SCHEMA:-fact_claro}
+      JWT_SECRET: ${JWT_SECRET:-dev-secret-cambialo-en-produccion}
+      JWT_ALGORITHM: ${JWT_ALGORITHM:-HS256}
+      JWT_EXPIRE_MINUTES: ${JWT_EXPIRE_MINUTES:-480}
+    depends_on:
+      db:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD-SHELL", "python -c \"import urllib.request as u; u.urlopen('http://127.0.0.1:8000/health', timeout=3)\""]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+      start_period: 15s
+    mem_limit: 512m
+    cpus: "1.0"
+    restart: unless-stopped
+    networks: [internal]
+
+  frontend:
+    # Placeholder: reemplazar por la imagen Reflex cuando exista (Fase 3).
+    image: nginx:alpine
+    volumes:
+      - ./frontend:/usr/share/nginx/html:ro
+    mem_limit: 256m
+    cpus: "0.5"
+    restart: unless-stopped
+    networks: [internal]
+
+  rpxy:
+    image: caddy:2-alpine
+    environment:
+      SITE_ADDRESS: ${SITE_ADDRESS:-localhost}
+    ports:
+      - "80:80"
+      - "443:443"
+    volumes:
+      - ./Caddyfile:/etc/caddy/Caddyfile:ro
+      - caddy_data:/data
+      - caddy_config:/config
+    depends_on:
+      - app
+      - frontend
+    mem_limit: 128m
+    cpus: "0.5"
+    restart: unless-stopped
+    networks: [internal]
+
+volumes:
+  fact_claro_pgdata:
+  caddy_data:
+  caddy_config:
+
+networks:
+  internal:
+    driver: bridge

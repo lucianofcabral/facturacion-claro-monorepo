@@ -1,0 +1,16 @@
+# Evitar mandar al daemon archivos que no van a la imagen.
+.venv
+.git
+.pytest_cache
+.ruff_cache
+.codegraph
+.atl
+.agents
+odd
+docs
+deploy
+tests
+*.pyc
+__pycache__
+.env
+env.example
