@@ -19,3 +19,6 @@ docs/
 
 # Backups / scratch
 old/
+
+# Skills locales del proyecto (fuera del repo por decisión)
+.agents/
