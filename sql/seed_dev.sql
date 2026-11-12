@@ -5,8 +5,8 @@
 -- explícitos y ON CONFLICT DO NOTHING, así se puede re-correr sin duplicar.
 --
 -- Fase A: catálogos + entidades operativas (ciclos, facturas, líneas, equipos,
--- cuotas, consumos, cierres, documentos). El snapshot planilla/dataset (resumen
--- por línea y totales de /ciclos) se cablea en Fase B.
+-- cuotas, consumos, cierres, documentos).
+-- Fase B: snapshot planilla/dataset por cierre (lo que lee el resumen por línea).
 --
 -- Credenciales de login:
 --   admin / Admin123!   (rol admin)
@@ -196,6 +196,142 @@ INSERT INTO documento (document_hash, tipo, nombre, contenido, tamanio, mime, de
     ('eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee', 'resumen',     'resumen-2025-10.xlsx', NULL, 0, 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet', '', 3, 3),
     ('ffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff', 'resumen',     'resumen-2025-11.xlsx', NULL, 0, 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet', '', 4, 4)
 ON CONFLICT (document_hash) DO NOTHING;
+
+-- -----------------------------------------------------------------------------
+-- Planillas (una fila por tipo de "excel" que genera el cierre)
+--
+-- El resumen por línea (ResumenLineasCierreUseCase) lee SOLO el snapshot
+-- persistido de la planilla cuyo nombre contiene 'general'. CerrarCicloUseCase
+-- la crea con get-or-create por nombre, con esta misma descripción.
+-- -----------------------------------------------------------------------------
+INSERT INTO planilla (id, nombre, descripcion) VALUES
+    (1, 'general', 'Dataset general por linea')
+ON CONFLICT (nombre) DO NOTHING;
+
+-- -----------------------------------------------------------------------------
+-- Datasets (snapshot JSONB del cierre vigente, uno por cierre + planilla)
+--
+-- Shape exacto que persiste CerrarCicloUseCase:
+--   {"columnas": [<COLUMNAS_DATASET_GENERAL>],
+--    "filas":    [{"Nro Linea": ..., "Cod Cobranza": ..., ...}, ...]}
+--
+-- `filas` se arma acá con la MISMA agregación que DATASET_GENERAL_QUERY
+-- (src/.../repos/sql_dataset_repo.py) sobre los datos ya seedeados: consumos
+-- por línea con equipo_id NULL, cuotas de equipo del ciclo y solo líneas
+-- activas. Así el snapshot queda consistente con las tablas vivas sin
+-- duplicar valores a mano.
+-- -----------------------------------------------------------------------------
+WITH con AS (
+    SELECT f.ciclo_id,
+           cl.linea_id,
+           l.cobranza_id,
+           l.condicion,
+           SUM(cl.monto_neto)      AS neto,
+           SUM(cl.monto_impuestos) AS imp,
+           SUM(cl.monto_bruto)     AS bruto
+    FROM consumo_linea cl
+    JOIN factura f ON f.id = cl.factura_id
+    JOIN linea l   ON l.id = cl.linea_id
+    WHERE cl.equipo_id IS NULL          -- consumos de equipo NO van al cobrador
+    GROUP BY f.ciclo_id, cl.linea_id, l.cobranza_id, l.condicion
+),
+cuo AS (
+    SELECT cq.ciclo_id,
+           eq.linea_id,
+           cq.cobranza_id,
+           cq.condicion,
+           COUNT(DISTINCT eq.id)         AS equipos,
+           SUM(cq.monto_cuota_neto)      AS cuota_neto,
+           SUM(cq.monto_cuota_impuestos) AS cuota_imp,
+           SUM(cq.monto_cuota_bruto)     AS cuota_bruto
+    FROM cuota_equipo cq
+    JOIN equipo eq ON eq.id = cq.equipo_id
+    GROUP BY cq.ciclo_id, eq.linea_id, cq.cobranza_id, cq.condicion
+),
+claves AS (
+    SELECT ciclo_id, linea_id, cobranza_id, condicion FROM con
+    UNION
+    SELECT ciclo_id, linea_id, cobranza_id, condicion FROM cuo
+),
+filas AS (
+    SELECT
+        k.ciclo_id,
+        l.nro_linea,
+        c.cod_cobranza,
+        c.descripcion                          AS cobranza,
+        COALESCE(con.condicion, cuo.condicion) AS condicion,
+        l.propietario,
+        l.usuario,
+        COALESCE(con.neto, 0)                  AS monto_neto,
+        COALESCE(con.imp, 0)                   AS monto_impuestos,
+        COALESCE(con.bruto, 0)                 AS monto_total,
+        COALESCE(cuo.equipos, 0)               AS equipos,
+        COALESCE(cuo.cuota_neto, 0)            AS monto_cuota_neto,
+        COALESCE(cuo.cuota_imp, 0)             AS monto_cuota_impuestos,
+        COALESCE(cuo.cuota_bruto, 0)           AS monto_cuota_total
+    FROM claves k
+    JOIN linea l ON l.id = k.linea_id
+    LEFT JOIN cobranza c ON c.id = k.cobranza_id
+    LEFT JOIN con ON con.ciclo_id    = k.ciclo_id
+                 AND con.linea_id    = k.linea_id
+                 AND con.cobranza_id IS NOT DISTINCT FROM k.cobranza_id
+                 AND con.condicion   IS NOT DISTINCT FROM k.condicion
+    LEFT JOIN cuo ON cuo.ciclo_id    = k.ciclo_id
+                 AND cuo.linea_id    = k.linea_id
+                 AND cuo.cobranza_id IS NOT DISTINCT FROM k.cobranza_id
+                 AND cuo.condicion   IS NOT DISTINCT FROM k.condicion
+    WHERE l.active
+),
+snapshots AS (
+    SELECT
+        f.ciclo_id,
+        jsonb_agg(
+            jsonb_build_object(
+                'Nro Linea',             f.nro_linea,
+                'Cod Cobranza',          f.cod_cobranza,
+                'Cobranza',              f.cobranza,
+                'Condicion',             f.condicion,
+                'Propietario',           f.propietario,
+                'Usuario',               f.usuario,
+                'Monto Neto',            f.monto_neto,
+                'Monto Impuestos',       f.monto_impuestos,
+                'Monto Total',           f.monto_total,
+                'Equipos',               f.equipos,
+                'Monto Cuota Neto',      f.monto_cuota_neto,
+                'Monto Cuota Impuestos', f.monto_cuota_impuestos,
+                'Monto Cuota Total',     f.monto_cuota_total
+            )
+            ORDER BY f.nro_linea, f.cod_cobranza
+        ) AS filas
+    FROM filas f
+    GROUP BY f.ciclo_id
+)
+INSERT INTO dataset (cierre_id, planilla_id, datos)
+SELECT
+    ci.id,
+    p.id,
+    jsonb_build_object(
+        'columnas', jsonb_build_array(
+            'Nro Linea',
+            'Cod Cobranza',
+            'Cobranza',
+            'Condicion',
+            'Propietario',
+            'Usuario',
+            'Monto Neto',
+            'Monto Impuestos',
+            'Monto Total',
+            'Equipos',
+            'Monto Cuota Neto',
+            'Monto Cuota Impuestos',
+            'Monto Cuota Total'
+        ),
+        'filas', COALESCE(s.filas, '[]'::jsonb)
+    )
+FROM cierre ci
+CROSS JOIN (SELECT id FROM planilla WHERE nombre = 'general') p
+LEFT JOIN snapshots s ON s.ciclo_id = ci.ciclo_id
+ON CONFLICT (cierre_id, planilla_id) DO NOTHING;
 
 -- -----------------------------------------------------------------------------
 -- Alinear las secuencias SERIAL con los ids explícitos (evita colisiones al
