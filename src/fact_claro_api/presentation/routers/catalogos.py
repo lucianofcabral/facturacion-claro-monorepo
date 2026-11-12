@@ -1,18 +1,47 @@
-"""Rutas de catálogos (datos maestros) — solo lectura.
+"""Rutas de catálogos (datos maestros): lectura y escritura.
 
 Un catálogo es una tabla de referencia (conceptos, planes, cobranzas, líneas).
-Estos endpoints reutilizan las entidades de dominio como modelo de respuesta:
-ya son Pydantic y no exponen secretos. La escritura (create/edit/delete) vendrá
-en un paso siguiente con schemas de request propios.
+Los endpoints de lectura reutilizan las entidades de dominio como modelo de
+respuesta: ya son Pydantic y no exponen secretos. La escritura reusa los use
+cases de `application/`: POST recibe el DTO create del dominio (ya validado) y
+devuelve 201 con la entidad creada, PUT recibe un `*UpdateRequest` sin `id`
+(la ruta arma el `*Edit` con el id del path) y devuelve 200 con la entidad
+actualizada, DELETE opera por clave de negocio y devuelve 204. Cobranza no
+expone DELETE: su use case de eliminación no existe en este repo.
 """
 
-from fastapi import APIRouter, Depends
+from fastapi import APIRouter, Depends, status
 
 from fact_claro_api.application.use_cases.catalogos import (
+    CrearConceptoUseCase,
+    CrearLineaUseCase,
+    CrearPlanUseCase,
+    EditarConceptoUseCase,
+    EditarLineaUseCase,
+    EditarPlanUseCase,
+    EliminarConceptoUseCase,
+    EliminarLineaUseCase,
+    EliminarPlanUseCase,
     ListarCobranzasUseCase,
     ListarConceptosUseCase,
     ListarLineasUseCase,
     ListarPlanesUseCase,
+)
+from fact_claro_api.application.use_cases.cobranzas import (
+    CrearCobranzaUseCase,
+    EditarCobranzaUseCase,
+)
+from fact_claro_api.domain.dto.create import (
+    CobranzaCreate,
+    ConceptoCreate,
+    LineaCreate,
+    PlanCreate,
+)
+from fact_claro_api.domain.dto.edit import (
+    CobranzaEdit,
+    ConceptoEdit,
+    LineaEdit,
+    PlanEdit,
 )
 from fact_claro_api.domain.entities import (
     CobranzaEntity,
@@ -23,6 +52,12 @@ from fact_claro_api.domain.entities import (
 )
 from fact_claro_api.domain.ports.uow import UnitOfWorkPort
 from fact_claro_api.presentation.deps import get_uow
+from fact_claro_api.presentation.schemas.catalogos import (
+    CobranzaUpdateRequest,
+    ConceptoUpdateRequest,
+    LineaUpdateRequest,
+    PlanUpdateRequest,
+)
 from fact_claro_api.presentation.security import get_current_user
 
 router = APIRouter(tags=["catalogos"])
@@ -36,12 +71,76 @@ def listar_conceptos(
     return ListarConceptosUseCase(uow).execute()
 
 
+@router.post(
+    "/conceptos", response_model=ConceptoEntity, status_code=status.HTTP_201_CREATED
+)
+def crear_concepto(
+    concepto_nuevo: ConceptoCreate,
+    uow: UnitOfWorkPort = Depends(get_uow),
+    _: UsuarioEntity = Depends(get_current_user),
+) -> ConceptoEntity:
+    return CrearConceptoUseCase(uow).execute(concepto_nuevo)
+
+
+@router.put("/conceptos/{id}", response_model=ConceptoEntity)
+def editar_concepto(
+    id: int,
+    cambio: ConceptoUpdateRequest,
+    uow: UnitOfWorkPort = Depends(get_uow),
+    _: UsuarioEntity = Depends(get_current_user),
+) -> ConceptoEntity:
+    return EditarConceptoUseCase(uow).execute(
+        ConceptoEdit(id=id, **cambio.model_dump(exclude_unset=True))
+    )
+
+
+@router.delete("/conceptos/{id_concepto}", status_code=status.HTTP_204_NO_CONTENT)
+def eliminar_concepto(
+    id_concepto: str,
+    uow: UnitOfWorkPort = Depends(get_uow),
+    _: UsuarioEntity = Depends(get_current_user),
+) -> None:
+    EliminarConceptoUseCase(uow).execute(id_concepto)
+
+
 @router.get("/planes", response_model=list[PlanEntity])
 def listar_planes(
     uow: UnitOfWorkPort = Depends(get_uow),
     _: UsuarioEntity = Depends(get_current_user),
 ) -> list[PlanEntity]:
     return ListarPlanesUseCase(uow).execute()
+
+
+@router.post(
+    "/planes", response_model=PlanEntity, status_code=status.HTTP_201_CREATED
+)
+def crear_plan(
+    plan_nuevo: PlanCreate,
+    uow: UnitOfWorkPort = Depends(get_uow),
+    _: UsuarioEntity = Depends(get_current_user),
+) -> PlanEntity:
+    return CrearPlanUseCase(uow).execute(plan_nuevo)
+
+
+@router.put("/planes/{id}", response_model=PlanEntity)
+def editar_plan(
+    id: int,
+    cambio: PlanUpdateRequest,
+    uow: UnitOfWorkPort = Depends(get_uow),
+    _: UsuarioEntity = Depends(get_current_user),
+) -> PlanEntity:
+    return EditarPlanUseCase(uow).execute(
+        PlanEdit(id=id, **cambio.model_dump(exclude_unset=True))
+    )
+
+
+@router.delete("/planes/{id_plan}", status_code=status.HTTP_204_NO_CONTENT)
+def eliminar_plan(
+    id_plan: str,
+    uow: UnitOfWorkPort = Depends(get_uow),
+    _: UsuarioEntity = Depends(get_current_user),
+) -> None:
+    EliminarPlanUseCase(uow).execute(id_plan)
 
 
 @router.get("/cobranzas", response_model=list[CobranzaEntity])
@@ -52,9 +151,64 @@ def listar_cobranzas(
     return ListarCobranzasUseCase(uow).execute()
 
 
+@router.post(
+    "/cobranzas", response_model=CobranzaEntity, status_code=status.HTTP_201_CREATED
+)
+def crear_cobranza(
+    cobranza_nueva: CobranzaCreate,
+    uow: UnitOfWorkPort = Depends(get_uow),
+    _: UsuarioEntity = Depends(get_current_user),
+) -> CobranzaEntity:
+    return CrearCobranzaUseCase(uow).execute(cobranza_nueva)
+
+
+@router.put("/cobranzas/{id}", response_model=CobranzaEntity)
+def editar_cobranza(
+    id: int,
+    cambio: CobranzaUpdateRequest,
+    uow: UnitOfWorkPort = Depends(get_uow),
+    _: UsuarioEntity = Depends(get_current_user),
+) -> CobranzaEntity:
+    return EditarCobranzaUseCase(uow).execute(
+        CobranzaEdit(id=id, **cambio.model_dump(exclude_unset=True))
+    )
+
+
 @router.get("/lineas", response_model=list[LineaEntity])
 def listar_lineas(
     uow: UnitOfWorkPort = Depends(get_uow),
     _: UsuarioEntity = Depends(get_current_user),
 ) -> list[LineaEntity]:
     return ListarLineasUseCase(uow).execute()
+
+
+@router.post(
+    "/lineas", response_model=LineaEntity, status_code=status.HTTP_201_CREATED
+)
+def crear_linea(
+    linea_nueva: LineaCreate,
+    uow: UnitOfWorkPort = Depends(get_uow),
+    _: UsuarioEntity = Depends(get_current_user),
+) -> LineaEntity:
+    return CrearLineaUseCase(uow).execute(linea_nueva)
+
+
+@router.put("/lineas/{id}", response_model=LineaEntity)
+def editar_linea(
+    id: int,
+    cambio: LineaUpdateRequest,
+    uow: UnitOfWorkPort = Depends(get_uow),
+    _: UsuarioEntity = Depends(get_current_user),
+) -> LineaEntity:
+    return EditarLineaUseCase(uow).execute(
+        LineaEdit(id=id, **cambio.model_dump(exclude_unset=True))
+    )
+
+
+@router.delete("/lineas/{nro_linea}", status_code=status.HTTP_204_NO_CONTENT)
+def eliminar_linea(
+    nro_linea: str,
+    uow: UnitOfWorkPort = Depends(get_uow),
+    _: UsuarioEntity = Depends(get_current_user),
+) -> None:
+    EliminarLineaUseCase(uow).execute(nro_linea)
