@@ -365,3 +365,22 @@ async def get_resumen(
     if response.status_code != httpx.codes.OK:
         raise ApiError(_error_detail(response), response.status_code)
     return response.json()
+
+
+async def get_factura_pdf(token: str, ciclo_id: int) -> bytes:
+    """Llama a ``POST /ciclos/{id}/factura`` y devuelve los bytes del PDF.
+
+    La respuesta es binaria (``application/pdf``), no JSON; los errores sí
+    vienen como ``{"detail": ...}``.
+    """
+    try:
+        async with _new_client() as client:
+            response = await client.post(
+                f"/ciclos/{ciclo_id}/factura",
+                headers=auth_headers(token),
+            )
+    except httpx.HTTPError as exc:
+        raise ApiError("No se pudo conectar con la API.") from exc
+    if response.status_code != httpx.codes.OK:
+        raise ApiError(_error_detail(response), response.status_code)
+    return response.content

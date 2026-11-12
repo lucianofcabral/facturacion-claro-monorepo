@@ -17,7 +17,7 @@ endpoints de lectura ya expuestos por la API.
 
 - **T1** — Ciclos: listado paginado con totales (S1, S2) — 3c-1 ✅
 - **T2** — Resumen por línea con selector de cobranzas (S1, S3) — 3c-2 ✅
-- **T3** — Factura: descarga del PDF (S1, S4) — 3c-3
+- **T3** — Factura: descarga del PDF (S1, S4) — 3c-3 ✅
 - **T4** — Cierre: verificación integral + commits (S1–S4)
 
 ## Log
@@ -35,3 +35,6 @@ endpoints de lectura ya expuestos por la API.
   live `GET /ciclos/4/resumen?cod_cobranzas=COB_01,COB_02` → `{columnas: 7,
   filas: 4}`. Tabla genérica aplanada a `resumen_celdas` (rx.foreach no indexa
   dicts sin tipar).
+- **L6** — 3c-3 verificado: 10 checks ad-hoc OK y `reflex export` EXIT=0;
+  live `POST /ciclos/4/factura` → 200 PDF (2892 bytes, `%PDF-1.4`). Descarga
+  vía `rx.download(data=bytes)` (base64 data URI, sin archivo en disco).

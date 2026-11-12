@@ -21,6 +21,7 @@ def ciclos_tabla() -> rx.Component:
                 rx.table.column_header_cell("IVA 21"),
                 rx.table.column_header_cell("IVA 10,5"),
                 rx.table.column_header_cell("Total factura"),
+                rx.table.column_header_cell("Factura"),
             ),
         ),
         rx.table.body(
@@ -39,6 +40,20 @@ def ciclos_tabla() -> rx.Component:
                     rx.table.cell(ciclo["iva21_fmt"]),
                     rx.table.cell(ciclo["iva10_5_fmt"]),
                     rx.table.cell(rx.text(ciclo["total_factura_fmt"], weight="bold")),
+                    rx.table.cell(
+                        rx.button(
+                            rx.cond(
+                                CiclosState.descargando == ciclo["id"],
+                                rx.spinner(size="1"),
+                                rx.icon("download", size=14),
+                            ),
+                            "PDF",
+                            size="1",
+                            variant="soft",
+                            on_click=CiclosState.descargar_factura(ciclo["id"]),
+                            disabled=CiclosState.descargando == ciclo["id"],
+                        )
+                    ),
                 ),
             ),
         ),
