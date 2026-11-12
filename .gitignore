@@ -16,3 +16,6 @@ docs/
 .env
 .env.*
 !.env.example
+
+# Backups / scratch
+old/
