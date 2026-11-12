@@ -26,7 +26,8 @@ chico y verificable por vez, con su commit.
 - **T4** — Replicar a planes: listar + alta + editar + inactivar/activar
   (toggle `active`) (S2) — 3b-4 ✅
 - **T5** — Replicar a cobranzas: listar + alta + editar (sin borrar) (S2) — 3b-5 ✅
-- **T6** — Replicar a líneas: listar + alta + editar + borrar (S2) — 3b-6
+- **T6** — Replicar a líneas: listar + alta + editar + inactivar/activar
+  (toggle `active`), FK cobranza + condición (S2) — 3b-6 ✅
 - **T7** — Cierre: verificación integral + commits (S1–S4)
 
 ## Log
@@ -56,3 +57,7 @@ chico y verificable por vez, con su commit.
 - **L8** — 3b-5 verificado: 19 checks ad-hoc OK y `reflex export` EXIT=0;
   ciclo live POST/PUT/409 + limpieza por SQL. El buscador de cobranzas filtra
   en el cliente (substring case-insensitive) sobre la lista cargada.
+- **L9** — 3b-6 verificado: 23 checks ad-hoc OK y `reflex export` EXIT=0;
+  ciclo live POST/PUT(toggle)/PUT(edición) + limpieza por SQL. Hubo un RED
+  real de compilación (UntypedVarError al indexar la cobranza anidada) que se
+  corrigió aplanando `cobranza_codigo` en `lineas_filtradas`.

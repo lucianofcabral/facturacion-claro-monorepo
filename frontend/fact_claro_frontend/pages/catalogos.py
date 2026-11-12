@@ -1,18 +1,20 @@
 """Páginas de catálogos.
 
-Conceptos (3b-1..3b-3), planes (3b-4) y cobranzas (3b-5) ya tienen pantallas
-reales; líneas sigue como placeholder hasta su slice.
+Conceptos (3b-1..3b-3), planes (3b-4), cobranzas (3b-5) y líneas (3b-6) ya
+tienen pantallas reales consumiendo la API.
 """
 
 import reflex as rx
 
-from ..components.layout import section_page, shell
+from ..components.layout import shell
 from ..state import (
+    CONDICION_OPCIONES,
     TIPO_CONCEPTO_OPCIONES,
     TIPO_PLAN_OPCIONES,
     TIPO_VACIO,
     CobranzasState,
     ConceptosState,
+    LineasState,
     PlanesState,
 )
 
@@ -875,8 +877,394 @@ def cobranzas_page() -> rx.Component:
     )
 
 
+def cobranza_select(value, on_change) -> rx.Component:
+    """Select de cobranza con las opciones cargadas por ``LineasState``."""
+    return rx.select.root(
+        rx.select.trigger(placeholder="—", width="100%"),
+        rx.select.content(
+            rx.select.group(
+                rx.select.item("—", value=TIPO_VACIO),
+                rx.foreach(
+                    LineasState.cobranza_opciones_select,
+                    lambda opcion: rx.select.item(
+                        opcion["label"], value=opcion["value"]
+                    ),
+                ),
+            ),
+            position="popper",
+        ),
+        value=value,
+        on_change=on_change,
+    )
+
+
+def lineas_tabla() -> rx.Component:
+    """Tabla de líneas con estado (suspendida/activa) y acciones por fila."""
+    return rx.table.root(
+        rx.table.header(
+            rx.table.row(
+                rx.table.column_header_cell("nro_linea"),
+                rx.table.column_header_cell("Cobranza"),
+                rx.table.column_header_cell("Condición"),
+                rx.table.column_header_cell("Propietario"),
+                rx.table.column_header_cell("Usuario"),
+                rx.table.column_header_cell("Estado"),
+                rx.table.column_header_cell("Acciones"),
+            ),
+        ),
+        rx.table.body(
+            rx.foreach(
+                LineasState.lineas_filtradas,
+                lambda linea: rx.table.row(
+                    rx.table.row_header_cell(linea["nro_linea"]),
+                    rx.table.cell(
+                        rx.cond(
+                            linea["cobranza_codigo"],
+                            linea["cobranza_codigo"],
+                            "—",
+                        )
+                    ),
+                    rx.table.cell(
+                        rx.cond(linea["condicion"], linea["condicion"], "—")
+                    ),
+                    rx.table.cell(
+                        rx.cond(linea["propietario"], linea["propietario"], "—")
+                    ),
+                    rx.table.cell(
+                        rx.cond(linea["usuario"], linea["usuario"], "—")
+                    ),
+                    rx.table.cell(
+                        rx.hstack(
+                            rx.cond(
+                                linea["suspendida"],
+                                rx.badge(
+                                    "Suspendida",
+                                    color_scheme="amber",
+                                    variant="soft",
+                                ),
+                                rx.fragment(),
+                            ),
+                            rx.cond(
+                                linea["active"],
+                                rx.badge(
+                                    "Activo", color_scheme="green", variant="soft"
+                                ),
+                                rx.badge(
+                                    "Inactivo", color_scheme="gray", variant="soft"
+                                ),
+                            ),
+                            spacing="1",
+                            wrap="wrap",
+                        )
+                    ),
+                    rx.table.cell(
+                        rx.hstack(
+                            rx.button(
+                                rx.icon("pencil", size=14),
+                                "Editar",
+                                size="1",
+                                variant="soft",
+                                on_click=LineasState.abrir_edicion(linea),
+                            ),
+                            rx.button(
+                                rx.icon("power", size=14),
+                                rx.cond(linea["active"], "Inactivar", "Activar"),
+                                size="1",
+                                variant="soft",
+                                color_scheme=rx.cond(
+                                    linea["active"], "red", "green"
+                                ),
+                                on_click=LineasState.toggle_activo(linea),
+                            ),
+                            spacing="2",
+                        )
+                    ),
+                ),
+            ),
+        ),
+        width="100%",
+    )
+
+
+def lineas_filtro() -> rx.Component:
+    return rx.checkbox(
+        "Sólo inactivas",
+        checked=LineasState.solo_inactivas,
+        on_change=LineasState.set_solo_inactivas,
+        size="2",
+    )
+
+
+def lineas_campos_texto(propietario, usuario, obs, on_propietario, on_usuario, on_obs):
+    """Trío propietario/usuario/observación compartido por alta y edición."""
+    return rx.vstack(
+        rx.vstack(
+            rx.text("Propietario", size="2", weight="medium"),
+            rx.input(
+                value=propietario,
+                on_change=on_propietario,
+                placeholder="Propietario de la línea (opcional)",
+                width="100%",
+            ),
+            spacing="1",
+            width="100%",
+            align="start",
+        ),
+        rx.vstack(
+            rx.text("Usuario", size="2", weight="medium"),
+            rx.input(
+                value=usuario,
+                on_change=on_usuario,
+                placeholder="Usuario de la línea (opcional)",
+                width="100%",
+            ),
+            spacing="1",
+            width="100%",
+            align="start",
+        ),
+        rx.vstack(
+            rx.text("Observaciones", size="2", weight="medium"),
+            rx.input(
+                value=obs,
+                on_change=on_obs,
+                placeholder="Observaciones (opcional)",
+                width="100%",
+            ),
+            spacing="1",
+            width="100%",
+            align="start",
+        ),
+        spacing="3",
+        width="100%",
+    )
+
+
+def lineas_dialogo_edicion() -> rx.Component:
+    """Diálogo de edición (sin nro_linea ni suspendida, como LineaEdit)."""
+    return rx.dialog.root(
+        rx.dialog.content(
+            rx.dialog.title("Editar línea"),
+            rx.vstack(
+                rx.vstack(
+                    rx.text("Cobranza", size="2", weight="medium"),
+                    cobranza_select(
+                        LineasState.edit_cobranza,
+                        LineasState.set_edit_cobranza,
+                    ),
+                    spacing="1",
+                    width="100%",
+                    align="start",
+                ),
+                rx.vstack(
+                    rx.text("Condición", size="2", weight="medium"),
+                    tipo_select(
+                        CONDICION_OPCIONES,
+                        LineasState.edit_condicion,
+                        LineasState.set_edit_condicion,
+                    ),
+                    spacing="1",
+                    width="100%",
+                    align="start",
+                ),
+                lineas_campos_texto(
+                    LineasState.edit_propietario,
+                    LineasState.edit_usuario,
+                    LineasState.edit_obs,
+                    LineasState.set_edit_propietario,
+                    LineasState.set_edit_usuario,
+                    LineasState.set_edit_obs,
+                ),
+                campo_switch(
+                    "Activa",
+                    LineasState.edit_active,
+                    LineasState.set_edit_active,
+                ),
+                rx.cond(
+                    LineasState.error != "",
+                    rx.text(
+                        LineasState.error,
+                        size="2",
+                        color=rx.color("red", 11),
+                        width="100%",
+                    ),
+                    rx.fragment(),
+                ),
+                rx.hstack(
+                    rx.dialog.close(
+                        rx.button("Cancelar", variant="soft", color_scheme="gray")
+                    ),
+                    rx.button(
+                        rx.cond(
+                            LineasState.guardando,
+                            rx.spinner(size="1"),
+                            rx.text("Guardar"),
+                        ),
+                        on_click=LineasState.guardar_edicion,
+                        disabled=LineasState.guardando,
+                    ),
+                    spacing="3",
+                    justify="end",
+                    width="100%",
+                ),
+                spacing="4",
+                width="100%",
+            ),
+            max_width="34em",
+            max_height="85vh",
+            overflow_y="auto",
+        ),
+        open=LineasState.editando,
+        on_open_change=LineasState.set_editando,
+    )
+
+
+def lineas_dialogo_nuevo() -> rx.Component:
+    """Diálogo de alta de línea (POST /lineas) con todos los campos."""
+    return rx.dialog.root(
+        rx.dialog.content(
+            rx.dialog.title("Nueva línea"),
+            rx.vstack(
+                rx.vstack(
+                    rx.text("nro_linea", size="2", weight="medium"),
+                    rx.input(
+                        value=LineasState.nuevo_nro_linea,
+                        on_change=LineasState.set_nuevo_nro_linea,
+                        placeholder="Solo dígitos, 4 a 25 (ej. 3511234567)",
+                        width="100%",
+                    ),
+                    spacing="1",
+                    width="100%",
+                    align="start",
+                ),
+                rx.vstack(
+                    rx.text("Cobranza", size="2", weight="medium"),
+                    cobranza_select(
+                        LineasState.nuevo_cobranza,
+                        LineasState.set_nuevo_cobranza,
+                    ),
+                    spacing="1",
+                    width="100%",
+                    align="start",
+                ),
+                rx.vstack(
+                    rx.text("Condición", size="2", weight="medium"),
+                    tipo_select(
+                        CONDICION_OPCIONES,
+                        LineasState.nuevo_condicion,
+                        LineasState.set_nuevo_condicion,
+                    ),
+                    spacing="1",
+                    width="100%",
+                    align="start",
+                ),
+                lineas_campos_texto(
+                    LineasState.nuevo_propietario,
+                    LineasState.nuevo_usuario,
+                    LineasState.nuevo_obs,
+                    LineasState.set_nuevo_propietario,
+                    LineasState.set_nuevo_usuario,
+                    LineasState.set_nuevo_obs,
+                ),
+                campo_switch(
+                    "Suspendida",
+                    LineasState.nuevo_suspendida,
+                    LineasState.set_nuevo_suspendida,
+                ),
+                campo_switch(
+                    "Activa",
+                    LineasState.nuevo_active,
+                    LineasState.set_nuevo_active,
+                ),
+                rx.cond(
+                    LineasState.nuevo_error != "",
+                    rx.text(
+                        LineasState.nuevo_error,
+                        size="2",
+                        color=rx.color("red", 11),
+                        width="100%",
+                    ),
+                    rx.fragment(),
+                ),
+                rx.hstack(
+                    rx.dialog.close(
+                        rx.button("Cancelar", variant="soft", color_scheme="gray")
+                    ),
+                    rx.button(
+                        rx.cond(
+                            LineasState.nuevo_guardando,
+                            rx.spinner(size="1"),
+                            rx.text("Guardar"),
+                        ),
+                        on_click=LineasState.guardar_nuevo,
+                        disabled=LineasState.nuevo_guardando,
+                    ),
+                    spacing="3",
+                    justify="end",
+                    width="100%",
+                ),
+                spacing="4",
+                width="100%",
+            ),
+            max_width="34em",
+            max_height="85vh",
+            overflow_y="auto",
+        ),
+        open=LineasState.nuevo_abierto,
+        on_open_change=LineasState.set_nuevo_abierto,
+    )
+
+
 def lineas_page() -> rx.Component:
-    return section_page(
-        "Líneas",
-        "Catálogo de líneas telefónicas.",
+    return shell(
+        rx.vstack(
+            rx.heading("Líneas", size="7", as_="h1"),
+            rx.text(
+                "Catálogo de líneas telefónicas.",
+                size="3",
+                color=rx.color("gray", 11),
+            ),
+            spacing="2",
+            width="100%",
+            align="start",
+        ),
+        lineas_dialogo_nuevo(),
+        lineas_dialogo_edicion(),
+        rx.cond(
+            LineasState.error != "",
+            rx.text(
+                LineasState.error,
+                size="2",
+                color=rx.color("red", 11),
+                width="100%",
+            ),
+            rx.fragment(),
+        ),
+        rx.hstack(
+            lineas_filtro(),
+            rx.spacer(),
+            rx.button(
+                rx.icon("plus", size=16),
+                "Nueva línea",
+                size="2",
+                on_click=LineasState.abrir_nuevo,
+            ),
+            width="100%",
+            align="center",
+        ),
+        rx.cond(
+            LineasState.cargando,
+            rx.center(rx.spinner(size="3"), width="100%", padding="2em"),
+            rx.cond(
+                LineasState.lineas_filtradas.length() > 0,
+                lineas_tabla(),
+                rx.card(
+                    rx.text(
+                        "No hay líneas para mostrar.",
+                        size="2",
+                        color=rx.color("gray", 11),
+                    ),
+                    width="100%",
+                ),
+            ),
+        ),
     )

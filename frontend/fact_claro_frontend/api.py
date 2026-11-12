@@ -234,3 +234,57 @@ async def update_cobranza(token: str, id: int, data: dict) -> dict[str, Any]:
     if response.status_code != httpx.codes.OK:
         raise ApiError(_error_detail(response), response.status_code)
     return response.json()
+
+
+async def list_lineas(token: str) -> list[dict[str, Any]]:
+    """Llama a ``GET /lineas`` con el token y devuelve la lista.
+
+    Cada línea trae la cobranza anidada (``cobranza.cod_cobranza``).
+    """
+    try:
+        async with _new_client() as client:
+            response = await client.get("/lineas", headers=auth_headers(token))
+    except httpx.HTTPError as exc:
+        raise ApiError("No se pudo conectar con la API.") from exc
+    if response.status_code != httpx.codes.OK:
+        raise ApiError(_error_detail(response), response.status_code)
+    return response.json()
+
+
+async def create_linea(token: str, data: dict) -> dict[str, Any]:
+    """Llama a ``POST /lineas`` y devuelve la entidad creada (201).
+
+    El 409 trae el detalle del backend cuando el ``nro_linea`` ya existe.
+    """
+    try:
+        async with _new_client() as client:
+            response = await client.post(
+                "/lineas",
+                json=data,
+                headers=auth_headers(token),
+            )
+    except httpx.HTTPError as exc:
+        raise ApiError("No se pudo conectar con la API.") from exc
+    if response.status_code != httpx.codes.CREATED:
+        raise ApiError(_error_detail(response), response.status_code)
+    return response.json()
+
+
+async def update_linea(token: str, id: int, data: dict) -> dict[str, Any]:
+    """Llama a ``PUT /lineas/{id}`` y devuelve la entidad.
+
+    La edición no acepta ``suspendida``; el toggle de activo usa
+    ``{"active": bool}``.
+    """
+    try:
+        async with _new_client() as client:
+            response = await client.put(
+                f"/lineas/{id}",
+                json=data,
+                headers=auth_headers(token),
+            )
+    except httpx.HTTPError as exc:
+        raise ApiError("No se pudo conectar con la API.") from exc
+    if response.status_code != httpx.codes.OK:
+        raise ApiError(_error_detail(response), response.status_code)
+    return response.json()

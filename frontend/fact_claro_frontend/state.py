@@ -26,6 +26,16 @@ TIPO_PLAN_OPCIONES = [
     "Servicios Fijos",
 ]
 
+CONDICION_OPCIONES = [
+    "No Existe",
+    "SM",
+    "Productores",
+    "Empleados",
+    "Concejo",
+    "Empleados Solo Excedentes",
+    "Otros",
+]
+
 
 class AuthState(rx.State):
     """Token + usuario autenticado y estado del formulario de login."""
@@ -814,3 +824,362 @@ class CobranzasState(rx.State):
             return
         self._reset_nuevo()
         yield CobranzasState.load
+
+
+class LineasState(rx.State):
+    """Listado, alta, edición e inactivación del catálogo de líneas.
+
+    El borrado no se usa (se inactiva con ``PUT /lineas/{id}``). La edición no
+    toca ``nro_linea`` ni ``suspendida``, que no están en ``LineaEdit``.
+    """
+
+    lineas: list[dict] = []
+    cargando: bool = False
+    error: str = ""
+
+    # Cobranzas para el select del formulario (si falla, queda vacío).
+    cobranzas_opciones: list[dict] = []
+
+    # Filtro de la tabla.
+    solo_inactivas: bool = False
+
+    # Diálogo de edición (sin nro_linea ni suspendida).
+    editando: bool = False
+    edit_id: int = 0
+    edit_cobranza: str = TIPO_VACIO
+    edit_condicion: str = TIPO_VACIO
+    edit_propietario: str = ""
+    edit_usuario: str = ""
+    edit_obs: str = ""
+    edit_active: bool = True
+    guardando: bool = False
+
+    # Diálogo de alta.
+    nuevo_abierto: bool = False
+    nuevo_nro_linea: str = ""
+    nuevo_cobranza: str = TIPO_VACIO
+    nuevo_condicion: str = TIPO_VACIO
+    nuevo_propietario: str = ""
+    nuevo_usuario: str = ""
+    nuevo_obs: str = ""
+    nuevo_suspendida: bool = False
+    nuevo_active: bool = True
+    nuevo_guardando: bool = False
+    nuevo_error: str = ""
+
+    @rx.var
+    def lineas_filtradas(self) -> list[dict]:
+        """Filas a mostrar, con el código de cobranza ya aplanado para la tabla."""
+        filas = self.lineas
+        if self.solo_inactivas:
+            filas = [linea for linea in filas if not linea.get("active")]
+        return [
+            {
+                **linea,
+                "cobranza_codigo": (linea.get("cobranza") or {}).get("cod_cobranza")
+                or "",
+            }
+            for linea in filas
+        ]
+
+    @rx.var
+    def cobranza_opciones_select(self) -> list[dict]:
+        """Opciones del select de cobranza: value = id (str), label legible."""
+        return [
+            {
+                "value": str(c.get("id")),
+                "label": f"{c.get('cod_cobranza') or ''} — {c.get('cobranza') or ''}",
+            }
+            for c in self.cobranzas_opciones
+        ]
+
+    @rx.event
+    async def load(self):
+        """Trae líneas y (para el select) cobranzas usando el token de AuthState."""
+        auth = await self.get_state(AuthState)
+        if not auth.token:
+            # Sin sesión no se llama a la API (check_auth ya redirige al login).
+            self.lineas = []
+            self.cobranzas_opciones = []
+            self.error = ""
+            return
+        self.cargando = True
+        self.error = ""
+        yield  # muestra el spinner antes de la llamada HTTP
+        try:
+            self.lineas = await api.list_lineas(auth.token)
+        except api.ApiError as exc:
+            self.lineas = []
+            self.error = exc.detail
+        try:
+            self.cobranzas_opciones = await api.list_cobranzas(auth.token)
+        except api.ApiError:
+            # El select queda vacío, pero el listado de líneas se mantiene.
+            self.cobranzas_opciones = []
+        self.cargando = False
+
+    @rx.event
+    def set_solo_inactivas(self, value: bool):
+        self.solo_inactivas = value
+
+    @rx.event
+    async def toggle_activo(self, linea: dict):
+        """Invierte ``active`` de la línea con un PUT y recarga el listado."""
+        auth = await self.get_state(AuthState)
+        if not auth.token:
+            self.error = "Sesión no iniciada."
+            return
+        id_linea = int(linea.get("id") or 0)
+        if not id_linea:
+            self.error = "No hay línea seleccionada."
+            return
+        self.error = ""
+        yield
+        try:
+            await api.update_linea(
+                auth.token,
+                id_linea,
+                {"active": not bool(linea.get("active"))},
+            )
+        except api.ApiError as exc:
+            self.error = exc.detail
+            return
+        yield LineasState.load
+
+    # --- Edición -----------------------------------------------------------
+
+    def _reset_edicion(self):
+        """Helper (no event): deja el formulario de edición vacío y cerrado."""
+        self.editando = False
+        self.edit_id = 0
+        self.edit_cobranza = TIPO_VACIO
+        self.edit_condicion = TIPO_VACIO
+        self.edit_propietario = ""
+        self.edit_usuario = ""
+        self.edit_obs = ""
+        self.edit_active = True
+        self.guardando = False
+
+    @rx.event
+    def abrir_edicion(self, linea: dict):
+        """Prellena el diálogo con la fila clickeada."""
+        self.edit_id = int(linea.get("id") or 0)
+        cobranza = linea.get("cobranza") or {}
+        self.edit_cobranza = (
+            str(cobranza.get("id")) if cobranza.get("id") else TIPO_VACIO
+        )
+        self.edit_condicion = str(linea.get("condicion") or TIPO_VACIO)
+        self.edit_propietario = str(linea.get("propietario") or "")
+        self.edit_usuario = str(linea.get("usuario") or "")
+        self.edit_obs = str(linea.get("obs") or "")
+        self.edit_active = bool(linea.get("active"))
+        self.editando = True
+        self.error = ""
+
+    @rx.event
+    def cerrar_edicion(self):
+        self._reset_edicion()
+
+    @rx.event
+    def set_editando(self, value: bool):
+        """Sincroniza el ``open`` del diálogo (incluye cerrar con Escape)."""
+        if value:
+            self.editando = True
+        else:
+            self._reset_edicion()
+
+    @rx.event
+    def set_edit_cobranza(self, value: str):
+        self.edit_cobranza = value
+
+    @rx.event
+    def set_edit_condicion(self, value: str):
+        self.edit_condicion = value
+
+    @rx.event
+    def set_edit_propietario(self, value: str):
+        self.edit_propietario = value
+
+    @rx.event
+    def set_edit_usuario(self, value: str):
+        self.edit_usuario = value
+
+    @rx.event
+    def set_edit_obs(self, value: str):
+        self.edit_obs = value
+
+    @rx.event
+    def set_edit_active(self, value: bool):
+        self.edit_active = value
+
+    def _validar_textos(self, propietario: str, usuario: str, obs: str) -> str:
+        """Helper (no event): valida los campos de texto libres."""
+        if propietario and not 3 <= len(propietario) <= 120:
+            return "El propietario debe tener entre 3 y 120 caracteres."
+        if usuario and not 3 <= len(usuario) <= 120:
+            return "El usuario debe tener entre 3 y 120 caracteres."
+        if len(obs) > 255:
+            return "La observación no puede superar los 255 caracteres."
+        return ""
+
+    def _cobranza_id(self, valor: str) -> int | None:
+        """Helper (no event): traduce el valor del select al id o None."""
+        if valor == TIPO_VACIO or not valor:
+            return None
+        return int(valor)
+
+    @rx.event
+    async def guardar_edicion(self):
+        """Guarda los cambios con ``PUT /lineas/{id}`` y recarga la tabla."""
+        auth = await self.get_state(AuthState)
+        if not auth.token:
+            self.error = "Sesión no iniciada."
+            return
+        if not self.edit_id:
+            self.error = "No hay línea seleccionada para editar."
+            return
+        propietario = self.edit_propietario.strip()
+        usuario = self.edit_usuario.strip()
+        obs = self.edit_obs.strip()
+        error_validacion = self._validar_textos(propietario, usuario, obs)
+        if error_validacion:
+            self.error = error_validacion
+            return
+        data = {
+            "cobranza_id": self._cobranza_id(self.edit_cobranza),
+            "condicion": (
+                None if self.edit_condicion == TIPO_VACIO else self.edit_condicion
+            ),
+            "propietario": propietario or None,
+            "usuario": usuario or None,
+            "obs": obs or None,
+            "active": self.edit_active,
+        }
+        self.guardando = True
+        self.error = ""
+        yield  # spinner en el botón Guardar
+        try:
+            await api.update_linea(auth.token, self.edit_id, data)
+        except api.ApiError as exc:
+            self.error = exc.detail
+            self.guardando = False
+            return
+        self._reset_edicion()
+        yield LineasState.load
+
+    # --- Alta --------------------------------------------------------------
+
+    def _reset_nuevo(self):
+        """Helper (no event): deja el formulario de alta vacío y cerrado."""
+        self.nuevo_abierto = False
+        self.nuevo_nro_linea = ""
+        self.nuevo_cobranza = TIPO_VACIO
+        self.nuevo_condicion = TIPO_VACIO
+        self.nuevo_propietario = ""
+        self.nuevo_usuario = ""
+        self.nuevo_obs = ""
+        self.nuevo_suspendida = False
+        self.nuevo_active = True
+        self.nuevo_guardando = False
+        self.nuevo_error = ""
+
+    @rx.event
+    def abrir_nuevo(self):
+        """Abre el diálogo de alta con el formulario limpio."""
+        self._reset_nuevo()
+        self.nuevo_abierto = True
+
+    @rx.event
+    def cerrar_nuevo(self):
+        self._reset_nuevo()
+
+    @rx.event
+    def set_nuevo_abierto(self, value: bool):
+        """Sincroniza el ``open`` del diálogo de alta."""
+        if value:
+            self.nuevo_abierto = True
+        else:
+            self._reset_nuevo()
+
+    @rx.event
+    def set_nuevo_nro_linea(self, value: str):
+        self.nuevo_nro_linea = value
+
+    @rx.event
+    def set_nuevo_cobranza(self, value: str):
+        self.nuevo_cobranza = value
+
+    @rx.event
+    def set_nuevo_condicion(self, value: str):
+        self.nuevo_condicion = value
+
+    @rx.event
+    def set_nuevo_propietario(self, value: str):
+        self.nuevo_propietario = value
+
+    @rx.event
+    def set_nuevo_usuario(self, value: str):
+        self.nuevo_usuario = value
+
+    @rx.event
+    def set_nuevo_obs(self, value: str):
+        self.nuevo_obs = value
+
+    @rx.event
+    def set_nuevo_suspendida(self, value: bool):
+        self.nuevo_suspendida = value
+
+    @rx.event
+    def set_nuevo_active(self, value: bool):
+        self.nuevo_active = value
+
+    @rx.event
+    async def guardar_nuevo(self):
+        """Crea la línea con ``POST /lineas`` y recarga la tabla."""
+        auth = await self.get_state(AuthState)
+        if not auth.token:
+            self.nuevo_error = "Sesión no iniciada."
+            return
+        nro_linea = self.nuevo_nro_linea.strip()
+        if not nro_linea:
+            self.nuevo_error = "Ingresá el número de línea."
+            return
+        if not nro_linea.isdigit():
+            self.nuevo_error = "El número de línea debe contener solo dígitos."
+            return
+        if not 4 <= len(nro_linea) <= 25:
+            self.nuevo_error = (
+                "El número de línea debe tener entre 4 y 25 dígitos."
+            )
+            return
+        propietario = self.nuevo_propietario.strip()
+        usuario = self.nuevo_usuario.strip()
+        obs = self.nuevo_obs.strip()
+        error_validacion = self._validar_textos(propietario, usuario, obs)
+        if error_validacion:
+            self.nuevo_error = error_validacion
+            return
+        data = {
+            "nro_linea": nro_linea,
+            "cobranza_id": self._cobranza_id(self.nuevo_cobranza),
+            "condicion": (
+                None if self.nuevo_condicion == TIPO_VACIO else self.nuevo_condicion
+            ),
+            "propietario": propietario or None,
+            "usuario": usuario or None,
+            "obs": obs or None,
+            "suspendida": self.nuevo_suspendida,
+            "active": self.nuevo_active,
+        }
+        self.nuevo_guardando = True
+        self.nuevo_error = ""
+        yield  # spinner en el botón Guardar
+        try:
+            await api.create_linea(auth.token, data)
+        except api.ApiError as exc:
+            # 409: el nro_linea ya existe (detalle del backend).
+            self.nuevo_error = exc.detail
+            self.nuevo_guardando = False
+            return
+        self._reset_nuevo()
+        yield LineasState.load

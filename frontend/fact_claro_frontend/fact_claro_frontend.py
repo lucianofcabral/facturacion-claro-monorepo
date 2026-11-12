@@ -7,7 +7,13 @@ layout; el resto de las páginas usa ``shell()`` y valida el token en ``on_load`
 import reflex as rx
 
 from .pages import catalogos, ciclos, home, login, resumen
-from .state import AuthState, CobranzasState, ConceptosState, PlanesState
+from .state import (
+    AuthState,
+    CobranzasState,
+    ConceptosState,
+    LineasState,
+    PlanesState,
+)
 
 app = rx.App(html_lang="es")
 
@@ -49,7 +55,7 @@ app.add_page(
     catalogos.lineas_page,
     route="/catalogos/lineas",
     title="Líneas · Fact Claro",
-    on_load=AuthState.check_auth,
+    on_load=[AuthState.check_auth, LineasState.load],
 )
 app.add_page(
     ciclos.ciclos_page,
