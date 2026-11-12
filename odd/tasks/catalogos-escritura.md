@@ -45,3 +45,5 @@ rutas + schemas de request; el core queda intacto salvo lo explícito en S2.
 - **L5** — Verificación: `tests/presentation` 41 passed; suite completa
   320 passed / 4 failed (las 4 fallas son E2E de import preexistentes que
   requieren el fixture `data/files/2024 01/376246_det_fact.gz`, fuera de scope).
+- **L6** — Commit `5e233ce` cierra T1–T7 (rutas + schemas + tests + doc en un
+  work-unit). Riesgo: none.
