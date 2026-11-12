@@ -8,7 +8,7 @@ from sqlalchemy.orm import sessionmaker
 
 # Carga las credenciales del .env del proyecto (sin pisar vars ya definidas).
 # Los tests de integración usan testcontainers y NO importan este módulo.
-load_dotenv(Path(__file__).resolve().parents[2] / ".env")
+load_dotenv(Path(__file__).resolve().parents[3] / ".env")
 
 
 class SettingsError(ValueError):
@@ -98,6 +98,6 @@ class Settings:
     _engine_url = _url_engine(
         database_user, database_password, database_host, database_port, database_schema
     )
-    engine = create_engine(_engine_url)
+    engine = create_engine(_engine_url, pool_pre_ping=True)
     # 4. sessionmaker es una "fábrica" de sesiones, atada a ese engine
     session_factory = sessionmaker(bind=engine)
