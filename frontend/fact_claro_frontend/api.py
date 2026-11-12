@@ -187,3 +187,50 @@ async def update_plan(token: str, id: int, data: dict) -> dict[str, Any]:
     if response.status_code != httpx.codes.OK:
         raise ApiError(_error_detail(response), response.status_code)
     return response.json()
+
+
+async def list_cobranzas(token: str) -> list[dict[str, Any]]:
+    """Llama a ``GET /cobranzas`` con el token y devuelve la lista."""
+    try:
+        async with _new_client() as client:
+            response = await client.get("/cobranzas", headers=auth_headers(token))
+    except httpx.HTTPError as exc:
+        raise ApiError("No se pudo conectar con la API.") from exc
+    if response.status_code != httpx.codes.OK:
+        raise ApiError(_error_detail(response), response.status_code)
+    return response.json()
+
+
+async def create_cobranza(token: str, data: dict) -> dict[str, Any]:
+    """Llama a ``POST /cobranzas`` y devuelve la entidad creada (201).
+
+    El 409 trae el detalle del backend cuando el ``cod_cobranza`` ya existe.
+    """
+    try:
+        async with _new_client() as client:
+            response = await client.post(
+                "/cobranzas",
+                json=data,
+                headers=auth_headers(token),
+            )
+    except httpx.HTTPError as exc:
+        raise ApiError("No se pudo conectar con la API.") from exc
+    if response.status_code != httpx.codes.CREATED:
+        raise ApiError(_error_detail(response), response.status_code)
+    return response.json()
+
+
+async def update_cobranza(token: str, id: int, data: dict) -> dict[str, Any]:
+    """Llama a ``PUT /cobranzas/{id}`` (solo la descripción) y devuelve la entidad."""
+    try:
+        async with _new_client() as client:
+            response = await client.put(
+                f"/cobranzas/{id}",
+                json=data,
+                headers=auth_headers(token),
+            )
+    except httpx.HTTPError as exc:
+        raise ApiError("No se pudo conectar con la API.") from exc
+    if response.status_code != httpx.codes.OK:
+        raise ApiError(_error_detail(response), response.status_code)
+    return response.json()

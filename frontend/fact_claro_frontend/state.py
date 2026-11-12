@@ -612,3 +612,205 @@ class PlanesState(rx.State):
             return
         self._reset_nuevo()
         yield PlanesState.load
+
+
+class CobranzasState(rx.State):
+    """Listado, alta y edición del catálogo de cobranzas.
+
+    La API no expone DELETE de cobranzas, así que la UI no tiene borrar; el
+    filtro es un buscador de texto por código o descripción.
+    """
+
+    cobranzas: list[dict] = []
+    cargando: bool = False
+    error: str = ""
+
+    # Buscador (filtra cod_cobranza y cobranza, case-insensitive).
+    busqueda: str = ""
+
+    # Diálogo de edición (solo descripción).
+    editando: bool = False
+    edit_id: int = 0
+    edit_descripcion: str = ""
+    guardando: bool = False
+
+    # Diálogo de alta.
+    nuevo_abierto: bool = False
+    nuevo_cod_cobranza: str = ""
+    nuevo_descripcion: str = ""
+    nuevo_guardando: bool = False
+    nuevo_error: str = ""
+
+    @rx.var
+    def cobranzas_filtradas(self) -> list[dict]:
+        """Filas a mostrar: substring case-insensitive de código o nombre."""
+        termino = self.busqueda.strip().lower()
+        if not termino:
+            return self.cobranzas
+        return [
+            c
+            for c in self.cobranzas
+            if termino in str(c.get("cod_cobranza") or "").lower()
+            or termino in str(c.get("cobranza") or "").lower()
+        ]
+
+    @rx.event
+    async def load(self):
+        """Trae las cobranzas de la API usando el token de ``AuthState``."""
+        auth = await self.get_state(AuthState)
+        if not auth.token:
+            # Sin sesión no se llama a la API (check_auth ya redirige al login).
+            self.cobranzas = []
+            self.error = ""
+            return
+        self.cargando = True
+        self.error = ""
+        yield  # muestra el spinner antes de la llamada HTTP
+        try:
+            self.cobranzas = await api.list_cobranzas(auth.token)
+        except api.ApiError as exc:
+            self.cobranzas = []
+            self.error = exc.detail
+        finally:
+            self.cargando = False
+
+    @rx.event
+    def set_busqueda(self, value: str):
+        self.busqueda = value
+
+    # --- Edición -----------------------------------------------------------
+
+    def _reset_edicion(self):
+        """Helper (no event): deja el formulario de edición vacío y cerrado."""
+        self.editando = False
+        self.edit_id = 0
+        self.edit_descripcion = ""
+        self.guardando = False
+
+    @rx.event
+    def abrir_edicion(self, cobranza: dict):
+        """Prellena el diálogo con la fila clickeada."""
+        self.edit_id = int(cobranza.get("id") or 0)
+        self.edit_descripcion = str(cobranza.get("cobranza") or "")
+        self.editando = True
+        self.error = ""
+
+    @rx.event
+    def cerrar_edicion(self):
+        self._reset_edicion()
+
+    @rx.event
+    def set_editando(self, value: bool):
+        """Sincroniza el ``open`` del diálogo (incluye cerrar con Escape)."""
+        if value:
+            self.editando = True
+        else:
+            self._reset_edicion()
+
+    @rx.event
+    def set_edit_descripcion(self, value: str):
+        self.edit_descripcion = value
+
+    @rx.event
+    async def guardar_edicion(self):
+        """Guarda la descripción con ``PUT /cobranzas/{id}`` y recarga."""
+        auth = await self.get_state(AuthState)
+        if not auth.token:
+            self.error = "Sesión no iniciada."
+            return
+        if not self.edit_id:
+            self.error = "No hay cobranza seleccionada para editar."
+            return
+        descripcion = self.edit_descripcion.strip()
+        if len(descripcion) < 3:
+            self.error = "La descripción debe tener al menos 3 caracteres."
+            return
+        if len(descripcion) > 120:
+            self.error = "La descripción no puede superar los 120 caracteres."
+            return
+        self.guardando = True
+        self.error = ""
+        yield  # spinner en el botón Guardar
+        try:
+            await api.update_cobranza(
+                auth.token, self.edit_id, {"descripcion": descripcion}
+            )
+        except api.ApiError as exc:
+            self.error = exc.detail
+            self.guardando = False
+            return
+        self._reset_edicion()
+        yield CobranzasState.load
+
+    # --- Alta --------------------------------------------------------------
+
+    def _reset_nuevo(self):
+        """Helper (no event): deja el formulario de alta vacío y cerrado."""
+        self.nuevo_abierto = False
+        self.nuevo_cod_cobranza = ""
+        self.nuevo_descripcion = ""
+        self.nuevo_guardando = False
+        self.nuevo_error = ""
+
+    @rx.event
+    def abrir_nuevo(self):
+        """Abre el diálogo de alta con el formulario limpio."""
+        self._reset_nuevo()
+        self.nuevo_abierto = True
+
+    @rx.event
+    def cerrar_nuevo(self):
+        self._reset_nuevo()
+
+    @rx.event
+    def set_nuevo_abierto(self, value: bool):
+        """Sincroniza el ``open`` del diálogo de alta."""
+        if value:
+            self.nuevo_abierto = True
+        else:
+            self._reset_nuevo()
+
+    @rx.event
+    def set_nuevo_cod_cobranza(self, value: str):
+        self.nuevo_cod_cobranza = value
+
+    @rx.event
+    def set_nuevo_descripcion(self, value: str):
+        self.nuevo_descripcion = value
+
+    @rx.event
+    async def guardar_nuevo(self):
+        """Crea la cobranza con ``POST /cobranzas`` y recarga la tabla."""
+        auth = await self.get_state(AuthState)
+        if not auth.token:
+            self.nuevo_error = "Sesión no iniciada."
+            return
+        cod_cobranza = self.nuevo_cod_cobranza.strip()
+        if not cod_cobranza:
+            self.nuevo_error = "Ingresá el código de cobranza."
+            return
+        if not 3 <= len(cod_cobranza) <= 12:
+            self.nuevo_error = (
+                "El código de cobranza debe tener entre 3 y 12 caracteres."
+            )
+            return
+        descripcion = self.nuevo_descripcion.strip()
+        if len(descripcion) < 3:
+            self.nuevo_error = "La descripción debe tener al menos 3 caracteres."
+            return
+        if len(descripcion) > 120:
+            self.nuevo_error = "La descripción no puede superar los 120 caracteres."
+            return
+        data = {"cod_cobranza": cod_cobranza, "descripcion": descripcion}
+        self.nuevo_guardando = True
+        self.nuevo_error = ""
+        yield  # spinner en el botón Guardar
+        try:
+            await api.create_cobranza(auth.token, data)
+        except api.ApiError as exc:
+            # 409: el cod_cobranza ya existe (detalle del backend).
+            self.nuevo_error = exc.detail
+            self.nuevo_guardando = False
+            return
+        self._reset_nuevo()
+        yield CobranzasState.load

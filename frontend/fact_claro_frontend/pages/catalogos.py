@@ -1,7 +1,7 @@
 """Páginas de catálogos.
 
-Conceptos (3b-1..3b-3) y planes (3b-4) ya tienen pantallas reales; cobranzas y
-líneas siguen como placeholders hasta sus slices.
+Conceptos (3b-1..3b-3), planes (3b-4) y cobranzas (3b-5) ya tienen pantallas
+reales; líneas sigue como placeholder hasta su slice.
 """
 
 import reflex as rx
@@ -11,6 +11,7 @@ from ..state import (
     TIPO_CONCEPTO_OPCIONES,
     TIPO_PLAN_OPCIONES,
     TIPO_VACIO,
+    CobranzasState,
     ConceptosState,
     PlanesState,
 )
@@ -647,10 +648,230 @@ def planes_page() -> rx.Component:
     )
 
 
+def cobranzas_tabla() -> rx.Component:
+    """Tabla de cobranzas: solo Editar (la API no expone DELETE)."""
+    return rx.table.root(
+        rx.table.header(
+            rx.table.row(
+                rx.table.column_header_cell("cod_cobranza"),
+                rx.table.column_header_cell("Descripción"),
+                rx.table.column_header_cell("Acciones"),
+            ),
+        ),
+        rx.table.body(
+            rx.foreach(
+                CobranzasState.cobranzas_filtradas,
+                lambda cobranza: rx.table.row(
+                    rx.table.row_header_cell(cobranza["cod_cobranza"]),
+                    rx.table.cell(
+                        rx.cond(cobranza["cobranza"], cobranza["cobranza"], "—")
+                    ),
+                    rx.table.cell(
+                        rx.hstack(
+                            rx.button(
+                                rx.icon("pencil", size=14),
+                                "Editar",
+                                size="1",
+                                variant="soft",
+                                on_click=CobranzasState.abrir_edicion(cobranza),
+                            ),
+                            spacing="2",
+                        )
+                    ),
+                ),
+            ),
+        ),
+        width="100%",
+    )
+
+
+def cobranzas_buscador() -> rx.Component:
+    """Buscador de texto (rx.input ya debouncea cuando es controlado)."""
+    return rx.input(
+        rx.input.slot(rx.icon("search", size=16)),
+        value=CobranzasState.busqueda,
+        on_change=CobranzasState.set_busqueda,
+        placeholder="Buscar por código o descripción…",
+        size="2",
+        width="20em",
+    )
+
+
+def cobranzas_dialogo_edicion() -> rx.Component:
+    """Diálogo de edición: solo la descripción."""
+    return rx.dialog.root(
+        rx.dialog.content(
+            rx.dialog.title("Editar cobranza"),
+            rx.vstack(
+                rx.vstack(
+                    rx.text("Descripción", size="2", weight="medium"),
+                    rx.input(
+                        value=CobranzasState.edit_descripcion,
+                        on_change=CobranzasState.set_edit_descripcion,
+                        placeholder="Descripción de la cobranza",
+                        width="100%",
+                    ),
+                    spacing="1",
+                    width="100%",
+                    align="start",
+                ),
+                rx.cond(
+                    CobranzasState.error != "",
+                    rx.text(
+                        CobranzasState.error,
+                        size="2",
+                        color=rx.color("red", 11),
+                        width="100%",
+                    ),
+                    rx.fragment(),
+                ),
+                rx.hstack(
+                    rx.dialog.close(
+                        rx.button("Cancelar", variant="soft", color_scheme="gray")
+                    ),
+                    rx.button(
+                        rx.cond(
+                            CobranzasState.guardando,
+                            rx.spinner(size="1"),
+                            rx.text("Guardar"),
+                        ),
+                        on_click=CobranzasState.guardar_edicion,
+                        disabled=CobranzasState.guardando,
+                    ),
+                    spacing="3",
+                    justify="end",
+                    width="100%",
+                ),
+                spacing="4",
+                width="100%",
+            ),
+            max_width="32em",
+        ),
+        open=CobranzasState.editando,
+        on_open_change=CobranzasState.set_editando,
+    )
+
+
+def cobranzas_dialogo_nuevo() -> rx.Component:
+    """Diálogo de alta de cobranza (POST /cobranzas)."""
+    return rx.dialog.root(
+        rx.dialog.content(
+            rx.dialog.title("Nueva cobranza"),
+            rx.vstack(
+                rx.vstack(
+                    rx.text("cod_cobranza", size="2", weight="medium"),
+                    rx.input(
+                        value=CobranzasState.nuevo_cod_cobranza,
+                        on_change=CobranzasState.set_nuevo_cod_cobranza,
+                        placeholder="Ej. COB_05 (3 a 12 caracteres)",
+                        width="100%",
+                    ),
+                    spacing="1",
+                    width="100%",
+                    align="start",
+                ),
+                rx.vstack(
+                    rx.text("Descripción", size="2", weight="medium"),
+                    rx.input(
+                        value=CobranzasState.nuevo_descripcion,
+                        on_change=CobranzasState.set_nuevo_descripcion,
+                        placeholder="Descripción de la cobranza",
+                        width="100%",
+                    ),
+                    spacing="1",
+                    width="100%",
+                    align="start",
+                ),
+                rx.cond(
+                    CobranzasState.nuevo_error != "",
+                    rx.text(
+                        CobranzasState.nuevo_error,
+                        size="2",
+                        color=rx.color("red", 11),
+                        width="100%",
+                    ),
+                    rx.fragment(),
+                ),
+                rx.hstack(
+                    rx.dialog.close(
+                        rx.button("Cancelar", variant="soft", color_scheme="gray")
+                    ),
+                    rx.button(
+                        rx.cond(
+                            CobranzasState.nuevo_guardando,
+                            rx.spinner(size="1"),
+                            rx.text("Guardar"),
+                        ),
+                        on_click=CobranzasState.guardar_nuevo,
+                        disabled=CobranzasState.nuevo_guardando,
+                    ),
+                    spacing="3",
+                    justify="end",
+                    width="100%",
+                ),
+                spacing="4",
+                width="100%",
+            ),
+            max_width="32em",
+        ),
+        open=CobranzasState.nuevo_abierto,
+        on_open_change=CobranzasState.set_nuevo_abierto,
+    )
+
+
 def cobranzas_page() -> rx.Component:
-    return section_page(
-        "Cobranzas",
-        "Catálogo de cobranzas y medios de pago.",
+    return shell(
+        rx.vstack(
+            rx.heading("Cobranzas", size="7", as_="h1"),
+            rx.text(
+                "Catálogo de cobranzas y medios de pago.",
+                size="3",
+                color=rx.color("gray", 11),
+            ),
+            spacing="2",
+            width="100%",
+            align="start",
+        ),
+        cobranzas_dialogo_nuevo(),
+        cobranzas_dialogo_edicion(),
+        rx.cond(
+            CobranzasState.error != "",
+            rx.text(
+                CobranzasState.error,
+                size="2",
+                color=rx.color("red", 11),
+                width="100%",
+            ),
+            rx.fragment(),
+        ),
+        rx.hstack(
+            cobranzas_buscador(),
+            rx.spacer(),
+            rx.button(
+                rx.icon("plus", size=16),
+                "Nueva cobranza",
+                size="2",
+                on_click=CobranzasState.abrir_nuevo,
+            ),
+            width="100%",
+            align="center",
+        ),
+        rx.cond(
+            CobranzasState.cargando,
+            rx.center(rx.spinner(size="3"), width="100%", padding="2em"),
+            rx.cond(
+                CobranzasState.cobranzas_filtradas.length() > 0,
+                cobranzas_tabla(),
+                rx.card(
+                    rx.text(
+                        "No hay cobranzas para mostrar.",
+                        size="2",
+                        color=rx.color("gray", 11),
+                    ),
+                    width="100%",
+                ),
+            ),
+        ),
     )
 
 
