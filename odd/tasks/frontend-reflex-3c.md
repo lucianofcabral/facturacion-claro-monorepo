@@ -1,0 +1,31 @@
+# Frontend Reflex — Fase 3c (ciclos, factura y resumen por línea)
+
+Pantallas de solo lectura de la operación: listado de ciclos con totales,
+descarga de la factura PDF y resumen por línea de un cierre. Consumen los
+endpoints de lectura ya expuestos por la API.
+
+## Specs
+
+- **S1** — "dale" (3c) — pantallas de ciclos + factura + resumen por línea
+  (solo lectura).
+- **S2** — Ciclos: listado paginado con métricas (`CicloCard`).
+- **S3** — Resumen por línea: tabla genérica (`columnas` + `filas`) con
+  selector de cobranzas del snapshot.
+- **S4** — Factura: descarga del PDF (`POST /ciclos/{id}/factura` → adjunto).
+
+## Tasks
+
+- **T1** — Ciclos: listado paginado con totales (S1, S2) — 3c-1 ✅
+- **T2** — Resumen por línea con selector de cobranzas (S1, S3) — 3c-2
+- **T3** — Factura: descarga del PDF (S1, S4) — 3c-3
+- **T4** — Cierre: verificación integral + commits (S1–S4)
+
+## Log
+
+- **L1** — Usuario: "dale" (arrancar 3c tras completar 3b).
+- **L2** — Decisión: 3c son 3 pantallas de solo lectura (ciclos, resumen,
+  factura); sin escritura.
+- **L3** — 3c-1 verificado: 16 checks ad-hoc OK y `reflex export` EXIT=0;
+  live `GET /ciclos` → 4 ciclos con decimales string formateados (es-AR).
+  Los helpers `_formatear_monto`/`_formatear_fecha` quedan en state.py (mover a
+  utils si 3c-2/3c-3 los reusan).

@@ -288,3 +288,25 @@ async def update_linea(token: str, id: int, data: dict) -> dict[str, Any]:
     if response.status_code != httpx.codes.OK:
         raise ApiError(_error_detail(response), response.status_code)
     return response.json()
+
+
+async def list_ciclos(
+    token: str, pagina: int = 1, por_pagina: int = 12
+) -> dict[str, Any]:
+    """Llama a ``GET /ciclos`` paginado y devuelve ``{total, items}``.
+
+    Los totales (``iva27``/``iva21``/``iva10_5``/``total_factura``) vienen como
+    strings desde la API (Decimal serializado).
+    """
+    try:
+        async with _new_client() as client:
+            response = await client.get(
+                "/ciclos",
+                params={"pagina": pagina, "por_pagina": por_pagina},
+                headers=auth_headers(token),
+            )
+    except httpx.HTTPError as exc:
+        raise ApiError("No se pudo conectar con la API.") from exc
+    if response.status_code != httpx.codes.OK:
+        raise ApiError(_error_detail(response), response.status_code)
+    return response.json()

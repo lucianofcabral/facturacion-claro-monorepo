@@ -4,9 +4,38 @@ El JWT se persiste en el LocalStorage del navegador (``rx.LocalStorage``) y se
 adjunta como ``Authorization: Bearer <token>`` en las llamadas a la API.
 """
 
+from datetime import date
+from decimal import Decimal, InvalidOperation
+
 import reflex as rx
 
 from . import api
+
+
+def _formatear_monto(valor) -> str:
+    """Formatea un monto (str/Decimal/número) como ``14.725,15``.
+
+    La API serializa los ``Decimal`` como string; si el valor no se puede
+    interpretar se muestra tal cual para no romper el render.
+    """
+    if valor is None or valor == "":
+        return "—"
+    try:
+        monto = Decimal(str(valor))
+    except (InvalidOperation, ValueError):
+        return str(valor)
+    texto = f"{monto:,.2f}"
+    return texto.replace(",", "\x00").replace(".", ",").replace("\x00", ".")
+
+
+def _formatear_fecha(valor) -> str:
+    """Convierte una fecha ISO (``2025-12-05``) a ``05/12/2025``."""
+    if not valor:
+        return "—"
+    try:
+        return date.fromisoformat(str(valor)[:10]).strftime("%d/%m/%Y")
+    except ValueError:
+        return str(valor)
 
 TOKEN_STORAGE_KEY = "fact_claro_token"
 
@@ -1183,3 +1212,80 @@ class LineasState(rx.State):
             return
         self._reset_nuevo()
         yield LineasState.load
+
+
+class CiclosState(rx.State):
+    """Listado paginado de ciclos con sus totales (solo lectura)."""
+
+    ciclos: list[dict] = []
+    total: int = 0
+    pagina: int = 1
+    por_pagina: int = 12
+    cargando: bool = False
+    error: str = ""
+
+    def _total_paginas(self) -> int:
+        """Helper (no event): cantidad de páginas (mínimo 1)."""
+        if self.por_pagina <= 0:
+            return 1
+        return max(1, -(-self.total // self.por_pagina))
+
+    @rx.var
+    def total_paginas(self) -> int:
+        return self._total_paginas()
+
+    @rx.var
+    def ciclos_tabla(self) -> list[dict]:
+        """Filas con periodo, cierre y totales ya formateados para la tabla."""
+        return [
+            {
+                **ciclo,
+                "periodo": f"{ciclo.get('anio')}-{int(ciclo.get('mes') or 0):02d}",
+                "cierre": _formatear_fecha(ciclo.get("fecha_cierre")),
+                "iva27_fmt": _formatear_monto(ciclo.get("iva27")),
+                "iva21_fmt": _formatear_monto(ciclo.get("iva21")),
+                "iva10_5_fmt": _formatear_monto(ciclo.get("iva10_5")),
+                "total_factura_fmt": _formatear_monto(ciclo.get("total_factura")),
+            }
+            for ciclo in self.ciclos
+        ]
+
+    @rx.event
+    async def load(self, pagina: int = 1):
+        """Trae una página de ciclos usando el token de ``AuthState``."""
+        auth = await self.get_state(AuthState)
+        if not auth.token:
+            # Sin sesión no se llama a la API (check_auth ya redirige al login).
+            self.ciclos = []
+            self.total = 0
+            self.pagina = 1
+            self.error = ""
+            return
+        self.pagina = max(1, int(pagina or 1))
+        self.cargando = True
+        self.error = ""
+        yield  # muestra el spinner antes de la llamada HTTP
+        try:
+            data = await api.list_ciclos(auth.token, self.pagina, self.por_pagina)
+        except api.ApiError as exc:
+            self.ciclos = []
+            self.total = 0
+            self.error = exc.detail
+        else:
+            self.ciclos = data.get("items") or []
+            self.total = int(data.get("total") or 0)
+        self.cargando = False
+
+    @rx.event
+    def pagina_anterior(self):
+        """Va a la página anterior (no baja de 1)."""
+        if self.pagina <= 1:
+            return
+        return CiclosState.load(self.pagina - 1)
+
+    @rx.event
+    def pagina_siguiente(self):
+        """Va a la página siguiente (no pasa ``total_paginas``)."""
+        if self.pagina >= self._total_paginas():
+            return
+        return CiclosState.load(self.pagina + 1)

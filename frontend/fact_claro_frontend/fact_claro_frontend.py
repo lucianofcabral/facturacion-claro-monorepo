@@ -9,6 +9,7 @@ import reflex as rx
 from .pages import catalogos, ciclos, home, login, resumen
 from .state import (
     AuthState,
+    CiclosState,
     CobranzasState,
     ConceptosState,
     LineasState,
@@ -61,7 +62,7 @@ app.add_page(
     ciclos.ciclos_page,
     route="/ciclos",
     title="Ciclos · Fact Claro",
-    on_load=AuthState.check_auth,
+    on_load=[AuthState.check_auth, CiclosState.load],
 )
 app.add_page(
     resumen.resumen_page,
