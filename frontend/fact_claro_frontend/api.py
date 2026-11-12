@@ -310,3 +310,58 @@ async def list_ciclos(
     if response.status_code != httpx.codes.OK:
         raise ApiError(_error_detail(response), response.status_code)
     return response.json()
+
+
+async def list_ciclos_activos(token: str) -> list[dict[str, Any]]:
+    """Llama a ``GET /ciclos/activos`` (ciclos con cierre vigente)."""
+    try:
+        async with _new_client() as client:
+            response = await client.get(
+                "/ciclos/activos", headers=auth_headers(token)
+            )
+    except httpx.HTTPError as exc:
+        raise ApiError("No se pudo conectar con la API.") from exc
+    if response.status_code != httpx.codes.OK:
+        raise ApiError(_error_detail(response), response.status_code)
+    return response.json()
+
+
+async def list_resumen_cobranzas(
+    token: str, ciclo_id: int
+) -> list[dict[str, Any]]:
+    """Cobranzas presentes en el snapshot del cierre del ciclo."""
+    try:
+        async with _new_client() as client:
+            response = await client.get(
+                f"/ciclos/{ciclo_id}/resumen/cobranzas",
+                headers=auth_headers(token),
+            )
+    except httpx.HTTPError as exc:
+        raise ApiError("No se pudo conectar con la API.") from exc
+    if response.status_code != httpx.codes.OK:
+        raise ApiError(_error_detail(response), response.status_code)
+    return response.json()
+
+
+async def get_resumen(
+    token: str, ciclo_id: int, cod_cobranzas: list[str]
+) -> dict[str, Any]:
+    """Llama a ``GET /ciclos/{id}/resumen`` y devuelve ``{columnas, filas}``.
+
+    ``cod_cobranzas`` vacío significa "sin filtro" y no se manda el param.
+    """
+    params: dict[str, Any] = {}
+    if cod_cobranzas:
+        params["cod_cobranzas"] = ",".join(cod_cobranzas)
+    try:
+        async with _new_client() as client:
+            response = await client.get(
+                f"/ciclos/{ciclo_id}/resumen",
+                params=params or None,
+                headers=auth_headers(token),
+            )
+    except httpx.HTTPError as exc:
+        raise ApiError("No se pudo conectar con la API.") from exc
+    if response.status_code != httpx.codes.OK:
+        raise ApiError(_error_detail(response), response.status_code)
+    return response.json()

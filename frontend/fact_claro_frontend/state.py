@@ -37,6 +37,22 @@ def _formatear_fecha(valor) -> str:
     except ValueError:
         return str(valor)
 
+
+def _formatear_celda(valor) -> str:
+    """Convierte un valor de fila del resumen genérico a texto.
+
+    La tabla de resumen no tiene tipos declarados: los valores pueden venir
+    como str, int, float o null. Los float enteros se muestran sin el ``.0``.
+    """
+    if valor is None:
+        return "—"
+    if isinstance(valor, bool):
+        return "Sí" if valor else "No"
+    if isinstance(valor, float):
+        return f"{valor:g}"
+    return str(valor)
+
+
 TOKEN_STORAGE_KEY = "fact_claro_token"
 
 # Valor centinela para la opción "—" del select de tipo de concepto. Radix no
@@ -1289,3 +1305,158 @@ class CiclosState(rx.State):
         if self.pagina >= self._total_paginas():
             return
         return CiclosState.load(self.pagina + 1)
+
+
+class ResumenState(rx.State):
+    """Resumen por línea de un ciclo, filtrado por cobranzas (solo lectura)."""
+
+    ciclos_activos: list[dict] = []
+    ciclo_id: int = 0
+    cobranzas: list[dict] = []
+    seleccionadas: list[str] = []
+    columnas: list[str] = []
+    filas: list[dict] = []
+    cargando: bool = False
+    error: str = ""
+
+    @rx.var
+    def ciclo_opciones(self) -> list[dict]:
+        """Opciones del select de ciclo: value = id (str), label YYYY-MM."""
+        return [
+            {
+                "value": str(ciclo.get("id")),
+                "label": (
+                    f"{ciclo.get('anio')}-{int(ciclo.get('mes') or 0):02d}"
+                    f" — {ciclo.get('nombre_largo') or ''}"
+                ),
+            }
+            for ciclo in self.ciclos_activos
+        ]
+
+    @rx.var
+    def cobranzas_opciones(self) -> list[dict]:
+        """Checkboxes de cobranza: código + etiqueta legible."""
+        return [
+            {
+                "cod_cobranza": str(c.get("cod_cobranza") or ""),
+                "label": (
+                    f"{c.get('cod_cobranza') or ''} — {c.get('cobranza') or ''}"
+                ),
+            }
+            for c in self.cobranzas
+        ]
+
+    @rx.var
+    def resumen_celdas(self) -> list[list[str]]:
+        """Filas del resumen ya convertidas a texto, en el orden de ``columnas``."""
+        return [
+            [_formatear_celda(fila.get(columna)) for columna in self.columnas]
+            for fila in self.filas
+        ]
+
+    async def _cargar_cobranzas(self, token: str):
+        """Helper (no event): trae las cobranzas del snapshot del ciclo."""
+        if not self.ciclo_id:
+            self.cobranzas = []
+            return
+        try:
+            self.cobranzas = await api.list_resumen_cobranzas(token, self.ciclo_id)
+        except api.ApiError as exc:
+            self.cobranzas = []
+            self.error = exc.detail
+
+    async def _recargar_resumen(self, token: str):
+        """Helper (no event): pide el resumen con las cobranzas elegidas."""
+        if not self.ciclo_id or not self.seleccionadas:
+            self.columnas = []
+            self.filas = []
+            return
+        try:
+            data = await api.get_resumen(
+                token, self.ciclo_id, list(self.seleccionadas)
+            )
+        except api.ApiError as exc:
+            self.columnas = []
+            self.filas = []
+            self.error = exc.detail
+            return
+        self.columnas = data.get("columnas") or []
+        self.filas = data.get("filas") or []
+
+    @rx.event
+    async def load(self):
+        """Trae los ciclos activos y selecciona el primero con sus cobranzas."""
+        auth = await self.get_state(AuthState)
+        if not auth.token:
+            # Sin sesión no se llama a la API (check_auth ya redirige al login).
+            self.ciclos_activos = []
+            self.ciclo_id = 0
+            self.cobranzas = []
+            self.seleccionadas = []
+            self.columnas = []
+            self.filas = []
+            self.error = ""
+            return
+        self.cargando = True
+        self.error = ""
+        yield  # muestra el spinner antes de la llamada HTTP
+        try:
+            self.ciclos_activos = await api.list_ciclos_activos(auth.token)
+        except api.ApiError as exc:
+            self.ciclos_activos = []
+            self.ciclo_id = 0
+            self.cobranzas = []
+            self.seleccionadas = []
+            self.columnas = []
+            self.filas = []
+            self.error = exc.detail
+            self.cargando = False
+            return
+        self.seleccionadas = []
+        self.columnas = []
+        self.filas = []
+        if self.ciclos_activos:
+            self.ciclo_id = int(self.ciclos_activos[0].get("id") or 0)
+            await self._cargar_cobranzas(auth.token)
+        else:
+            self.ciclo_id = 0
+            self.cobranzas = []
+        self.cargando = False
+
+    @rx.event
+    async def seleccionar_ciclo(self, valor: str):
+        """Cambia de ciclo: limpia la selección y carga sus cobranzas."""
+        auth = await self.get_state(AuthState)
+        if not auth.token:
+            self.error = "Sesión no iniciada."
+            return
+        self.ciclo_id = int(valor or 0)
+        self.seleccionadas = []
+        self.columnas = []
+        self.filas = []
+        self.error = ""
+        self.cargando = True
+        yield
+        await self._cargar_cobranzas(auth.token)
+        self.cargando = False
+
+    @rx.event
+    async def toggle_cobranza(self, cod_cobranza: str, value: bool):
+        """Agrega/quita una cobranza de la selección y recarga el resumen.
+
+        ``value`` es el estado del checkbox (los argumentos no pasados al
+        handler los completa el trigger, ver "partial arguments").
+        """
+        auth = await self.get_state(AuthState)
+        if not auth.token:
+            self.error = "Sesión no iniciada."
+            return
+        seleccion = [c for c in self.seleccionadas if c != cod_cobranza]
+        if value:
+            seleccion.append(cod_cobranza)
+        self.seleccionadas = seleccion
+        self.error = ""
+        self.cargando = True
+        yield
+        await self._recargar_resumen(auth.token)
+        self.cargando = False

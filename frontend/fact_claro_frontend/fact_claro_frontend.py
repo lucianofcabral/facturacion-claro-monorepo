@@ -14,6 +14,7 @@ from .state import (
     ConceptosState,
     LineasState,
     PlanesState,
+    ResumenState,
 )
 
 app = rx.App(html_lang="es")
@@ -68,5 +69,5 @@ app.add_page(
     resumen.resumen_page,
     route="/resumen",
     title="Resumen por línea · Fact Claro",
-    on_load=AuthState.check_auth,
+    on_load=[AuthState.check_auth, ResumenState.load],
 )

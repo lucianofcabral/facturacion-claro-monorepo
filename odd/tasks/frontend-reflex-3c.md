@@ -16,7 +16,7 @@ endpoints de lectura ya expuestos por la API.
 ## Tasks
 
 - **T1** — Ciclos: listado paginado con totales (S1, S2) — 3c-1 ✅
-- **T2** — Resumen por línea con selector de cobranzas (S1, S3) — 3c-2
+- **T2** — Resumen por línea con selector de cobranzas (S1, S3) — 3c-2 ✅
 - **T3** — Factura: descarga del PDF (S1, S4) — 3c-3
 - **T4** — Cierre: verificación integral + commits (S1–S4)
 
@@ -29,3 +29,9 @@ endpoints de lectura ya expuestos por la API.
   live `GET /ciclos` → 4 ciclos con decimales string formateados (es-AR).
   Los helpers `_formatear_monto`/`_formatear_fecha` quedan en state.py (mover a
   utils si 3c-2/3c-3 los reusan).
+- **L4** — Core fix (commit 9562135): `CicloCard`/`CicloConCierre` ahora
+  exponen `id` (necesario para resumen/factura). 247 tests backend OK.
+- **L5** — 3c-2 verificado: 19 checks ad-hoc OK y `reflex export` EXIT=0;
+  live `GET /ciclos/4/resumen?cod_cobranzas=COB_01,COB_02` → `{columnas: 7,
+  filas: 4}`. Tabla genérica aplanada a `resumen_celdas` (rx.foreach no indexa
+  dicts sin tipar).
