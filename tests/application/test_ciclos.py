@@ -79,6 +79,7 @@ class TestListarCiclosConCierreActivo:
 
         assert len(resultado) == 1
         item = resultado[0]
+        assert item.id == ciclo.id
         assert item.anio == 2025
         assert item.mes == 1
         assert item.anio_mes == 202501

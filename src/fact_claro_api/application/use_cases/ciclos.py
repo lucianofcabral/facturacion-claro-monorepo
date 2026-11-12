@@ -16,6 +16,7 @@ class ListarCiclosConCierreActivo:
             cierres = uow.cierres.get_cierres(vigente=True)
             ciclos = [
                 CicloConCierre(
+                    id=cierre.ciclo.id,
                     anio=cierre.ciclo.anio,
                     mes=cierre.ciclo.mes,
                     anio_mes=cierre.ciclo.anio_mes,
@@ -62,6 +63,7 @@ class ListarCiclosConTotalesUseCase:
                 )
                 tarjetas.append(
                     CicloCard(
+                        id=ciclo.id,
                         anio=ciclo.anio,
                         mes=ciclo.mes,
                         anio_mes=ciclo.anio_mes,

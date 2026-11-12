@@ -26,6 +26,7 @@ class CicloConCierre(BaseModel):
     `fecha_cierre` proviene del cierre; el resto, del ciclo anidado.
     """
 
+    id: int
     anio: int
     mes: int
     anio_mes: int
@@ -47,6 +48,7 @@ class CicloCard(BaseModel):
     incluye las cuotas de equipos).
     """
 
+    id: int
     anio: int
     mes: int
     anio_mes: int
