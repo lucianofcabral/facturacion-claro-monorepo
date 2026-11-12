@@ -86,6 +86,25 @@ async def list_conceptos(token: str) -> list[dict[str, Any]]:
     return response.json()
 
 
+async def create_concepto(token: str, data: dict) -> dict[str, Any]:
+    """Llama a ``POST /conceptos`` y devuelve la entidad creada (201).
+
+    El 409 trae el detalle del backend cuando el ``id_concepto`` ya existe.
+    """
+    try:
+        async with _new_client() as client:
+            response = await client.post(
+                "/conceptos",
+                json=data,
+                headers=auth_headers(token),
+            )
+    except httpx.HTTPError as exc:
+        raise ApiError("No se pudo conectar con la API.") from exc
+    if response.status_code != httpx.codes.CREATED:
+        raise ApiError(_error_detail(response), response.status_code)
+    return response.json()
+
+
 async def update_concepto(token: str, id: int, data: dict) -> dict[str, Any]:
     """Llama a ``PUT /conceptos/{id}`` (id interno) y devuelve la entidad."""
     try:

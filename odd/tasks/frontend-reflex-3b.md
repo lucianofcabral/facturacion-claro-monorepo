@@ -22,7 +22,7 @@ chico y verificable por vez, con su commit.
   `tipo_concepto`, `extra_factura` (S1, S2, S3) — 3b-1 ✅
 - **T2** — Filtro "Sólo Extra Factura" (checkbox) + botones Editar/Borrar
   cableados (S1, S2) — 3b-2 ✅
-- **T3** — Alta de concepto: formulario + POST (S1, S2) — 3b-3
+- **T3** — Alta de concepto: formulario + POST (S1, S2) — 3b-3 ✅
 - **T4** — Replicar a planes: listar + alta + editar + borrar (S2) — 3b-4
 - **T5** — Replicar a cobranzas: listar + alta + editar (sin borrar) (S2) — 3b-5
 - **T6** — Replicar a líneas: listar + alta + editar + borrar (S2) — 3b-6
@@ -44,3 +44,6 @@ chico y verificable por vez, con su commit.
   endpoints de escritura (openapi solo tenía GET /conceptos) → se reconstruyó
   (`docker compose up -d --build app`) y se verificó en vivo el ciclo
   POST→PUT→DELETE contra un concepto temporal (201/200/204, cleanup OK).
+- **L6** — 3b-3 verificado: 13 checks ad-hoc OK (MockTransport + State) y
+  `reflex export` EXIT=0. Ciclo live: POST `ZZZ_TMP2` → 201, duplicado → 409,
+  DELETE → 204; seed limpio de vuelta en 8 conceptos.

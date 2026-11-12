@@ -11,7 +11,8 @@ from . import api
 TOKEN_STORAGE_KEY = "fact_claro_token"
 
 # Valor centinela para la opción "—" del select de tipo de concepto. Radix no
-# admite items con value vacío, así que se mapea a ``None`` antes del PUT.
+# admite items con value vacío, así que se mapea a ``None`` antes de mandarlo a
+# la API (alta y edición).
 TIPO_VACIO = "__vacio__"
 
 TIPO_CONCEPTO_OPCIONES = [
@@ -123,6 +124,15 @@ class ConceptosState(rx.State):
     confirmando_borrado: bool = False
     borrar_id_concepto: str = ""
     borrando: bool = False
+
+    # Diálogo de alta ("Nuevo concepto").
+    nuevo_abierto: bool = False
+    nuevo_id_concepto: str = ""
+    nuevo_descripcion: str = ""
+    nuevo_tipo: str = TIPO_VACIO
+    nuevo_extra: bool = False
+    nuevo_guardando: bool = False
+    nuevo_error: str = ""
 
     @rx.var
     def conceptos_filtrados(self) -> list[dict]:
@@ -275,4 +285,87 @@ class ConceptosState(rx.State):
             self._reset_confirmacion()
             return
         self._reset_confirmacion()
+        yield ConceptosState.load
+
+    # --- Alta --------------------------------------------------------------
+
+    def _reset_nuevo(self):
+        """Helper (no event): deja el formulario de alta vacío y cerrado."""
+        self.nuevo_abierto = False
+        self.nuevo_id_concepto = ""
+        self.nuevo_descripcion = ""
+        self.nuevo_tipo = TIPO_VACIO
+        self.nuevo_extra = False
+        self.nuevo_guardando = False
+        self.nuevo_error = ""
+
+    @rx.event
+    def abrir_nuevo(self):
+        """Abre el diálogo de alta con el formulario limpio."""
+        self._reset_nuevo()
+        self.nuevo_abierto = True
+
+    @rx.event
+    def cerrar_nuevo(self):
+        self._reset_nuevo()
+
+    @rx.event
+    def set_nuevo_abierto(self, value: bool):
+        """Sincroniza el ``open`` del diálogo de alta."""
+        if value:
+            self.nuevo_abierto = True
+        else:
+            self._reset_nuevo()
+
+    @rx.event
+    def set_nuevo_id_concepto(self, value: str):
+        self.nuevo_id_concepto = value
+
+    @rx.event
+    def set_nuevo_descripcion(self, value: str):
+        self.nuevo_descripcion = value
+
+    @rx.event
+    def set_nuevo_tipo(self, value: str):
+        self.nuevo_tipo = value
+
+    @rx.event
+    def set_nuevo_extra(self, value: bool):
+        self.nuevo_extra = value
+
+    @rx.event
+    async def guardar_nuevo(self):
+        """Crea el concepto con ``POST /conceptos`` y recarga la tabla."""
+        auth = await self.get_state(AuthState)
+        if not auth.token:
+            self.nuevo_error = "Sesión no iniciada."
+            return
+        id_concepto = self.nuevo_id_concepto.strip()
+        if not id_concepto:
+            self.nuevo_error = "Ingresá el id de concepto."
+            return
+        if not 3 <= len(id_concepto) <= 10:
+            self.nuevo_error = "El id de concepto debe tener entre 3 y 10 caracteres."
+            return
+        descripcion = self.nuevo_descripcion.strip()
+        if descripcion and len(descripcion) < 3:
+            self.nuevo_error = "La descripción debe tener al menos 3 caracteres."
+            return
+        data = {
+            "id_concepto": id_concepto,
+            "descripcion": descripcion or None,
+            "tipo_concepto": None if self.nuevo_tipo == TIPO_VACIO else self.nuevo_tipo,
+            "extra_factura": self.nuevo_extra,
+        }
+        self.nuevo_guardando = True
+        self.nuevo_error = ""
+        yield  # spinner en el botón Guardar
+        try:
+            await api.create_concepto(auth.token, data)
+        except api.ApiError as exc:
+            # 409: el id_concepto ya existe (detalle del backend).
+            self.nuevo_error = exc.detail
+            self.nuevo_guardando = False
+            return
+        self._reset_nuevo()
         yield ConceptosState.load
