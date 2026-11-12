@@ -1,0 +1,14 @@
+[project]
+name = "fact-claro-frontend"
+version = "0.1.0"
+description = "Frontend Reflex para fact-claro-api"
+requires-python = ">=3.14"
+dependencies = [
+    "reflex>=0.11.0",
+]
+
+[tool.uv]
+# El frontend es una aplicacion (se ejecuta con `reflex`), no una libreria
+# instalable: se evita el build de paquete para que `uv run` no exija un
+# modulo `src/fact_claro_frontend/__init__.py`.
+package = false

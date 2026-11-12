@@ -1,0 +1,74 @@
+"""Cliente HTTP mínimo contra la API FastAPI de fact-claro-api.
+
+El frontend no habla con la base de datos: consume la API por HTTP y adjunta
+``Authorization: Bearer <token>`` cuando hay token.
+"""
+
+from typing import Any
+
+import httpx
+
+from .config import API_URL
+
+DEFAULT_TIMEOUT = 10.0
+
+
+class ApiError(Exception):
+    """Error devuelto por la API (o por la red) con un mensaje para el usuario."""
+
+    def __init__(self, detail: str, status_code: int | None = None) -> None:
+        super().__init__(detail)
+        self.detail = detail
+        self.status_code = status_code
+
+
+def auth_headers(token: str | None = None) -> dict[str, str]:
+    """Arma los headers de una request, con Bearer si hay token."""
+    headers = {"Content-Type": "application/json"}
+    if token:
+        headers["Authorization"] = f"Bearer {token}"
+    return headers
+
+
+def _new_client() -> httpx.AsyncClient:
+    """Crea el cliente HTTP. Aislado para poder sustituirlo en pruebas."""
+    return httpx.AsyncClient(base_url=API_URL, timeout=DEFAULT_TIMEOUT)
+
+
+def _error_detail(response: httpx.Response) -> str:
+    """Extrae ``detail`` del body de error de FastAPI."""
+    try:
+        body = response.json()
+    except ValueError:
+        return f"Error {response.status_code} de la API."
+    if isinstance(body, dict) and body.get("detail"):
+        return str(body["detail"])
+    return f"Error {response.status_code} de la API."
+
+
+async def login(username: str, password: str) -> dict[str, Any]:
+    """Llama a ``POST /auth/login`` y devuelve ``{access_token, user}``."""
+    try:
+        async with _new_client() as client:
+            response = await client.post(
+                "/auth/login",
+                json={"username": username, "password": password},
+                headers=auth_headers(),
+            )
+    except httpx.HTTPError as exc:  # API caída, DNS, timeout
+        raise ApiError("No se pudo conectar con la API.") from exc
+    if response.status_code != httpx.codes.OK:
+        raise ApiError(_error_detail(response), response.status_code)
+    return response.json()
+
+
+async def get_me(token: str) -> dict[str, Any]:
+    """Llama a ``GET /auth/me`` con el token y devuelve el usuario."""
+    try:
+        async with _new_client() as client:
+            response = await client.get("/auth/me", headers=auth_headers(token))
+    except httpx.HTTPError as exc:
+        raise ApiError("No se pudo conectar con la API.") from exc
+    if response.status_code != httpx.codes.OK:
+        raise ApiError(_error_detail(response), response.status_code)
+    return response.json()

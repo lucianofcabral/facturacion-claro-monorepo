@@ -1,0 +1,64 @@
+"""App Reflex del frontend de fact-claro-api (Fase 3a).
+
+Registra las páginas y los guards de autenticación. El login queda fuera del
+layout; el resto de las páginas usa ``shell()`` y valida el token en ``on_load``.
+"""
+
+import reflex as rx
+
+from .pages import catalogos, ciclos, home, login, resumen
+from .state import AuthState
+
+app = rx.App(html_lang="es")
+
+# Pública: sin layout. Si ya hay token, redirige a la home.
+app.add_page(
+    login.login_page,
+    route="/login",
+    title="Ingresar · Fact Claro",
+    on_load=AuthState.require_guest,
+)
+
+# Privadas: layout + guard de sesión.
+app.add_page(
+    home.home_page,
+    route="/",
+    title="Inicio · Fact Claro",
+    on_load=AuthState.check_auth,
+)
+app.add_page(
+    catalogos.conceptos_page,
+    route="/catalogos/conceptos",
+    title="Conceptos · Fact Claro",
+    on_load=AuthState.check_auth,
+)
+app.add_page(
+    catalogos.planes_page,
+    route="/catalogos/planes",
+    title="Planes · Fact Claro",
+    on_load=AuthState.check_auth,
+)
+app.add_page(
+    catalogos.cobranzas_page,
+    route="/catalogos/cobranzas",
+    title="Cobranzas · Fact Claro",
+    on_load=AuthState.check_auth,
+)
+app.add_page(
+    catalogos.lineas_page,
+    route="/catalogos/lineas",
+    title="Líneas · Fact Claro",
+    on_load=AuthState.check_auth,
+)
+app.add_page(
+    ciclos.ciclos_page,
+    route="/ciclos",
+    title="Ciclos · Fact Claro",
+    on_load=AuthState.check_auth,
+)
+app.add_page(
+    resumen.resumen_page,
+    route="/resumen",
+    title="Resumen por línea · Fact Claro",
+    on_load=AuthState.check_auth,
+)
