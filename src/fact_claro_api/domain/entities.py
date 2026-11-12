@@ -40,7 +40,7 @@ class FacturaEntity(BaseModel):
 
     id: int
     ciclo: CicloEntity
-    nro_factura: str = Field(min_length=3, max_length=20)
+    nro_factura: str = Field(min_length=3, max_length=35)
     tipo_factura: TipoFacturaEnum
     fecha_emision: date | None = None
     fecha_vencimiento: date | None = None
@@ -93,7 +93,7 @@ class CobranzaEntity(BaseModel):
     model_config = ConfigDict(frozen=True)
 
     id: int
-    cod_cobranza: str = Field(min_length=1, max_length=12)
+    cod_cobranza: str = Field(min_length=3, max_length=12)
     cobranza: str | None = Field(None, min_length=3, max_length=120)
 
     def __str__(self) -> str:

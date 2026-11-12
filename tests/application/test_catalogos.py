@@ -60,7 +60,7 @@ class TestReglasLineaCondicion:
     """La combinación condición ESE + cobranza Segurometal está prohibida."""
 
     def test_rechaza_linea_ese_con_cobranza_segurometal(self, uow):
-        uow.cobranzas.seed("SM", "Segurometal")
+        uow.cobranzas.seed("SMG", "Segurometal")
 
         with pytest.raises(LineaCondicionInvalidaError):
             CrearLineaUseCase(uow).execute(
@@ -85,7 +85,7 @@ class TestReglasLineaCondicion:
         assert resultado.nro_linea == "1122334455"
 
     def test_crea_linea_sm_con_cobranza_segurometal(self, uow):
-        uow.cobranzas.seed("SM", "Segurometal")
+        uow.cobranzas.seed("SMG", "Segurometal")
 
         resultado = CrearLineaUseCase(uow).execute(
             LineaCreate(

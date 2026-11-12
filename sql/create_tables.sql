@@ -74,7 +74,7 @@ CREATE TABLE concepto (
     extra_factura BOOLEAN NULL,
     CONSTRAINT uq_id_concepto UNIQUE (id_concepto),
     CONSTRAINT chk_id_concepto_longitud CHECK (
-        LENGTH(id_concepto) BETWEEN 3 AND 12
+        LENGTH(id_concepto) BETWEEN 3 AND 10
     )
 );
 
@@ -88,7 +88,7 @@ CREATE TABLE plan (
     active bool,
     CONSTRAINT uq_id_plan UNIQUE (id_plan),
     CONSTRAINT chk_id_plan_longitud CHECK (
-        LENGTH(id_plan) BETWEEN 3 AND 12
+        LENGTH(id_plan) BETWEEN 3 AND 10
     )
 );
 
