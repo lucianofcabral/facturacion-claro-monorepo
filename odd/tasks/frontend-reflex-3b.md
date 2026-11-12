@@ -1,0 +1,37 @@
+# Frontend Reflex — Fase 3b (pantallas de catálogos)
+
+Dar contenido real a las pantallas de catálogos del frontend Reflex: listar,
+crear, editar y borrar conceptos, planes, líneas y cobranzas, consumiendo los
+endpoints de escritura ya expuestos por la API. Se avanza de a poco: un slice
+chico y verificable por vez, con su commit.
+
+## Specs
+
+- **S1** — "Vamos con 3 b pero de a poco" — pantallas reales de catálogos
+  (listar + crear/editar/borrar) consumiendo los endpoints ya cableados.
+- **S2** — Patrón por catálogo: tabla (listar) + formulario (alta/edición) +
+  borrar, con un estado Reflex por catálogo y llamadas autenticadas (Bearer).
+- **S3** — Orden: conceptos primero (el más simple), después planes, cobranzas
+  y líneas.
+- **S4** — Cada slice se verifica con `reflex export` y contra el backend
+  corriendo (localhost:8000, stack docker).
+
+## Tasks
+
+- **T1** — Listado de conceptos: tabla con `id_concepto`, `concepto`,
+  `tipo_concepto`, `extra_factura` (S1, S2, S3) — 3b-1 ✅
+- **T2** — Alta de concepto: formulario + POST (S1, S2) — 3b-2
+- **T3** — Editar + borrar concepto: formulario + PUT, botón DELETE (S1, S2) — 3b-3
+- **T4** — Replicar a planes: listar + alta + editar + borrar (S2) — 3b-4
+- **T5** — Replicar a cobranzas: listar + alta + editar (sin borrar) (S2) — 3b-5
+- **T6** — Replicar a líneas: listar + alta + editar + borrar (S2) — 3b-6
+- **T7** — Cierre: verificación integral + commits (S1–S4)
+
+## Log
+
+- **L1** — Usuario: "Vamos con 3 b pero de a poco, ¿qué harías primero?"
+- **L2** — Decisión: arrancar por el listado de conceptos (tabla) porque es el
+  slice más chico que prueba el flujo auth → API → render de punta a punta.
+- **L3** — 3b-1 verificado: `reflex export` EXIT=0; 8/8 checks ad-hoc
+  (MockTransport + backend real localhost:8000 con 8 conceptos del seed);
+  `on_load=[check_auth, load]` confirmado con `get_load_events`.

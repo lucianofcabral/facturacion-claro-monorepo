@@ -89,3 +89,31 @@ class AuthState(rx.State):
         """El login no se muestra si ya hay una sesión activa."""
         if self.token:
             return rx.redirect("/")
+
+
+class ConceptosState(rx.State):
+    """Listado (solo lectura) del catálogo de conceptos."""
+
+    conceptos: list[dict] = []
+    cargando: bool = False
+    error: str = ""
+
+    @rx.event
+    async def load(self):
+        """Trae los conceptos de la API usando el token de ``AuthState``."""
+        auth = await self.get_state(AuthState)
+        if not auth.token:
+            # Sin sesión no se llama a la API (check_auth ya redirige al login).
+            self.conceptos = []
+            self.error = ""
+            return
+        self.cargando = True
+        self.error = ""
+        yield  # muestra el spinner antes de la llamada HTTP
+        try:
+            self.conceptos = await api.list_conceptos(auth.token)
+        except api.ApiError as exc:
+            self.conceptos = []
+            self.error = exc.detail
+        finally:
+            self.cargando = False

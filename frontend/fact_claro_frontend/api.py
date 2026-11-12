@@ -72,3 +72,15 @@ async def get_me(token: str) -> dict[str, Any]:
     if response.status_code != httpx.codes.OK:
         raise ApiError(_error_detail(response), response.status_code)
     return response.json()
+
+
+async def list_conceptos(token: str) -> list[dict[str, Any]]:
+    """Llama a ``GET /conceptos`` con el token y devuelve la lista."""
+    try:
+        async with _new_client() as client:
+            response = await client.get("/conceptos", headers=auth_headers(token))
+    except httpx.HTTPError as exc:
+        raise ApiError("No se pudo conectar con la API.") from exc
+    if response.status_code != httpx.codes.OK:
+        raise ApiError(_error_detail(response), response.status_code)
+    return response.json()
