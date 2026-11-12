@@ -1,0 +1,24 @@
+services:
+  db:
+    image: postgres:16-alpine
+    container_name: fact-claro-db
+    environment:
+      POSTGRES_USER: claro
+      POSTGRES_PASSWORD: claro
+      POSTGRES_DB: fact_claro
+    ports:
+      - "5432:5432"
+    volumes:
+      - fact_claro_pgdata:/var/lib/postgresql/data
+      # Estos scripts solo corren la PRIMERA vez que se crea el volumen.
+      # El orden alfabético garantiza: 1) esquema, 2) seed.
+      - ./sql/create_tables.sql:/docker-entrypoint-initdb.d/01_create_tables.sql:ro
+      - ./sql/seed_dev.sql:/docker-entrypoint-initdb.d/02_seed_dev.sql:ro
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U claro -d fact_claro"]
+      interval: 5s
+      timeout: 5s
+      retries: 10
+
+volumes:
+  fact_claro_pgdata:

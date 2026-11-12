@@ -11,3 +11,8 @@ docs/
 
 # Virtual environments
 .venv
+
+# Entorno local (secretos)
+.env
+.env.*
+!.env.example

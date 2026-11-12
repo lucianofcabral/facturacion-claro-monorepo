@@ -24,6 +24,34 @@ El core no conoce HTTP.
 - Auth JWT (HS256) + bcrypt
 - Gestión de dependencias y entorno: uv
 
+## Dev rápido (Docker + data falsa)
+
+Levanta PostgreSQL con esquema y data de ejemplo en un comando:
+
+```bash
+docker compose up -d db
+```
+
+La primera vez se crea el volumen y corren en orden
+`sql/create_tables.sql` (esquema) y `sql/seed_dev.sql` (data falsa: ciclos,
+facturas, líneas, cuotas, un usuario admin y uno user). Luego copiá
+`env.example` a `.env` (o crealo a mano) y arrancá la app:
+
+```bash
+uv sync
+uv run uvicorn fact_claro_api.presentation.main:create_app --factory --reload
+```
+
+Credenciales del seed:
+
+| Usuario | Password | Rol |
+| --- | --- | --- |
+| `admin` | `Admin123!` | `admin` |
+| `user` | `User1234!` | `user` |
+
+Para reiniciar la base desde cero:
+`docker compose down -v && docker compose up -d db`.
+
 ## Setup
 
 ```bash
@@ -36,7 +64,7 @@ Variables de entorno requeridas (creá un `.env` en la raíz):
 | --- | --- |
 | `APP_ENV` | `dev` / `prod` / `test` |
 | `DATABASE_USER` / `DATABASE_PASSWORD` | credenciales de PostgreSQL |
-| `DATABASE_HOST` / `DATABASE_PORT` / `DATABASE_SCHEMA` | conexión |
+| `DATABASE_HOST` / `DATABASE_PORT` / `DATABASE_SCHEMA` | conexión (ojo: `DATABASE_SCHEMA` es el **nombre de la base**, no el schema de Postgres) |
 | `JWT_SECRET` | secreto para firmar tokens (obligatorio en producción) |
 | `JWT_ALGORITHM` | `HS256` por defecto |
 | `JWT_EXPIRE_MINUTES` | vencimiento del token (`480` por defecto) |
