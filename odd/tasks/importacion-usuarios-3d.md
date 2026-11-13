@@ -29,3 +29,6 @@ archivo real de octubre (`data/files/2026 10/868586_det_fact.csv.gz`).
 - **L2** — El `.gz` (`868586_det_fact.csv.gz`) parsea OK: 8158 registros,
   ciclo 2026-10-02 → 2026-11-01, 2 facturas (`868586`, `18414`). Copiado a
   `data/files/2026 10/`.
+- **L3** — Import live exitoso: `POST /ciclos/importar` con el `.gz` →
+  ciclo_id 34 (octubre 2026), 2 facturas, 27 conceptos, 10 planes, 12 líneas,
+  8154 consumos, 4 cargos. Fix de dependencia: `python-multipart` (UploadFile).
