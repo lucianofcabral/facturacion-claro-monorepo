@@ -1,4 +1,8 @@
-"""Página de resumen por línea: tabla genérica por ciclo y cobranzas."""
+"""Página de resumen por línea: tabla genérica por ciclo y cobranzas.
+
+Los componentes de cobranzas/tabla son parametrizables por State para poder
+reusarlos en la página de detalle de un ciclo (``CicloDetalleState``).
+"""
 
 import reflex as rx
 
@@ -26,21 +30,17 @@ def resumen_selector_ciclo() -> rx.Component:
     )
 
 
-def resumen_checkboxes() -> rx.Component:
+def resumen_checkboxes(state=ResumenState) -> rx.Component:
     """Checkboxes de cobranzas presentes en el snapshot del cierre."""
     return rx.cond(
-        ResumenState.cobranzas_opciones.length() > 0,
+        state.cobranzas_opciones.length() > 0,
         rx.flex(
             rx.foreach(
-                ResumenState.cobranzas_opciones,
+                state.cobranzas_opciones,
                 lambda opcion: rx.checkbox(
                     opcion["label"],
-                    checked=ResumenState.seleccionadas.contains(
-                        opcion["cod_cobranza"]
-                    ),
-                    on_change=ResumenState.toggle_cobranza(
-                        opcion["cod_cobranza"]
-                    ),
+                    checked=state.seleccionadas.contains(opcion["cod_cobranza"]),
+                    on_change=state.toggle_cobranza(opcion["cod_cobranza"]),
                     size="2",
                 ),
             ),
@@ -56,20 +56,20 @@ def resumen_checkboxes() -> rx.Component:
     )
 
 
-def resumen_tabla() -> rx.Component:
+def resumen_tabla(state=ResumenState) -> rx.Component:
     """Tabla genérica: header desde ``columnas`` y filas ya formateadas."""
     return rx.table.root(
         rx.table.header(
             rx.table.row(
                 rx.foreach(
-                    ResumenState.columnas,
+                    state.columnas,
                     lambda columna: rx.table.column_header_cell(columna),
                 ),
             ),
         ),
         rx.table.body(
             rx.foreach(
-                ResumenState.resumen_celdas,
+                state.resumen_celdas,
                 lambda celdas: rx.table.row(
                     rx.foreach(
                         celdas,

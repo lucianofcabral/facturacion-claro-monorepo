@@ -1,9 +1,10 @@
-"""Página de ciclos: cards paginadas con totales (solo lectura)."""
+"""Páginas de ciclos: listado de cards y detalle de un ciclo."""
 
 import reflex as rx
 
 from ..components.layout import shell
-from ..state import CiclosState
+from ..state import CicloDetalleState, CiclosState
+from .resumen import resumen_checkboxes, resumen_tabla
 
 
 def ciclo_card(ciclo) -> rx.Component:
@@ -61,10 +62,20 @@ def ciclo_card(ciclo) -> rx.Component:
     )
 
 
+def ciclo_card_link(ciclo) -> rx.Component:
+    """Card clickeable: navega al detalle del ciclo."""
+    return rx.link(
+        ciclo_card(ciclo),
+        href="/ciclos/" + ciclo["id"].to_string(),
+        underline="none",
+        width="100%",
+    )
+
+
 def ciclos_grid() -> rx.Component:
     """Grilla de cards (1 columna en mobile, 2 en desktop)."""
     return rx.grid(
-        rx.foreach(CiclosState.ciclos_tabla, ciclo_card),
+        rx.foreach(CiclosState.ciclos_tabla, ciclo_card_link),
         columns=rx.breakpoints(initial="1", md="2"),
         spacing="4",
         width="100%",
@@ -148,6 +159,122 @@ def ciclos_page() -> rx.Component:
                     ),
                     width="100%",
                 ),
+            ),
+        ),
+    )
+
+
+def ciclo_detalle_encabezado() -> rx.Component:
+    return rx.vstack(
+        rx.link(
+            rx.button(
+                rx.icon("arrow-left", size=16),
+                "Ciclos",
+                variant="soft",
+                color_scheme="gray",
+                size="2",
+            ),
+            href="/ciclos",
+            underline="none",
+        ),
+        rx.heading(
+            "Ciclo ",
+            CicloDetalleState.periodo,
+            size="7",
+            as_="h1",
+        ),
+        rx.cond(
+            CicloDetalleState.nombre != "",
+            rx.text(
+                CicloDetalleState.nombre,
+                size="3",
+                color=rx.color("gray", 11),
+            ),
+            rx.fragment(),
+        ),
+        rx.text(
+            "Cierre: ",
+            CicloDetalleState.cierre,
+            size="2",
+            color=rx.color("gray", 11),
+        ),
+        spacing="2",
+        width="100%",
+        align="start",
+    )
+
+
+def ciclo_detalle_boton_factura() -> rx.Component:
+    return rx.button(
+        rx.cond(
+            CicloDetalleState.descargando,
+            rx.spinner(size="1"),
+            rx.icon("download", size=16),
+        ),
+        "Descargar factura PDF",
+        on_click=CicloDetalleState.descargar_factura,
+        disabled=CicloDetalleState.descargando,
+        size="3",
+    )
+
+
+def ciclo_detalle_page() -> rx.Component:
+    return shell(
+        ciclo_detalle_encabezado(),
+        rx.hstack(
+            ciclo_detalle_boton_factura(),
+            width="100%",
+            justify="start",
+        ),
+        rx.cond(
+            CicloDetalleState.error != "",
+            rx.text(
+                CicloDetalleState.error,
+                size="2",
+                color=rx.color("red", 11),
+                width="100%",
+            ),
+            rx.fragment(),
+        ),
+        rx.cond(
+            CicloDetalleState.cargando,
+            rx.center(rx.spinner(size="3"), width="100%", padding="2em"),
+            rx.vstack(
+                rx.card(
+                    rx.vstack(
+                        rx.text("Cobranzas", size="2", weight="medium"),
+                        resumen_checkboxes(CicloDetalleState),
+                        spacing="2",
+                        width="100%",
+                        align="start",
+                    ),
+                    width="100%",
+                ),
+                rx.cond(
+                    CicloDetalleState.seleccionadas.length() > 0,
+                    rx.cond(
+                        CicloDetalleState.resumen_celdas.length() > 0,
+                        resumen_tabla(CicloDetalleState),
+                        rx.card(
+                            rx.text(
+                                "Sin datos para las cobranzas seleccionadas.",
+                                size="2",
+                                color=rx.color("gray", 11),
+                            ),
+                            width="100%",
+                        ),
+                    ),
+                    rx.card(
+                        rx.text(
+                            "Seleccioná cobranzas para ver el resumen.",
+                            size="2",
+                            color=rx.color("gray", 11),
+                        ),
+                        width="100%",
+                    ),
+                ),
+                spacing="4",
+                width="100%",
             ),
         ),
     )

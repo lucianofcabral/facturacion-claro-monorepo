@@ -40,3 +40,7 @@ endpoints de lectura ya expuestos por la API.
   vía `rx.download(data=bytes)` (base64 data URI, sin archivo en disco).
 - **L7** — Cierre 3c: ciclos + resumen + factura completos. Backend
   `tests/presentation` 41 passed (intacto). Fase 3c cerrada.
+- **L8** — Extensión: página de detalle por ciclo (`/ciclos/[ciclo_id]`) con
+  encabezado + PDF + resumen por línea; cards clickeables. Path param leído de
+  `rx_router_page.params` (no `router.page`, deprecado). Reusa los componentes
+  de resumen parametrizados por State.

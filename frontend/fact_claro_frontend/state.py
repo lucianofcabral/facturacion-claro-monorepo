@@ -1460,3 +1460,183 @@ class ResumenState(rx.State):
         yield
         await self._recargar_resumen(auth.token)
         self.cargando = False
+
+
+class CicloDetalleState(rx.State):
+    """Detalle de un ciclo: encabezado, factura PDF y resumen por línea.
+
+    El ``ciclo_id`` de la URL llega como var de ruta (``self.ciclo_id``, str);
+    se parsea a ``id_ciclo`` (int) para hablar con la API.
+    """
+
+    id_ciclo: int = 0
+    periodo: str = ""
+    nombre: str = ""
+    cierre: str = ""
+    cobranzas: list[dict] = []
+    seleccionadas: list[str] = []
+    columnas: list[str] = []
+    filas: list[dict] = []
+    cargando: bool = False
+    error: str = ""
+    descargando: bool = False
+
+    @rx.var
+    def cobranzas_opciones(self) -> list[dict]:
+        """Checkboxes de cobranza: código + etiqueta legible."""
+        return [
+            {
+                "cod_cobranza": str(c.get("cod_cobranza") or ""),
+                "label": (
+                    f"{c.get('cod_cobranza') or ''} — {c.get('cobranza') or ''}"
+                ),
+            }
+            for c in self.cobranzas
+        ]
+
+    @rx.var
+    def resumen_celdas(self) -> list[list[str]]:
+        """Filas del resumen ya convertidas a texto, en el orden de ``columnas``."""
+        return [
+            [_formatear_celda(fila.get(columna)) for columna in self.columnas]
+            for fila in self.filas
+        ]
+
+    def _reset(self):
+        """Helper (no event): limpia el detalle antes de cargar otro ciclo."""
+        self.id_ciclo = 0
+        self.periodo = ""
+        self.nombre = ""
+        self.cierre = ""
+        self.cobranzas = []
+        self.seleccionadas = []
+        self.columnas = []
+        self.filas = []
+        self.error = ""
+        self.descargando = False
+
+    async def _cargar_cobranzas(self, token: str):
+        """Helper (no event): trae las cobranzas del snapshot del ciclo."""
+        if not self.id_ciclo:
+            self.cobranzas = []
+            return
+        try:
+            self.cobranzas = await api.list_resumen_cobranzas(token, self.id_ciclo)
+        except api.ApiError as exc:
+            self.cobranzas = []
+            self.error = exc.detail
+
+    async def _recargar_resumen(self, token: str):
+        """Helper (no event): pide el resumen con las cobranzas elegidas."""
+        if not self.id_ciclo or not self.seleccionadas:
+            self.columnas = []
+            self.filas = []
+            return
+        try:
+            data = await api.get_resumen(
+                token, self.id_ciclo, list(self.seleccionadas)
+            )
+        except api.ApiError as exc:
+            self.columnas = []
+            self.filas = []
+            self.error = exc.detail
+            return
+        self.columnas = data.get("columnas") or []
+        self.filas = data.get("filas") or []
+
+    async def _resolver_encabezado(self, token: str):
+        """Helper (no event): busca periodo/nombre/cierre del ciclo en /ciclos."""
+        try:
+            pagina = await api.list_ciclos(token, 1, 100)
+        except api.ApiError:
+            # El encabezado cae al id; no rompe el resto del detalle.
+            return
+        for ciclo in pagina.get("items") or []:
+            if int(ciclo.get("id") or 0) != self.id_ciclo:
+                continue
+            self.periodo = (
+                f"{ciclo.get('anio')}-{int(ciclo.get('mes') or 0):02d}"
+            )
+            self.nombre = str(ciclo.get("nombre_largo") or "")
+            self.cierre = _formatear_fecha(ciclo.get("fecha_cierre"))
+            return
+
+    def _ciclo_id_de_url(self) -> str:
+        """Helper (no event): id del ciclo tomado del path param de la URL.
+
+        El cliente manda los params de la ruta en ``router_data.query``, que
+        Reflex guarda en ``rx_router_page.params`` (mismo dato que alimenta la
+        var dinámica ``ciclo_id`` de la ruta).
+        """
+        params = getattr(self.rx_router_page, "params", None) or {}
+        return str(params.get("ciclo_id", "")).strip()
+
+    @rx.event
+    async def load(self, ciclo_id: str = ""):
+        """Carga el ciclo pedido (URL o argumento) y sus cobranzas."""
+        auth = await self.get_state(AuthState)
+        if not auth.token:
+            # Sin sesión no se llama a la API (check_auth ya redirige al login).
+            self._reset()
+            return
+        crudo = str(ciclo_id or "").strip() or self._ciclo_id_de_url()
+        try:
+            id_ciclo = int(crudo)
+        except ValueError:
+            id_ciclo = 0
+        self._reset()
+        self.id_ciclo = id_ciclo
+        if not id_ciclo:
+            self.error = "Ciclo inválido."
+            return
+        self.cargando = True
+        yield  # muestra el spinner antes de las llamadas HTTP
+        await self._resolver_encabezado(auth.token)
+        if not self.periodo:
+            self.periodo = str(id_ciclo)
+        await self._cargar_cobranzas(auth.token)
+        self.cargando = False
+
+    @rx.event
+    async def toggle_cobranza(self, cod_cobranza: str, value: bool):
+        """Agrega/quita una cobranza de la selección y recarga el resumen."""
+        auth = await self.get_state(AuthState)
+        if not auth.token:
+            self.error = "Sesión no iniciada."
+            return
+        seleccion = [c for c in self.seleccionadas if c != cod_cobranza]
+        if value:
+            seleccion.append(cod_cobranza)
+        self.seleccionadas = seleccion
+        self.error = ""
+        self.cargando = True
+        yield
+        await self._recargar_resumen(auth.token)
+        self.cargando = False
+
+    @rx.event
+    async def descargar_factura(self):
+        """Pide el PDF del ciclo y dispara la descarga en el navegador.
+
+        ``rx.download`` arma un data URI base64 en el backend (no se escribe
+        ningún archivo en el servidor).
+        """
+        auth = await self.get_state(AuthState)
+        if not auth.token:
+            self.error = "Sesión no iniciada."
+            return
+        if not self.id_ciclo:
+            self.error = "No hay ciclo seleccionado."
+            return
+        self.descargando = True
+        self.error = ""
+        yield  # spinner en el botón
+        try:
+            pdf = await api.get_factura_pdf(auth.token, self.id_ciclo)
+        except api.ApiError as exc:
+            self.error = exc.detail
+            self.descargando = False
+            return
+        self.descargando = False
+        nombre = f"factura_{self.periodo or self.id_ciclo}.pdf"
+        yield rx.download(data=pdf, filename=nombre, mime_type="application/pdf")

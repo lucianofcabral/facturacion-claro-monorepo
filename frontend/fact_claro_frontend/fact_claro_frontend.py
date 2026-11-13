@@ -9,6 +9,7 @@ import reflex as rx
 from .pages import catalogos, ciclos, home, login, resumen
 from .state import (
     AuthState,
+    CicloDetalleState,
     CiclosState,
     CobranzasState,
     ConceptosState,
@@ -58,6 +59,14 @@ app.add_page(
     route="/catalogos/lineas",
     title="Líneas · Fact Claro",
     on_load=[AuthState.check_auth, LineasState.load],
+)
+# Ruta dinámica primero (doc de Reflex: las rutas dinámicas van antes que
+# las estáticas que comparten prefijo).
+app.add_page(
+    ciclos.ciclo_detalle_page,
+    route="/ciclos/[ciclo_id]",
+    title="Detalle de ciclo · Fact Claro",
+    on_load=[AuthState.check_auth, CicloDetalleState.load],
 )
 app.add_page(
     ciclos.ciclos_page,
