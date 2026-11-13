@@ -1640,3 +1640,110 @@ class CicloDetalleState(rx.State):
         self.descargando = False
         nombre = f"factura_{self.periodo or self.id_ciclo}.pdf"
         yield rx.download(data=pdf, filename=nombre, mime_type="application/pdf")
+
+
+class ImportarState(AuthState):
+    """Importación de un ciclo desde un CSV comprimido (.gz).
+
+    Es substate de ``AuthState`` para leer el token/rol sin round-trips.
+    """
+
+    archivo_nombre: str = ""
+    forzar: bool = False
+    importando: bool = False
+    resultado: dict = {}
+    error: str = ""
+
+    @rx.var
+    def es_admin(self) -> bool:
+        return self.current_role == "admin"
+
+    @rx.var
+    def resultado_items(self) -> list[dict]:
+        """Pares etiqueta/valor del resultado de la importación."""
+        etiquetas = [
+            ("ciclo_id", "Ciclo"),
+            ("facturas", "Facturas"),
+            ("conceptos", "Conceptos"),
+            ("planes", "Planes"),
+            ("lineas", "Líneas"),
+            ("consumos", "Consumos"),
+            ("cargos", "Cargos"),
+            ("reemplazado", "Reemplazado"),
+        ]
+        items = []
+        for clave, etiqueta in etiquetas:
+            if clave not in self.resultado:
+                continue
+            valor = self.resultado.get(clave)
+            if isinstance(valor, bool):
+                valor = "Sí" if valor else "No"
+            items.append({"label": etiqueta, "valor": str(valor)})
+        return items
+
+    def _limpiar_mensajes(self):
+        """Helper (no event): limpia error/resultado de intentos previos."""
+        self.error = ""
+        self.resultado = {}
+
+    def _validar_archivo(self, files) -> tuple[object | None, str]:
+        """Helper (no event): valida que haya un único .gz; devuelve (archivo, error)."""
+        archivo = files[0] if files else None
+        if archivo is None:
+            return None, "Elegí un archivo .gz para importar."
+        nombre = archivo.name or ""
+        if not nombre.lower().endswith(".gz"):
+            return None, "El archivo debe ser un .gz (CSV comprimido)."
+        return archivo, ""
+
+    @rx.event
+    async def handle_upload(self, files: list[rx.UploadFile]):
+        """Guarda el nombre del archivo elegido (drag & drop o selector)."""
+        archivo, error = self._validar_archivo(files)
+        if error:
+            self.archivo_nombre = ""
+            self.error = error
+            return
+        self.archivo_nombre = archivo.name or ""
+        self._limpiar_mensajes()
+
+    @rx.event
+    def set_forzar(self, value: bool):
+        """Activa el reemplazo forzado; sólo tiene efecto para admins."""
+        self.forzar = bool(value) if self.current_role == "admin" else False
+
+    @rx.event
+    async def importar(self, files: list[rx.UploadFile]):
+        """Lee el archivo y llama a ``POST /ciclos/importar``."""
+        if not self.token:
+            self.error = "Sesión no iniciada."
+            return
+        archivo, error = self._validar_archivo(files)
+        if error:
+            self.error = error
+            return
+        nombre = archivo.name or "ciclo.csv.gz"
+        self.archivo_nombre = nombre
+        self.importando = True
+        self._limpiar_mensajes()
+        yield  # spinner en el botón
+        try:
+            contenido = await archivo.read()
+        except Exception:  # noqa: BLE001 - archivo ilegible/borrado
+            self.error = "No se pudo leer el archivo."
+            self.importando = False
+            return
+        if not contenido:
+            self.error = "El archivo está vacío."
+            self.importando = False
+            return
+        try:
+            self.resultado = await api.importar_ciclo(
+                self.token, contenido, nombre, self.forzar
+            )
+        except api.ApiError as exc:
+            # 403 (no admin), 409 (ciclo con datos) y 422 llegan con detail.
+            self.error = exc.detail
+            self.importando = False
+            return
+        self.importando = False

@@ -6,7 +6,7 @@ layout; el resto de las páginas usa ``shell()`` y valida el token en ``on_load`
 
 import reflex as rx
 
-from .pages import catalogos, ciclos, home, login, resumen
+from .pages import catalogos, ciclos, home, importar, login, resumen
 from .state import (
     AuthState,
     CicloDetalleState,
@@ -73,6 +73,12 @@ app.add_page(
     route="/ciclos",
     title="Ciclos · Fact Claro",
     on_load=[AuthState.check_auth, CiclosState.load],
+)
+app.add_page(
+    importar.importar_page,
+    route="/importar",
+    title="Importar ciclo · Fact Claro",
+    on_load=[AuthState.check_auth],
 )
 app.add_page(
     resumen.resumen_page,

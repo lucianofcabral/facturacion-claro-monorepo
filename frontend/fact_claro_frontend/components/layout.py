@@ -57,6 +57,7 @@ def nav_items() -> rx.Component:
         nav_section("Operación"),
         nav_link("Ciclos", "calendar", "/ciclos"),
         nav_link("Resumen por línea", "chart-column", "/resumen"),
+        nav_link("Importar", "upload", "/importar"),
         spacing="1",
         width="100%",
         align="start",

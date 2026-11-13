@@ -11,6 +11,8 @@ import httpx
 from .config import API_URL
 
 DEFAULT_TIMEOUT = 10.0
+# La importación de un ciclo puede tardar: se usa un timeout más largo.
+IMPORT_TIMEOUT = 120.0
 
 
 class ApiError(Exception):
@@ -30,9 +32,9 @@ def auth_headers(token: str | None = None) -> dict[str, str]:
     return headers
 
 
-def _new_client() -> httpx.AsyncClient:
+def _new_client(timeout: float = DEFAULT_TIMEOUT) -> httpx.AsyncClient:
     """Crea el cliente HTTP. Aislado para poder sustituirlo en pruebas."""
-    return httpx.AsyncClient(base_url=API_URL, timeout=DEFAULT_TIMEOUT)
+    return httpx.AsyncClient(base_url=API_URL, timeout=timeout)
 
 
 def _error_detail(response: httpx.Response) -> str:
@@ -384,3 +386,31 @@ async def get_factura_pdf(token: str, ciclo_id: int) -> bytes:
     if response.status_code != httpx.codes.OK:
         raise ApiError(_error_detail(response), response.status_code)
     return response.content
+
+
+async def importar_ciclo(
+    token: str,
+    file_bytes: bytes,
+    filename: str,
+    forzar_reemplazo: bool = False,
+) -> dict[str, Any]:
+    """Sube el CSV comprimido y devuelve el resumen de la importación.
+
+    Multipart: campo ``archivo`` + query ``forzar_reemplazo``. El timeout es
+    más largo que el default porque el import puede tardar.
+    """
+    try:
+        async with _new_client(IMPORT_TIMEOUT) as client:
+            response = await client.post(
+                "/ciclos/importar",
+                files={"archivo": (filename, file_bytes, "application/gzip")},
+                params={"forzar_reemplazo": str(forzar_reemplazo).lower()},
+                # Sólo el Bearer: httpx arma el Content-Type multipart (con su
+                # boundary) y un Content-Type explícito lo rompería.
+                headers={"Authorization": f"Bearer {token}"},
+            )
+    except httpx.HTTPError as exc:
+        raise ApiError("No se pudo conectar con la API.") from exc
+    if response.status_code != httpx.codes.OK:
+        raise ApiError(_error_detail(response), response.status_code)
+    return response.json()
