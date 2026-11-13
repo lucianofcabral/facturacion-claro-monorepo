@@ -1,4 +1,4 @@
-"""Página de ciclos: listado paginado con totales (solo lectura)."""
+"""Página de ciclos: cards paginadas con totales (solo lectura)."""
 
 import reflex as rx
 
@@ -6,57 +6,67 @@ from ..components.layout import shell
 from ..state import CiclosState
 
 
-def ciclos_tabla() -> rx.Component:
-    """Tabla de ciclos con métricas y totales formateados."""
-    return rx.table.root(
-        rx.table.header(
-            rx.table.row(
-                rx.table.column_header_cell("Periodo"),
-                rx.table.column_header_cell("Nombre"),
-                rx.table.column_header_cell("Cierre"),
-                rx.table.column_header_cell("Docs"),
-                rx.table.column_header_cell("Líneas"),
-                rx.table.column_header_cell("Cuotas"),
-                rx.table.column_header_cell("IVA 27"),
-                rx.table.column_header_cell("IVA 21"),
-                rx.table.column_header_cell("IVA 10,5"),
-                rx.table.column_header_cell("Total factura"),
-                rx.table.column_header_cell("Factura"),
-            ),
-        ),
-        rx.table.body(
-            rx.foreach(
-                CiclosState.ciclos_tabla,
-                lambda ciclo: rx.table.row(
-                    rx.table.row_header_cell(ciclo["periodo"]),
-                    rx.table.cell(
-                        rx.cond(ciclo["nombre_largo"], ciclo["nombre_largo"], "—")
+def ciclo_card(ciclo) -> rx.Component:
+    """Card de un ciclo: título, periodo, cierre, métricas y total."""
+    return rx.card(
+        rx.vstack(
+            rx.vstack(
+                rx.heading(
+                    rx.cond(
+                        ciclo["nombre_largo"],
+                        ciclo["nombre_largo"],
+                        ciclo["periodo"],
                     ),
-                    rx.table.cell(ciclo["cierre"]),
-                    rx.table.cell(ciclo["cant_documentos"]),
-                    rx.table.cell(ciclo["cant_lineas"]),
-                    rx.table.cell(ciclo["cant_cuotas"]),
-                    rx.table.cell(ciclo["iva27_fmt"]),
-                    rx.table.cell(ciclo["iva21_fmt"]),
-                    rx.table.cell(ciclo["iva10_5_fmt"]),
-                    rx.table.cell(rx.text(ciclo["total_factura_fmt"], weight="bold")),
-                    rx.table.cell(
-                        rx.button(
-                            rx.cond(
-                                CiclosState.descargando == ciclo["id"],
-                                rx.spinner(size="1"),
-                                rx.icon("download", size=14),
-                            ),
-                            "PDF",
-                            size="1",
-                            variant="soft",
-                            on_click=CiclosState.descargar_factura(ciclo["id"]),
-                            disabled=CiclosState.descargando == ciclo["id"],
-                        )
-                    ),
+                    size="4",
+                    as_="h2",
                 ),
+                rx.text(
+                    "Periodo ",
+                    ciclo["periodo"],
+                    size="2",
+                    color=rx.color("gray", 11),
+                ),
+                rx.text(
+                    "Cierre: ",
+                    ciclo["cierre"],
+                    size="2",
+                    color=rx.color("gray", 11),
+                ),
+                spacing="1",
+                align="start",
+                width="100%",
             ),
+            rx.separator(width="100%"),
+            rx.text(
+                "Docs ",
+                ciclo["cant_documentos"],
+                " · Líneas ",
+                ciclo["cant_lineas"],
+                " · Cuotas ",
+                ciclo["cant_cuotas"],
+                size="2",
+                color=rx.color("gray", 11),
+            ),
+            rx.text(
+                "Total factura: $",
+                ciclo["total_factura_fmt"],
+                size="4",
+                weight="bold",
+            ),
+            spacing="3",
+            align="start",
+            width="100%",
         ),
+        width="100%",
+    )
+
+
+def ciclos_grid() -> rx.Component:
+    """Grilla de cards (1 columna en mobile, 2 en desktop)."""
+    return rx.grid(
+        rx.foreach(CiclosState.ciclos_tabla, ciclo_card),
+        columns=rx.breakpoints(initial="1", md="2"),
+        spacing="4",
         width="100%",
     )
 
@@ -125,7 +135,7 @@ def ciclos_page() -> rx.Component:
             rx.cond(
                 CiclosState.ciclos_tabla.length() > 0,
                 rx.vstack(
-                    ciclos_tabla(),
+                    ciclos_grid(),
                     ciclos_paginacion(),
                     spacing="5",
                     width="100%",

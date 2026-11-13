@@ -1236,11 +1236,9 @@ class CiclosState(rx.State):
     ciclos: list[dict] = []
     total: int = 0
     pagina: int = 1
-    por_pagina: int = 12
+    por_pagina: int = 4
     cargando: bool = False
     error: str = ""
-    # id del ciclo cuya factura se está descargando (0 = ninguna).
-    descargando: int = 0
 
     def _total_paginas(self) -> int:
         """Helper (no event): cantidad de páginas (mínimo 1)."""
@@ -1254,7 +1252,7 @@ class CiclosState(rx.State):
 
     @rx.var
     def ciclos_tabla(self) -> list[dict]:
-        """Filas con periodo, cierre y totales ya formateados para la tabla."""
+        """Filas con periodo, cierre y totales ya formateados para las cards."""
         return [
             {
                 **ciclo,
@@ -1300,39 +1298,6 @@ class CiclosState(rx.State):
         if self.pagina <= 1:
             return
         return CiclosState.load(self.pagina - 1)
-
-    @rx.event
-    async def descargar_factura(self, ciclo_id: int):
-        """Pide el PDF de la factura y dispara la descarga en el navegador.
-
-        Usa ``rx.download(data=bytes, mime_type=...)``: Reflex arma un data URI
-        base64 en el backend y el cliente lo baja con el nombre indicado (no
-        se escribe ningún archivo en el servidor).
-        """
-        auth = await self.get_state(AuthState)
-        if not auth.token:
-            self.error = "Sesión no iniciada."
-            return
-        id_ciclo = int(ciclo_id or 0)
-        if not id_ciclo:
-            self.error = "No hay ciclo seleccionado."
-            return
-        nombre = f"factura_{id_ciclo}.pdf"
-        for ciclo in self.ciclos:
-            if int(ciclo.get("id") or 0) == id_ciclo and ciclo.get("anio_mes"):
-                nombre = f"factura_{ciclo['anio_mes']}.pdf"
-                break
-        self.descargando = id_ciclo
-        self.error = ""
-        yield  # spinner en el botón de la fila
-        try:
-            pdf = await api.get_factura_pdf(auth.token, id_ciclo)
-        except api.ApiError as exc:
-            self.error = exc.detail
-            self.descargando = 0
-            return
-        self.descargando = 0
-        yield rx.download(data=pdf, filename=nombre, mime_type="application/pdf")
 
     @rx.event
     def pagina_siguiente(self):
