@@ -265,3 +265,13 @@ CREATE TABLE usuario (
     active BOOLEAN NOT NULL DEFAULT TRUE,
     creado TIMESTAMP NOT NULL DEFAULT NOW()
 );
+
+-- Índices FK para la query de totales de factura (FACTURA_VALORES_QUERY).
+-- Sin estos índices, cada subconsulta SUM de la query barre tablas enteras
+-- y el listado de ciclos se degrada a segundos (N+1 amplificado).
+CREATE INDEX idx_factura_ciclo ON factura (ciclo_id);
+CREATE INDEX idx_consumo_linea_factura ON consumo_linea (factura_id);
+CREATE INDEX idx_consumo_linea_concepto ON consumo_linea (concepto_id);
+CREATE INDEX idx_consumo_linea_plan ON consumo_linea (plan_id);
+CREATE INDEX idx_cargo_ciclo_factura ON cargo_ciclo (factura_id);
+CREATE INDEX idx_cargo_ciclo_concepto ON cargo_ciclo (concepto_id);
