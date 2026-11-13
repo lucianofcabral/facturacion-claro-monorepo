@@ -22,3 +22,6 @@ old/
 
 # Skills locales del proyecto (fuera del repo por decisión)
 .agents/
+
+# Datos reales de importación (fixtures .gz, no se commitean)
+data/

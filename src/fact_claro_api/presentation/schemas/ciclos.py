@@ -13,3 +13,20 @@ from fact_claro_api.domain.dto.consultas import CicloCard
 class PaginaCiclos(BaseModel):
     total: int
     items: list[CicloCard]
+
+
+class ImportarCicloResponse(BaseModel):
+    """Resultado del import de un ciclo: conteos creados e importados.
+
+    Mismo shape que `ImportCicloResult` (use case), que no es un modelo
+    Pydantic: el router lo serializa con `dataclasses.asdict`.
+    """
+
+    ciclo_id: int
+    facturas: int
+    conceptos: int
+    planes: int
+    lineas: int
+    consumos: int
+    cargos: int
+    reemplazado: bool
