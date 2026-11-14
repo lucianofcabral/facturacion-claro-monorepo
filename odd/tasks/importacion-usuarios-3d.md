@@ -19,9 +19,9 @@ archivo real de octubre (`data/files/2026 10/868586_det_fact.csv.gz`).
 
 - **T1** — Backend: endpoint importar (POST multipart `.gz`) (S1, S2) — 3d-1
 - **T2** — Frontend: UI de importación (subir archivo + resultado) (S4) — 3d-2
-- **T3** — Backend: endpoints de usuarios (list/create/password, admin) (S3) — 3d-3
-- **T4** — Frontend: UI de usuarios (admin) (S4) — 3d-4
-- **T5** — Cierre: verificación integral + commits (S1–S4)
+- **T3** — Backend: endpoints de usuarios (list/create/password, admin) (S3) — 3d-3 ✅ `169086f`
+- **T4** — Frontend: UI de usuarios (admin) (S4) — 3d-4 ✅ `732aebd`
+- **T5** — Cierre: verificación integral + commits (S1–S4) ✅
 
 ## Log
 
@@ -32,3 +32,10 @@ archivo real de octubre (`data/files/2026 10/868586_det_fact.csv.gz`).
 - **L3** — Import live exitoso: `POST /ciclos/importar` con el `.gz` →
   ciclo_id 34 (octubre 2026), 2 facturas, 27 conceptos, 10 planes, 12 líneas,
   8154 consumos, 4 cargos. Fix de dependencia: `python-multipart` (UploadFile).
+- **L4** — Usuarios completa: `GET/POST /usuarios` + `PUT /usuarios/{id}/password`
+  (admin-only vía `get_current_admin`), respuestas con `UserOut` (sin
+  `password_hash`). Frontend `/usuarios` (tabla + alta + cambio de contraseña,
+  link en nav solo admin). Verificación: 10 tests nuevos (guard 403, create
+  201, duplicado 409, password inválida 422, cambio 200/404, sin token 401) +
+  suite completa 335 passed + `reflex export` compila limpio. Queda pendiente
+  un smoke test live contra el stack (requiere rebuild de la imagen app).
