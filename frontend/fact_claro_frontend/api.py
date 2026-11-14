@@ -414,3 +414,52 @@ async def importar_ciclo(
     if response.status_code != httpx.codes.OK:
         raise ApiError(_error_detail(response), response.status_code)
     return response.json()
+
+
+async def list_usuarios(token: str) -> list[dict[str, Any]]:
+    """Llama a ``GET /usuarios`` (solo admin) y devuelve la lista."""
+    try:
+        async with _new_client() as client:
+            response = await client.get("/usuarios", headers=auth_headers(token))
+    except httpx.HTTPError as exc:
+        raise ApiError("No se pudo conectar con la API.") from exc
+    if response.status_code != httpx.codes.OK:
+        raise ApiError(_error_detail(response), response.status_code)
+    return response.json()
+
+
+async def create_usuario(token: str, data: dict) -> dict[str, Any]:
+    """Llama a ``POST /usuarios`` (solo admin) y devuelve el usuario (201).
+
+    El 409 trae el detalle del backend cuando el username ya existe.
+    """
+    try:
+        async with _new_client() as client:
+            response = await client.post(
+                "/usuarios",
+                json=data,
+                headers=auth_headers(token),
+            )
+    except httpx.HTTPError as exc:
+        raise ApiError("No se pudo conectar con la API.") from exc
+    if response.status_code != httpx.codes.CREATED:
+        raise ApiError(_error_detail(response), response.status_code)
+    return response.json()
+
+
+async def update_usuario_password(
+    token: str, id: int, data: dict
+) -> dict[str, Any]:
+    """Llama a ``PUT /usuarios/{id}/password`` (solo admin) y devuelve el usuario."""
+    try:
+        async with _new_client() as client:
+            response = await client.put(
+                f"/usuarios/{id}/password",
+                json=data,
+                headers=auth_headers(token),
+            )
+    except httpx.HTTPError as exc:
+        raise ApiError("No se pudo conectar con la API.") from exc
+    if response.status_code != httpx.codes.OK:
+        raise ApiError(_error_detail(response), response.status_code)
+    return response.json()

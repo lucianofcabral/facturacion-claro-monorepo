@@ -58,6 +58,14 @@ def nav_items() -> rx.Component:
         nav_link("Ciclos", "calendar", "/ciclos"),
         nav_link("Resumen por línea", "chart-column", "/resumen"),
         nav_link("Importar", "upload", "/importar"),
+        rx.cond(
+            AuthState.es_admin,
+            rx.fragment(
+                nav_section("Administración"),
+                nav_link("Usuarios", "users", "/usuarios"),
+            ),
+            rx.fragment(),
+        ),
         spacing="1",
         width="100%",
         align="start",

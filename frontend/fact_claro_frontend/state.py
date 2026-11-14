@@ -105,6 +105,10 @@ class AuthState(rx.State):
     def current_role(self) -> str:
         return str(self.user.get("role", ""))
 
+    @rx.var
+    def es_admin(self) -> bool:
+        return self.current_role == "admin"
+
     @rx.event
     async def login(self, form_data: dict):
         """Valida credenciales contra la API y guarda el token."""
@@ -1655,10 +1659,6 @@ class ImportarState(AuthState):
     error: str = ""
 
     @rx.var
-    def es_admin(self) -> bool:
-        return self.current_role == "admin"
-
-    @rx.var
     def resultado_items(self) -> list[dict]:
         """Pares etiqueta/valor del resultado de la importación."""
         etiquetas = [
@@ -1747,3 +1747,195 @@ class ImportarState(AuthState):
             self.importando = False
             return
         self.importando = False
+
+
+class UsuariosState(AuthState):
+    """Gestión de usuarios (solo admin).
+
+    Es substate de ``AuthState`` para leer token/rol sin round-trips. Solo
+    carga datos cuando el usuario autenticado es administrador.
+    """
+
+    usuarios: list[dict] = []
+    cargando: bool = False
+    error: str = ""
+
+    # Diálogo de alta.
+    nuevo_abierto: bool = False
+    nuevo_username: str = ""
+    nuevo_password: str = ""
+    nuevo_role: str = "user"
+    nuevo_guardando: bool = False
+    nuevo_error: str = ""
+
+    # Diálogo de cambio de contraseña.
+    cambiando_password: bool = False
+    password_id: int = 0
+    password_username: str = ""
+    password_nueva: str = ""
+    password_guardando: bool = False
+    password_error: str = ""
+
+    @rx.event
+    async def load(self):
+        """Trae los usuarios si hay sesión y el rol es admin."""
+        if not self.token:
+            self.usuarios = []
+            self.error = ""
+            return
+        if not self.es_admin:
+            self.usuarios = []
+            self.error = ""
+            return
+        self.cargando = True
+        self.error = ""
+        yield  # muestra el spinner antes de la llamada HTTP
+        try:
+            self.usuarios = await api.list_usuarios(self.token)
+        except api.ApiError as exc:
+            self.usuarios = []
+            self.error = exc.detail
+        finally:
+            self.cargando = False
+
+    # --- Alta --------------------------------------------------------------
+
+    def _reset_nuevo(self):
+        """Helper (no event): deja el formulario de alta vacío y cerrado."""
+        self.nuevo_abierto = False
+        self.nuevo_username = ""
+        self.nuevo_password = ""
+        self.nuevo_role = "user"
+        self.nuevo_guardando = False
+        self.nuevo_error = ""
+
+    @rx.event
+    def abrir_nuevo(self):
+        self._reset_nuevo()
+        self.nuevo_abierto = True
+
+    @rx.event
+    def cerrar_nuevo(self):
+        self._reset_nuevo()
+
+    @rx.event
+    def set_nuevo_abierto(self, value: bool):
+        """Sincroniza el ``open`` del diálogo de alta."""
+        if value:
+            self.nuevo_abierto = True
+        else:
+            self._reset_nuevo()
+
+    @rx.event
+    def set_nuevo_username(self, value: str):
+        self.nuevo_username = value
+
+    @rx.event
+    def set_nuevo_password(self, value: str):
+        self.nuevo_password = value
+
+    @rx.event
+    def set_nuevo_role(self, value: str):
+        self.nuevo_role = value
+
+    @rx.event
+    async def guardar_nuevo(self):
+        """Crea el usuario con ``POST /usuarios`` y recarga la tabla."""
+        if not self.token:
+            self.nuevo_error = "Sesión no iniciada."
+            return
+        username = self.nuevo_username.strip()
+        if not username:
+            self.nuevo_error = "Ingresá el nombre de usuario."
+            return
+        if len(username) < 3:
+            self.nuevo_error = "El usuario debe tener al menos 3 caracteres."
+            return
+        if not self.nuevo_password:
+            self.nuevo_error = "Ingresá la contraseña."
+            return
+        if len(self.nuevo_password) < 8:
+            self.nuevo_error = "La contraseña debe tener al menos 8 caracteres."
+            return
+        self.nuevo_guardando = True
+        self.nuevo_error = ""
+        yield  # spinner en el botón Guardar
+        try:
+            await api.create_usuario(
+                self.token,
+                {
+                    "username": username,
+                    "password": self.nuevo_password,
+                    "role": self.nuevo_role,
+                },
+            )
+        except api.ApiError as exc:
+            # 409 (username ya existe) y 422 (password inválida) llegan con detail.
+            self.nuevo_error = exc.detail
+            self.nuevo_guardando = False
+            return
+        self._reset_nuevo()
+        yield UsuariosState.load
+
+    # --- Cambio de contraseña ---------------------------------------------
+
+    def _reset_password(self):
+        """Helper (no event): cierra y limpia el diálogo de contraseña."""
+        self.cambiando_password = False
+        self.password_id = 0
+        self.password_username = ""
+        self.password_nueva = ""
+        self.password_guardando = False
+        self.password_error = ""
+
+    @rx.event
+    def abrir_password(self, usuario: dict):
+        """Prellena el diálogo con el usuario de la fila clickeada."""
+        self.password_id = int(usuario.get("id") or 0)
+        self.password_username = str(usuario.get("username") or "")
+        self.password_nueva = ""
+        self.cambiando_password = True
+        self.password_error = ""
+
+    @rx.event
+    def cerrar_password(self):
+        self._reset_password()
+
+    @rx.event
+    def set_cambiando_password(self, value: bool):
+        """Sincroniza el ``open`` del diálogo de contraseña."""
+        if value:
+            self.cambiando_password = True
+        else:
+            self._reset_password()
+
+    @rx.event
+    def set_password_nueva(self, value: str):
+        self.password_nueva = value
+
+    @rx.event
+    async def guardar_password(self):
+        """Cambia la contraseña con ``PUT /usuarios/{id}/password``."""
+        if not self.token:
+            self.password_error = "Sesión no iniciada."
+            return
+        if not self.password_nueva:
+            self.password_error = "Ingresá la nueva contraseña."
+            return
+        if len(self.password_nueva) < 8:
+            self.password_error = "La contraseña debe tener al menos 8 caracteres."
+            return
+        self.password_guardando = True
+        self.password_error = ""
+        yield  # spinner en el botón Guardar
+        try:
+            await api.update_usuario_password(
+                self.token, self.password_id, {"password": self.password_nueva}
+            )
+        except api.ApiError as exc:
+            # 404 (usuario inexistente) y 422 (password inválida) llegan con detail.
+            self.password_error = exc.detail
+            self.password_guardando = False
+            return
+        self._reset_password()
+        yield UsuariosState.load
