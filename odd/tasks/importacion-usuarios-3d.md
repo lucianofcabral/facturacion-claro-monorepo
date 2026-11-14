@@ -37,5 +37,10 @@ archivo real de octubre (`data/files/2026 10/868586_det_fact.csv.gz`).
   `password_hash`). Frontend `/usuarios` (tabla + alta + cambio de contraseña,
   link en nav solo admin). Verificación: 10 tests nuevos (guard 403, create
   201, duplicado 409, password inválida 422, cambio 200/404, sin token 401) +
-  suite completa 335 passed + `reflex export` compila limpio. Queda pendiente
-  un smoke test live contra el stack (requiere rebuild de la imagen app).
+  suite completa 335 passed + `reflex export` compila limpio.
+- **L5** — Smoke test live OK (rebuild imagen app + `up -d`): login admin →
+  `GET /usuarios` (1 usuario), `POST /usuarios` (201, sin password_hash),
+  login usuario común, `GET /usuarios` con ese token → 403, `PUT
+  /usuarios/{id}/password` → 200, re-login con password nueva → 200 (vieja →
+  401). Usuario de prueba borrado. El servicio `frontend` del stack sigue
+  siendo el placeholder nginx (deploy Reflex = Fase 3, aparte).
