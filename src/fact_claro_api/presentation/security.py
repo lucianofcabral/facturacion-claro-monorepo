@@ -84,3 +84,15 @@ def get_current_user(
             headers=_UNAUTHORIZED,
         )
     return usuario
+
+
+def get_current_admin(
+    usuario: UsuarioEntity = Depends(get_current_user),
+) -> UsuarioEntity:
+    """Dependencia que exige rol administrador (403 si no lo es)."""
+    if usuario.role != "admin":
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="Se requiere rol administrador",
+        )
+    return usuario

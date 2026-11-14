@@ -15,6 +15,7 @@ from fact_claro_api.presentation.routers import (
     ciclos,
     facturas,
     resumen,
+    usuarios,
 )
 
 
@@ -36,6 +37,7 @@ def create_app() -> FastAPI:
     app.include_router(facturas.router)
     app.include_router(resumen.router)
     app.include_router(catalogos.router)
+    app.include_router(usuarios.router)
 
     @app.get("/health", tags=["health"])
     def health() -> dict:

@@ -1171,34 +1171,58 @@ class FakeRelacionVaciaRepo:
 class FakeUsuarioRepo:
     def __init__(self):
         self._por_username: dict[str, UsuarioEntity] = {}
+        self._por_id: dict[int, UsuarioEntity] = {}
         self._next_id = 1
 
     def seed(
-        self, username: str, password_hash: str, active: bool = True
+        self,
+        username: str,
+        password_hash: str,
+        role: str = "admin",
+        active: bool = True,
     ) -> UsuarioEntity:
         entity = UsuarioEntity(
             id=self._next_id,
             username=username,
             password_hash=password_hash,
+            role=role,
             active=active,
         )
         self._por_username[username] = entity
+        self._por_id[self._next_id] = entity
         self._next_id += 1
         return entity
 
     def get_x_username(self, username: str) -> UsuarioEntity | None:
         return self._por_username.get(username)
 
+    def get_x_id(self, id: int) -> UsuarioEntity | None:
+        return self._por_id.get(id)
+
+    def list_all(self) -> list[UsuarioEntity]:
+        return list(self._por_username.values())
+
     def add(self, model: UsuarioCreate) -> UsuarioEntity:
         entity = UsuarioEntity(
             id=self._next_id,
             username=model.username,
             password_hash=model.password_hash,
+            role=model.role,
             active=True,
         )
         self._por_username[model.username] = entity
+        self._por_id[self._next_id] = entity
         self._next_id += 1
         return entity
+
+    def update_password(self, id: int, password_hash: str) -> UsuarioEntity | None:
+        actual = self._por_id.get(id)
+        if actual is None:
+            return None
+        actualizado = actual.model_copy(update={"password_hash": password_hash})
+        self._por_id[id] = actualizado
+        self._por_username[actualizado.username] = actualizado
+        return actualizado
 
 
 class FakeUnitOfWork:
