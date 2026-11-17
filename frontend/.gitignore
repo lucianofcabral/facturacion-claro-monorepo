@@ -5,3 +5,7 @@ assets/external/
 *.db
 .states
 uploaded_files/
+
+# Artefactos de `reflex export`
+backend.zip
+frontend.zip
