@@ -1,0 +1,23 @@
+"""Schemas de request de la API para equipos.
+
+``EquipoUpdateRequest`` replica los constraints de ``EquipoEdit`` del dominio
+pero sin ``id`` (la ruta lo toma del path). La ``descripcion`` es obligatoria
+porque ``EquipoEdit`` la exige. Los campos derivados de las cuotas
+(``aniomes_ultima_cuota``, ``cant_cuotas``) no se editan desde acá: los maneja
+la gestión de cuotas.
+"""
+
+from pydantic import BaseModel, Field
+
+from fact_claro_api.domain.domain_enums import CondicionEnum
+
+
+class EquipoUpdateRequest(BaseModel):
+    descripcion: str = Field(max_length=120)
+    nro_serie: str | None = Field(default=None)
+    cobranza_id: int | None = None
+    condicion: CondicionEnum | None = None
+    aniomes_primera_cuota: int | None = None
+    valor_equipo_neto: float | None = None
+    valor_equipo_impuestos: float | None = None
+    valor_equipo_bruto: float | None = None
