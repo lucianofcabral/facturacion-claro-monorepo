@@ -62,6 +62,7 @@ class SqlAlchemyPlanRepository:
             id_plan=model.id_plan,
             descripcion=model.descripcion,
             tipo_plan=model.tipo_plan,
+            active=True,
         )
         self.session.add(plan)
         self.session.flush()

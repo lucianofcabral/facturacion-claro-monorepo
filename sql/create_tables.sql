@@ -85,7 +85,7 @@ CREATE TABLE plan (
     id_plan CITEXT NOT NULL,
     descripcion CITEXT,
     tipo_plan enum_tipo_plan NULL,
-    active bool,
+    active bool DEFAULT TRUE,
     CONSTRAINT uq_id_plan UNIQUE (id_plan),
     CONSTRAINT chk_id_plan_longitud CHECK (
         LENGTH(id_plan) BETWEEN 3 AND 10

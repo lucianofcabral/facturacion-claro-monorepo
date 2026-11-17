@@ -15,6 +15,7 @@ from fact_claro_api.domain.dto.create import (
     ConsumoLineaCreate,
     CuotaEquipoCreate,
     DocumentoCreate,
+    PlanCreate,
     UsuarioCreate,
 )
 from fact_claro_api.domain.dto.edit import (
@@ -800,6 +801,15 @@ class TestPlanRepository:
         assert actualizado is not None
         assert actualizado.descripcion == "Actualizado"
         assert actualizado.tipo_plan == TipoPlanEnum.MOVILES
+
+    def test_add_crea_plan_activo_por_defecto(self, db_session):
+        repo = SqlAlchemyPlanRepository(db_session)
+
+        creado = repo.add(PlanCreate(id_plan="PLAN001", descripcion="Plan nuevo"))
+
+        assert creado.active is True
+        recuperado = db_session.get(PlanOrm, creado.id)
+        assert recuperado.active is True
 
 
 class TestLineaRepository:

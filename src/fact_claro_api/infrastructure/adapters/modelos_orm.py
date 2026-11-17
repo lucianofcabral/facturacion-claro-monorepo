@@ -199,7 +199,9 @@ class PlanOrm(Base):
             name="enum_tipo_plan",
         )
     )
-    active: Mapped[bool | None] = mapped_column(Boolean)
+    active: Mapped[bool | None] = mapped_column(
+        Boolean, default=True, server_default=text("true")
+    )
 
     consumos_linea: Mapped[list[ConsumoLineaOrm]] = relationship(
         "ConsumoLineaOrm", back_populates="plan"

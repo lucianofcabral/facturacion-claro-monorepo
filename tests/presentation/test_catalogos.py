@@ -202,6 +202,7 @@ def test_post_plan_crea_y_devuelve_201() -> None:
     assert body["id_plan"] == "PLN01"
     assert body["descripcion"] == "Plan Móvil 10GB"
     assert body["tipo_plan"] == "Servicios Móviles"
+    assert body["active"] is True
     assert uow.planes.get_x_keys(id_plan="PLN01") is not None
 
 
