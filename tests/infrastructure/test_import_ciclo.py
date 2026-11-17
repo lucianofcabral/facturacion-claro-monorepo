@@ -7,7 +7,7 @@ Cubren:
   duplicado en el mismo ciclo -> IntegrityError
 - CicloRepo.update(model: CicloEdit): persiste fechas
 - CargoCicloRepo.add() sin fin_bonificacion (el ORM no tiene la columna)
-- E2E con el archivo real data/files/2024 01/376246_det_fact.gz
+- E2E con el archivo real data/files/2026 10/868586_det_fact.csv.gz
 """
 
 from datetime import date
@@ -49,8 +49,8 @@ DATA_GZ = (
     Path(__file__).resolve().parents[2]
     / "data"
     / "files"
-    / "2024 01"
-    / "376246_det_fact.gz"
+    / "2026 10"
+    / "868586_det_fact.csv.gz"
 )
 
 
@@ -223,36 +223,39 @@ class TestImportarCicloE2E:
 
         assert resultado.ciclo_id is not None
         assert resultado.facturas == 2
-        assert resultado.conceptos == 104
-        assert resultado.planes == 18
-        assert resultado.lineas == 522
-        assert resultado.consumos == 7482
-        assert resultado.cargos == 6
+        assert resultado.conceptos == 128
+        assert resultado.planes == 23
+        assert resultado.lineas == 558
+        assert resultado.consumos == 8154
+        assert resultado.cargos == 4
 
         # verificación en la base, fuera de la sesión del use case
         with session_factory() as session:
             facturas = session.execute(select(FacturaOrm)).scalars().all()
-            assert {f.nro_factura for f in facturas} == {"376246", "5980"}
+            assert {f.nro_factura for f in facturas} == {"868586", "18414"}
             assert {f.tipo_factura for f in facturas} == {
                 TipoFacturaEnum.CONSUMOS.value,
                 TipoFacturaEnum.EQUIPOS.value,
             }
             assert (
                 session.scalar(select(func.count()).select_from(ConsumoLineaOrm))
-                == 7482
+                == 8154
             )
-            assert session.scalar(select(func.count()).select_from(CargoCicloOrm)) == 6
-            assert session.scalar(select(func.count()).select_from(ConceptoOrm)) == 104
-            assert session.scalar(select(func.count()).select_from(PlanOrm)) == 18
-            assert session.scalar(select(func.count()).select_from(LineaOrm)) == 522
+            assert session.scalar(select(func.count()).select_from(CargoCicloOrm)) == 4
+            assert session.scalar(select(func.count()).select_from(ConceptoOrm)) == 128
+            assert session.scalar(select(func.count()).select_from(PlanOrm)) == 23
+            assert session.scalar(select(func.count()).select_from(LineaOrm)) == 558
 
             # el ciclo se creó / actualizó con las fechas del archivo
             ciclo = session.execute(
-                select(CicloOrm).where(CicloOrm.anio == 2024, CicloOrm.mes == 1)
+                select(CicloOrm).where(CicloOrm.anio == 2026, CicloOrm.mes == 10)
             ).scalar_one()
-            assert ciclo.fecha_inicio == date(2024, 1, 2)
-            assert ciclo.fecha_fin == date(2024, 2, 1)
+            assert ciclo.fecha_inicio == date(2026, 10, 2)
+            assert ciclo.fecha_fin == date(2026, 11, 1)
 
+    @pytest.mark.skip(
+        reason="No hay archivo de un segundo ciclo (solo 2026-10 disponible)"
+    )
     def test_importa_segundo_ciclo_y_reutiliza_catalogos(
         self, postgres_engine, limpiar_db
     ):
@@ -325,11 +328,11 @@ class TestImportarCicloE2E:
         with session_factory() as session:
             session.add(
                 CicloOrm(
-                    anio=2024,
-                    mes=1,
-                    anio_mes=202401,
-                    nombre_corto="202401",
-                    nombre_largo="Enero 2024",
+                    anio=2026,
+                    mes=10,
+                    anio_mes=202610,
+                    nombre_corto="202610",
+                    nombre_largo="Octubre 2026",
                 )
             )
             session.commit()
@@ -347,9 +350,9 @@ class TestImportarCicloE2E:
             assert session.scalar(select(func.count()).select_from(FacturaOrm)) == 2
             assert (
                 session.scalar(select(func.count()).select_from(ConsumoLineaOrm))
-                == 7482
+                == 8154
             )
-            assert session.scalar(select(func.count()).select_from(CargoCicloOrm)) == 6
+            assert session.scalar(select(func.count()).select_from(CargoCicloOrm)) == 4
 
     def test_admin_puede_forzar_reemplazo_de_ciclo(self, postgres_engine, limpiar_db):
         session_factory = sessionmaker(bind=postgres_engine)
@@ -367,6 +370,6 @@ class TestImportarCicloE2E:
             assert session.scalar(select(func.count()).select_from(FacturaOrm)) == 2
             assert (
                 session.scalar(select(func.count()).select_from(ConsumoLineaOrm))
-                == 7482
+                == 8154
             )
-            assert session.scalar(select(func.count()).select_from(CargoCicloOrm)) == 6
+            assert session.scalar(select(func.count()).select_from(CargoCicloOrm)) == 4
