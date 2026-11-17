@@ -6,6 +6,7 @@ tienen pantallas reales consumiendo la API.
 
 import reflex as rx
 
+from ..components.filtros import enum_select, multiselect_combo, opciones_select
 from ..components.layout import shell
 from ..state import (
     CONDICION_OPCIONES,
@@ -17,22 +18,6 @@ from ..state import (
     LineasState,
     PlanesState,
 )
-
-
-def tipo_select(opciones: list[str], value, on_change) -> rx.Component:
-    """Select de enum (valores del catálogo + opción vacía "—")."""
-    return rx.select.root(
-        rx.select.trigger(placeholder="—", width="100%"),
-        rx.select.content(
-            rx.select.group(
-                rx.select.item("—", value=TIPO_VACIO),
-                *[rx.select.item(tipo, value=tipo) for tipo in opciones],
-            ),
-            position="popper",
-        ),
-        value=value,
-        on_change=on_change,
-    )
 
 
 def campo_switch(label: str, checked, on_change) -> rx.Component:
@@ -178,7 +163,7 @@ def conceptos_dialogo_edicion() -> rx.Component:
                 ),
                 rx.vstack(
                     rx.text("Tipo de concepto", size="2", weight="medium"),
-                    tipo_select(
+                    enum_select(
                         TIPO_CONCEPTO_OPCIONES,
                         ConceptosState.edit_tipo,
                         ConceptosState.set_edit_tipo,
@@ -261,7 +246,7 @@ def conceptos_dialogo_nuevo() -> rx.Component:
                 ),
                 rx.vstack(
                     rx.text("Tipo de concepto", size="2", weight="medium"),
-                    tipo_select(
+                    enum_select(
                         TIPO_CONCEPTO_OPCIONES,
                         ConceptosState.nuevo_tipo,
                         ConceptosState.set_nuevo_tipo,
@@ -443,7 +428,7 @@ def planes_filtro() -> rx.Component:
             width="260px",
         ),
         rx.box(
-            tipo_select(
+            enum_select(
                 TIPO_PLAN_OPCIONES,
                 PlanesState.filtro_tipo,
                 PlanesState.set_filtro_tipo,
@@ -522,7 +507,7 @@ def planes_dialogo_edicion() -> rx.Component:
                 ),
                 rx.vstack(
                     rx.text("Tipo de plan", size="2", weight="medium"),
-                    tipo_select(
+                    enum_select(
                         TIPO_PLAN_OPCIONES,
                         PlanesState.edit_tipo,
                         PlanesState.set_edit_tipo,
@@ -605,7 +590,7 @@ def planes_dialogo_nuevo() -> rx.Component:
                 ),
                 rx.vstack(
                     rx.text("Tipo de plan", size="2", weight="medium"),
-                    tipo_select(
+                    enum_select(
                         TIPO_PLAN_OPCIONES,
                         PlanesState.nuevo_tipo,
                         PlanesState.set_nuevo_tipo,
@@ -979,27 +964,6 @@ def cobranzas_page() -> rx.Component:
     )
 
 
-def cobranza_select(value, on_change) -> rx.Component:
-    """Select de cobranza con las opciones cargadas por ``LineasState``."""
-    return rx.select.root(
-        rx.select.trigger(placeholder="—", width="100%"),
-        rx.select.content(
-            rx.select.group(
-                rx.select.item("—", value=TIPO_VACIO),
-                rx.foreach(
-                    LineasState.cobranza_opciones_select,
-                    lambda opcion: rx.select.item(
-                        opcion["label"], value=opcion["value"]
-                    ),
-                ),
-            ),
-            position="popper",
-        ),
-        value=value,
-        on_change=on_change,
-    )
-
-
 def lineas_tabla() -> rx.Component:
     """Tabla de líneas con estado (suspendida/activa) y acciones por fila."""
     return rx.table.root(
@@ -1098,7 +1062,7 @@ def lineas_filtro() -> rx.Component:
             width="300px",
         ),
         rx.box(
-            tipo_select(
+            enum_select(
                 CONDICION_OPCIONES,
                 LineasState.filtro_condicion,
                 LineasState.set_filtro_condicion,
@@ -1118,65 +1082,18 @@ def lineas_filtro() -> rx.Component:
 
 
 def lineas_filtro_cobranza() -> rx.Component:
-    """Combo multi-selección de cobranza: popover con buscador y checkboxes."""
-    return rx.popover.root(
-        rx.popover.trigger(
-            rx.button(
-                rx.icon("wallet", size=14),
-                LineasState.cobranza_filtro_resumen,
-                rx.icon("chevrons-up-down", size=14),
-                variant="soft",
-                color_scheme="gray",
-                size="2",
-            )
-        ),
-        rx.popover.content(
-            rx.vstack(
-                rx.input(
-                    rx.input.slot(rx.icon("search", size=14)),
-                    placeholder="Buscar cobranza…",
-                    value=LineasState.cobranza_busqueda,
-                    on_change=LineasState.set_cobranza_busqueda,
-                    size="1",
-                    width="100%",
-                ),
-                rx.hstack(
-                    rx.text(
-                        LineasState.cobranza_filtro_opciones.length(),
-                        " cobranzas",
-                        size="1",
-                        color=rx.color("gray", 11),
-                    ),
-                    rx.spacer(),
-                    rx.button(
-                        "Limpiar",
-                        size="1",
-                        variant="ghost",
-                        on_click=LineasState.limpiar_cobranzas_filtro,
-                    ),
-                    width="100%",
-                ),
-                rx.vstack(
-                    rx.foreach(
-                        LineasState.cobranza_filtro_opciones,
-                        lambda c: rx.checkbox(
-                            c["label"],
-                            checked=LineasState.cobranzas_filtro.contains(c["value"]),
-                            on_change=LineasState.toggle_cobranza_filtro(c["value"]),
-                            size="1",
-                        ),
-                    ),
-                    spacing="1",
-                    align="start",
-                    max_height="240px",
-                    overflow_y="auto",
-                    width="100%",
-                ),
-                spacing="2",
-                align="start",
-                width="320px",
-            ),
-        ),
+    """Combo multi-selección de cobranza (componente reutilizable)."""
+    return multiselect_combo(
+        resumen=LineasState.cobranza_filtro_resumen,
+        opciones=LineasState.cobranza_filtro_opciones,
+        busqueda=LineasState.cobranza_busqueda,
+        seleccion=LineasState.cobranzas_filtro,
+        on_busqueda=LineasState.set_cobranza_busqueda,
+        on_toggle=LineasState.toggle_cobranza_filtro,
+        on_limpiar=LineasState.limpiar_cobranzas_filtro,
+        icon="wallet",
+        placeholder="Buscar cobranza…",
+        unidad="cobranzas",
     )
 
 
@@ -1267,7 +1184,8 @@ def lineas_dialogo_edicion() -> rx.Component:
             rx.vstack(
                 rx.vstack(
                     rx.text("Cobranza", size="2", weight="medium"),
-                    cobranza_select(
+                    opciones_select(
+                        LineasState.cobranza_opciones_select,
                         LineasState.edit_cobranza,
                         LineasState.set_edit_cobranza,
                     ),
@@ -1277,7 +1195,7 @@ def lineas_dialogo_edicion() -> rx.Component:
                 ),
                 rx.vstack(
                     rx.text("Condición", size="2", weight="medium"),
-                    tipo_select(
+                    enum_select(
                         CONDICION_OPCIONES,
                         LineasState.edit_condicion,
                         LineasState.set_edit_condicion,
@@ -1358,7 +1276,8 @@ def lineas_dialogo_nuevo() -> rx.Component:
                 ),
                 rx.vstack(
                     rx.text("Cobranza", size="2", weight="medium"),
-                    cobranza_select(
+                    opciones_select(
+                        LineasState.cobranza_opciones_select,
                         LineasState.nuevo_cobranza,
                         LineasState.set_nuevo_cobranza,
                     ),
@@ -1368,7 +1287,7 @@ def lineas_dialogo_nuevo() -> rx.Component:
                 ),
                 rx.vstack(
                     rx.text("Condición", size="2", weight="medium"),
-                    tipo_select(
+                    enum_select(
                         CONDICION_OPCIONES,
                         LineasState.nuevo_condicion,
                         LineasState.set_nuevo_condicion,
