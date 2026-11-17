@@ -173,8 +173,14 @@ class ConceptosState(rx.State):
     cargando: bool = False
     error: str = ""
 
-    # Filtro de la tabla.
+    # Filtros de la tabla.
     solo_extra_factura: bool = False
+    sin_configurar: bool = False
+    busqueda: str = ""
+
+    # Paginación.
+    pagina: int = 1
+    por_pagina: int = 10
 
     # Diálogo de edición (se prellena desde la fila con ``abrir_edicion``).
     editando: bool = False
@@ -183,11 +189,6 @@ class ConceptosState(rx.State):
     edit_tipo: str = TIPO_VACIO
     edit_extra: bool = False
     guardando: bool = False
-
-    # Confirmación de borrado.
-    confirmando_borrado: bool = False
-    borrar_id_concepto: str = ""
-    borrando: bool = False
 
     # Diálogo de alta ("Nuevo concepto").
     nuevo_abierto: bool = False
@@ -200,10 +201,42 @@ class ConceptosState(rx.State):
 
     @rx.var
     def conceptos_filtrados(self) -> list[dict]:
-        """Filas a mostrar: con el checkbox activo, solo ``extra_factura``."""
+        """Aplica los tres filtros: extra_factura, sin_configurar y búsqueda."""
+        resultado = self.conceptos
         if self.solo_extra_factura:
-            return [c for c in self.conceptos if c.get("extra_factura")]
-        return self.conceptos
+            resultado = [c for c in resultado if c.get("extra_factura")]
+        if self.sin_configurar:
+            resultado = [
+                c
+                for c in resultado
+                if not (c.get("concepto") or "").strip() or not c.get("tipo_concepto")
+            ]
+        consulta = self.busqueda.strip().lower()
+        if consulta:
+            resultado = [
+                c
+                for c in resultado
+                if consulta in (str(c.get("id_concepto") or "")).lower()
+                or consulta in (str(c.get("concepto") or "")).lower()
+                or consulta in (str(c.get("tipo_concepto") or "")).lower()
+            ]
+        return resultado
+
+    @rx.var
+    def total_filtrados(self) -> int:
+        return len(self.conceptos_filtrados)
+
+    @rx.var
+    def total_paginas(self) -> int:
+        if self.por_pagina <= 0:
+            return 1
+        return max(1, -(-self.total_filtrados // self.por_pagina))
+
+    @rx.var
+    def conceptos_pagina(self) -> list[dict]:
+        """Slice de la página actual sobre los conceptos ya filtrados."""
+        inicio = (self.pagina - 1) * self.por_pagina
+        return self.conceptos_filtrados[inicio : inicio + self.por_pagina]
 
     @rx.event
     async def load(self):
@@ -228,6 +261,33 @@ class ConceptosState(rx.State):
     @rx.event
     def set_solo_extra_factura(self, value: bool):
         self.solo_extra_factura = value
+        self.pagina = 1
+
+    @rx.event
+    def set_sin_configurar(self, value: bool):
+        self.sin_configurar = value
+        self.pagina = 1
+
+    @rx.event
+    def set_busqueda(self, value: str):
+        self.busqueda = value
+        self.pagina = 1
+
+    # --- Paginación ---------------------------------------------------------
+
+    @rx.event
+    def pagina_anterior(self):
+        """Va a la página anterior (no baja de 1)."""
+        if self.pagina <= 1:
+            return
+        self.pagina -= 1
+
+    @rx.event
+    def pagina_siguiente(self):
+        """Va a la página siguiente (no pasa ``total_paginas``)."""
+        if self.pagina >= self.total_paginas:
+            return
+        self.pagina += 1
 
     # --- Edición -----------------------------------------------------------
 
@@ -303,52 +363,6 @@ class ConceptosState(rx.State):
             self.guardando = False
             return
         self._reset_edicion()
-        yield ConceptosState.load
-
-    # --- Borrado -----------------------------------------------------------
-
-    @rx.event
-    def abrir_confirmacion(self, id_concepto: str):
-        self.borrar_id_concepto = id_concepto
-        self.confirmando_borrado = True
-        self.error = ""
-
-    def _reset_confirmacion(self):
-        """Helper (no event): cierra y limpia la confirmación de borrado."""
-        self.confirmando_borrado = False
-        self.borrar_id_concepto = ""
-        self.borrando = False
-
-    @rx.event
-    def cerrar_confirmacion(self):
-        self._reset_confirmacion()
-
-    @rx.event
-    def set_confirmando_borrado(self, value: bool):
-        """Sincroniza el ``open`` del alert dialog de confirmación."""
-        if value:
-            self.confirmando_borrado = True
-        else:
-            self._reset_confirmacion()
-
-    @rx.event
-    async def borrar(self, id_concepto: str):
-        """Borra por clave de negocio y recarga; el 409 se muestra como error."""
-        auth = await self.get_state(AuthState)
-        if not auth.token:
-            self.error = "Sesión no iniciada."
-            return
-        self.borrando = True
-        self.error = ""
-        yield
-        try:
-            await api.delete_concepto(auth.token, id_concepto)
-        except api.ApiError as exc:
-            # 409: el backend explica por qué no se puede borrar.
-            self.error = exc.detail
-            self._reset_confirmacion()
-            return
-        self._reset_confirmacion()
         yield ConceptosState.load
 
     # --- Alta --------------------------------------------------------------
@@ -445,8 +459,15 @@ class PlanesState(rx.State):
     cargando: bool = False
     error: str = ""
 
-    # Filtro de la tabla.
+    # Filtros de la tabla.
     solo_inactivos: bool = False
+    filtro_tipo: str = TIPO_VACIO
+    sin_configurar: bool = False
+    busqueda: str = ""
+
+    # Paginación.
+    pagina: int = 1
+    por_pagina: int = 10
 
     # Diálogo de edición.
     editando: bool = False
@@ -466,10 +487,44 @@ class PlanesState(rx.State):
 
     @rx.var
     def planes_filtrados(self) -> list[dict]:
-        """Filas a mostrar: con el checkbox activo, solo los inactivos."""
+        """Aplica los filtros: solo_inactivos, tipo, sin_configurar y búsqueda."""
+        resultado = self.planes
         if self.solo_inactivos:
-            return [p for p in self.planes if not p.get("active")]
-        return self.planes
+            resultado = [p for p in resultado if not p.get("active")]
+        if self.filtro_tipo != TIPO_VACIO:
+            resultado = [p for p in resultado if p.get("tipo_plan") == self.filtro_tipo]
+        if self.sin_configurar:
+            resultado = [
+                p
+                for p in resultado
+                if not (p.get("descripcion") or "").strip() or not p.get("tipo_plan")
+            ]
+        consulta = self.busqueda.strip().lower()
+        if consulta:
+            resultado = [
+                p
+                for p in resultado
+                if consulta in (str(p.get("id_plan") or "")).lower()
+                or consulta in (str(p.get("descripcion") or "")).lower()
+                or consulta in (str(p.get("tipo_plan") or "")).lower()
+            ]
+        return resultado
+
+    @rx.var
+    def total_filtrados(self) -> int:
+        return len(self.planes_filtrados)
+
+    @rx.var
+    def total_paginas(self) -> int:
+        if self.por_pagina <= 0:
+            return 1
+        return max(1, -(-self.total_filtrados // self.por_pagina))
+
+    @rx.var
+    def planes_pagina(self) -> list[dict]:
+        """Slice de la página actual sobre los planes ya filtrados."""
+        inicio = (self.pagina - 1) * self.por_pagina
+        return self.planes_filtrados[inicio : inicio + self.por_pagina]
 
     @rx.event
     async def load(self):
@@ -494,6 +549,38 @@ class PlanesState(rx.State):
     @rx.event
     def set_solo_inactivos(self, value: bool):
         self.solo_inactivos = value
+        self.pagina = 1
+
+    @rx.event
+    def set_filtro_tipo(self, value: str):
+        self.filtro_tipo = value
+        self.pagina = 1
+
+    @rx.event
+    def set_sin_configurar(self, value: bool):
+        self.sin_configurar = value
+        self.pagina = 1
+
+    @rx.event
+    def set_busqueda(self, value: str):
+        self.busqueda = value
+        self.pagina = 1
+
+    # --- Paginación ---------------------------------------------------------
+
+    @rx.event
+    def pagina_anterior(self):
+        """Va a la página anterior (no baja de 1)."""
+        if self.pagina <= 1:
+            return
+        self.pagina -= 1
+
+    @rx.event
+    def pagina_siguiente(self):
+        """Va a la página siguiente (no pasa ``total_paginas``)."""
+        if self.pagina >= self.total_paginas:
+            return
+        self.pagina += 1
 
     @rx.event
     async def toggle_activo(self, plan: dict):
@@ -687,6 +774,10 @@ class CobranzasState(rx.State):
     # Buscador (filtra cod_cobranza y cobranza, case-insensitive).
     busqueda: str = ""
 
+    # Paginación.
+    pagina: int = 1
+    por_pagina: int = 10
+
     # Diálogo de edición (solo descripción).
     editando: bool = False
     edit_id: int = 0
@@ -713,6 +804,22 @@ class CobranzasState(rx.State):
             or termino in str(c.get("cobranza") or "").lower()
         ]
 
+    @rx.var
+    def total_filtradas(self) -> int:
+        return len(self.cobranzas_filtradas)
+
+    @rx.var
+    def total_paginas(self) -> int:
+        if self.por_pagina <= 0:
+            return 1
+        return max(1, -(-self.total_filtradas // self.por_pagina))
+
+    @rx.var
+    def cobranzas_pagina(self) -> list[dict]:
+        """Slice de la página actual sobre las cobranzas ya filtradas."""
+        inicio = (self.pagina - 1) * self.por_pagina
+        return self.cobranzas_filtradas[inicio : inicio + self.por_pagina]
+
     @rx.event
     async def load(self):
         """Trae las cobranzas de la API usando el token de ``AuthState``."""
@@ -736,6 +843,23 @@ class CobranzasState(rx.State):
     @rx.event
     def set_busqueda(self, value: str):
         self.busqueda = value
+        self.pagina = 1
+
+    # --- Paginación ---------------------------------------------------------
+
+    @rx.event
+    def pagina_anterior(self):
+        """Va a la página anterior (no baja de 1)."""
+        if self.pagina <= 1:
+            return
+        self.pagina -= 1
+
+    @rx.event
+    def pagina_siguiente(self):
+        """Va a la página siguiente (no pasa ``total_paginas``)."""
+        if self.pagina >= self.total_paginas:
+            return
+        self.pagina += 1
 
     # --- Edición -----------------------------------------------------------
 
@@ -889,8 +1013,16 @@ class LineasState(rx.State):
     # Cobranzas para el select del formulario (si falla, queda vacío).
     cobranzas_opciones: list[dict] = []
 
-    # Filtro de la tabla.
+    # Filtros de la tabla.
     solo_inactivas: bool = False
+    busqueda: str = ""
+    filtro_condicion: str = TIPO_VACIO
+    cobranzas_filtro: list[str] = []
+    cobranza_busqueda: str = ""
+
+    # Paginación.
+    pagina: int = 1
+    por_pagina: int = 10
 
     # Diálogo de edición (sin nro_linea ni suspendida).
     editando: bool = False
@@ -918,10 +1050,37 @@ class LineasState(rx.State):
 
     @rx.var
     def lineas_filtradas(self) -> list[dict]:
-        """Filas a mostrar, con el código de cobranza ya aplanado para la tabla."""
+        """Aplica los filtros y aplana el código de cobranza para la tabla."""
         filas = self.lineas
         if self.solo_inactivas:
             filas = [linea for linea in filas if not linea.get("active")]
+        if self.filtro_condicion != TIPO_VACIO:
+            filas = [
+                linea
+                for linea in filas
+                if linea.get("condicion") == self.filtro_condicion
+            ]
+        if self.cobranzas_filtro:
+            seleccion = set(self.cobranzas_filtro)
+            filas = [
+                linea
+                for linea in filas
+                if str((linea.get("cobranza") or {}).get("id") or "") in seleccion
+            ]
+        consulta = self.busqueda.strip().lower()
+        if consulta:
+            filas = [
+                linea
+                for linea in filas
+                if consulta in str(linea.get("nro_linea") or "").lower()
+                or consulta
+                in str((linea.get("cobranza") or {}).get("cod_cobranza") or "").lower()
+                or consulta
+                in str((linea.get("cobranza") or {}).get("cobranza") or "").lower()
+                or consulta in str(linea.get("condicion") or "").lower()
+                or consulta in str(linea.get("propietario") or "").lower()
+                or consulta in str(linea.get("usuario") or "").lower()
+            ]
         return [
             {
                 **linea,
@@ -930,6 +1089,39 @@ class LineasState(rx.State):
             }
             for linea in filas
         ]
+
+    @rx.var
+    def cobranza_filtro_opciones(self) -> list[dict]:
+        """Opciones del combo de cobranza, acotadas por la búsqueda interna."""
+        termino = self.cobranza_busqueda.strip().lower()
+        if not termino:
+            return self.cobranza_opciones_select
+        return [
+            c for c in self.cobranza_opciones_select if termino in c["label"].lower()
+        ]
+
+    @rx.var
+    def cobranza_filtro_resumen(self) -> str:
+        """Texto del trigger del combo: cuántas cobranzas hay seleccionadas."""
+        if not self.cobranzas_filtro:
+            return "Cobranzas (todas)"
+        return f"Cobranzas ({len(self.cobranzas_filtro)})"
+
+    @rx.var
+    def total_filtradas(self) -> int:
+        return len(self.lineas_filtradas)
+
+    @rx.var
+    def total_paginas(self) -> int:
+        if self.por_pagina <= 0:
+            return 1
+        return max(1, -(-self.total_filtradas // self.por_pagina))
+
+    @rx.var
+    def lineas_pagina(self) -> list[dict]:
+        """Slice de la página actual sobre las líneas ya filtradas."""
+        inicio = (self.pagina - 1) * self.por_pagina
+        return self.lineas_filtradas[inicio : inicio + self.por_pagina]
 
     @rx.var
     def cobranza_opciones_select(self) -> list[dict]:
@@ -970,6 +1162,53 @@ class LineasState(rx.State):
     @rx.event
     def set_solo_inactivas(self, value: bool):
         self.solo_inactivas = value
+        self.pagina = 1
+
+    @rx.event
+    def set_busqueda(self, value: str):
+        self.busqueda = value
+        self.pagina = 1
+
+    @rx.event
+    def set_filtro_condicion(self, value: str):
+        self.filtro_condicion = value
+        self.pagina = 1
+
+    @rx.event
+    def set_cobranza_busqueda(self, value: str):
+        self.cobranza_busqueda = value
+
+    @rx.event
+    def toggle_cobranza_filtro(self, value: str, checked: bool):
+        """Agrega o quita una cobranza de la selección múltiple."""
+        if checked:
+            if value not in self.cobranzas_filtro:
+                self.cobranzas_filtro = [*self.cobranzas_filtro, value]
+        else:
+            self.cobranzas_filtro = [v for v in self.cobranzas_filtro if v != value]
+        self.pagina = 1
+
+    @rx.event
+    def limpiar_cobranzas_filtro(self):
+        self.cobranzas_filtro = []
+        self.cobranza_busqueda = ""
+        self.pagina = 1
+
+    # --- Paginación ---------------------------------------------------------
+
+    @rx.event
+    def pagina_anterior(self):
+        """Va a la página anterior (no baja de 1)."""
+        if self.pagina <= 1:
+            return
+        self.pagina -= 1
+
+    @rx.event
+    def pagina_siguiente(self):
+        """Va a la página siguiente (no pasa ``total_paginas``)."""
+        if self.pagina >= self.total_paginas:
+            return
+        self.pagina += 1
 
     @rx.event
     async def toggle_activo(self, linea: dict):

@@ -50,7 +50,7 @@ def campo_switch(label: str, checked, on_change) -> rx.Component:
 
 
 def conceptos_tabla() -> rx.Component:
-    """Tabla de conceptos con acciones de editar/borrar por fila."""
+    """Tabla de conceptos con acción de editar por fila."""
     return rx.table.root(
         rx.table.header(
             rx.table.row(
@@ -63,7 +63,7 @@ def conceptos_tabla() -> rx.Component:
         ),
         rx.table.body(
             rx.foreach(
-                ConceptosState.conceptos_filtrados,
+                ConceptosState.conceptos_pagina,
                 lambda concepto: rx.table.row(
                     rx.table.row_header_cell(concepto["id_concepto"]),
                     rx.table.cell(
@@ -82,26 +82,13 @@ def conceptos_tabla() -> rx.Component:
                         )
                     ),
                     rx.table.cell(
-                        rx.hstack(
-                            rx.button(
-                                rx.icon("pencil", size=14),
-                                "Editar",
-                                size="1",
-                                variant="soft",
-                                on_click=ConceptosState.abrir_edicion(concepto),
-                            ),
-                            rx.button(
-                                rx.icon("trash-2", size=14),
-                                "Borrar",
-                                size="1",
-                                variant="soft",
-                                color_scheme="red",
-                                on_click=ConceptosState.abrir_confirmacion(
-                                    concepto["id_concepto"]
-                                ),
-                            ),
-                            spacing="2",
-                        )
+                        rx.button(
+                            rx.icon("pencil", size=14),
+                            "Editar",
+                            size="1",
+                            variant="soft",
+                            on_click=ConceptosState.abrir_edicion(concepto),
+                        ),
                     ),
                 ),
             ),
@@ -111,11 +98,63 @@ def conceptos_tabla() -> rx.Component:
 
 
 def conceptos_filtro() -> rx.Component:
-    return rx.checkbox(
-        "Sólo Extra Factura",
-        checked=ConceptosState.solo_extra_factura,
-        on_change=ConceptosState.set_solo_extra_factura,
-        size="2",
+    return rx.hstack(
+        rx.input(
+            placeholder="Buscar por id, concepto o tipo…",
+            value=ConceptosState.busqueda,
+            on_change=ConceptosState.set_busqueda,
+            size="2",
+            width="260px",
+        ),
+        rx.checkbox(
+            "Sólo Extra Factura",
+            checked=ConceptosState.solo_extra_factura,
+            on_change=ConceptosState.set_solo_extra_factura,
+            size="2",
+        ),
+        rx.checkbox(
+            "Sin Configurar",
+            checked=ConceptosState.sin_configurar,
+            on_change=ConceptosState.set_sin_configurar,
+            size="2",
+        ),
+        spacing="3",
+        align="center",
+    )
+
+
+def conceptos_paginacion() -> rx.Component:
+    return rx.hstack(
+        rx.button(
+            rx.icon("chevron-left", size=14),
+            "Anterior",
+            on_click=ConceptosState.pagina_anterior,
+            disabled=ConceptosState.pagina <= 1,
+            variant="soft",
+            color_scheme="gray",
+            size="1",
+        ),
+        rx.text(
+            "Página ",
+            ConceptosState.pagina,
+            " de ",
+            ConceptosState.total_paginas,
+            size="2",
+            color=rx.color("gray", 11),
+        ),
+        rx.button(
+            "Siguiente",
+            rx.icon("chevron-right", size=14),
+            on_click=ConceptosState.pagina_siguiente,
+            disabled=ConceptosState.pagina >= ConceptosState.total_paginas,
+            variant="soft",
+            color_scheme="gray",
+            size="1",
+        ),
+        spacing="4",
+        align="center",
+        justify="center",
+        width="100%",
     )
 
 
@@ -273,52 +312,6 @@ def conceptos_dialogo_nuevo() -> rx.Component:
     )
 
 
-def conceptos_dialogo_borrado() -> rx.Component:
-    """Confirmación de borrado (muestra el ``id_concepto`` afectado)."""
-    return rx.alert_dialog.root(
-        rx.alert_dialog.content(
-            rx.alert_dialog.title("Borrar concepto"),
-            rx.alert_dialog.description(
-                rx.text(
-                    "¿Borrar el concepto ",
-                    rx.text(
-                        ConceptosState.borrar_id_concepto,
-                        weight="bold",
-                        as_="span",
-                    ),
-                    "? Esta acción no se puede deshacer.",
-                )
-            ),
-            rx.flex(
-                rx.alert_dialog.cancel(
-                    rx.button("Cancelar", variant="soft", color_scheme="gray")
-                ),
-                rx.alert_dialog.action(
-                    rx.button(
-                        rx.cond(
-                            ConceptosState.borrando,
-                            rx.spinner(size="1"),
-                            rx.text("Borrar"),
-                        ),
-                        color_scheme="red",
-                        on_click=ConceptosState.borrar(
-                            ConceptosState.borrar_id_concepto
-                        ),
-                        disabled=ConceptosState.borrando,
-                    )
-                ),
-                spacing="3",
-                justify="end",
-                width="100%",
-                margin_top="1em",
-            ),
-            max_width="30em",
-        ),
-        open=ConceptosState.confirmando_borrado,
-        on_open_change=ConceptosState.set_confirmando_borrado,
-    )
-
-
 def conceptos_page() -> rx.Component:
     return shell(
         rx.vstack(
@@ -334,7 +327,6 @@ def conceptos_page() -> rx.Component:
         ),
         conceptos_dialogo_nuevo(),
         conceptos_dialogo_edicion(),
-        conceptos_dialogo_borrado(),
         rx.cond(
             ConceptosState.error != "",
             rx.text(
@@ -362,7 +354,12 @@ def conceptos_page() -> rx.Component:
             rx.center(rx.spinner(size="3"), width="100%", padding="2em"),
             rx.cond(
                 ConceptosState.conceptos_filtrados.length() > 0,
-                conceptos_tabla(),
+                rx.vstack(
+                    conceptos_tabla(),
+                    conceptos_paginacion(),
+                    spacing="3",
+                    width="100%",
+                ),
                 rx.card(
                     rx.text(
                         "No hay conceptos para mostrar.",
@@ -393,7 +390,7 @@ def planes_tabla() -> rx.Component:
         ),
         rx.table.body(
             rx.foreach(
-                PlanesState.planes_filtrados,
+                PlanesState.planes_pagina,
                 lambda plan: rx.table.row(
                     rx.table.row_header_cell(plan["id_plan"]),
                     rx.table.cell(
@@ -437,11 +434,71 @@ def planes_tabla() -> rx.Component:
 
 
 def planes_filtro() -> rx.Component:
-    return rx.checkbox(
-        "Sólo inactivos",
-        checked=PlanesState.solo_inactivos,
-        on_change=PlanesState.set_solo_inactivos,
-        size="2",
+    return rx.hstack(
+        rx.input(
+            placeholder="Buscar por id, descripción o tipo…",
+            value=PlanesState.busqueda,
+            on_change=PlanesState.set_busqueda,
+            size="2",
+            width="260px",
+        ),
+        rx.box(
+            tipo_select(
+                TIPO_PLAN_OPCIONES,
+                PlanesState.filtro_tipo,
+                PlanesState.set_filtro_tipo,
+            ),
+            width="200px",
+        ),
+        rx.checkbox(
+            "Sin Configurar",
+            checked=PlanesState.sin_configurar,
+            on_change=PlanesState.set_sin_configurar,
+            size="2",
+        ),
+        rx.checkbox(
+            "Sólo inactivos",
+            checked=PlanesState.solo_inactivos,
+            on_change=PlanesState.set_solo_inactivos,
+            size="2",
+        ),
+        spacing="3",
+        align="center",
+    )
+
+
+def planes_paginacion() -> rx.Component:
+    return rx.hstack(
+        rx.button(
+            rx.icon("chevron-left", size=14),
+            "Anterior",
+            on_click=PlanesState.pagina_anterior,
+            disabled=PlanesState.pagina <= 1,
+            variant="soft",
+            color_scheme="gray",
+            size="1",
+        ),
+        rx.text(
+            "Página ",
+            PlanesState.pagina,
+            " de ",
+            PlanesState.total_paginas,
+            size="2",
+            color=rx.color("gray", 11),
+        ),
+        rx.button(
+            "Siguiente",
+            rx.icon("chevron-right", size=14),
+            on_click=PlanesState.pagina_siguiente,
+            disabled=PlanesState.pagina >= PlanesState.total_paginas,
+            variant="soft",
+            color_scheme="gray",
+            size="1",
+        ),
+        spacing="4",
+        align="center",
+        justify="center",
+        width="100%",
     )
 
 
@@ -636,7 +693,12 @@ def planes_page() -> rx.Component:
             rx.center(rx.spinner(size="3"), width="100%", padding="2em"),
             rx.cond(
                 PlanesState.planes_filtrados.length() > 0,
-                planes_tabla(),
+                rx.vstack(
+                    planes_tabla(),
+                    planes_paginacion(),
+                    spacing="3",
+                    width="100%",
+                ),
                 rx.card(
                     rx.text(
                         "No hay planes para mostrar.",
@@ -662,7 +724,7 @@ def cobranzas_tabla() -> rx.Component:
         ),
         rx.table.body(
             rx.foreach(
-                CobranzasState.cobranzas_filtradas,
+                CobranzasState.cobranzas_pagina,
                 lambda cobranza: rx.table.row(
                     rx.table.row_header_cell(cobranza["cod_cobranza"]),
                     rx.table.cell(
@@ -696,6 +758,41 @@ def cobranzas_buscador() -> rx.Component:
         placeholder="Buscar por código o descripción…",
         size="2",
         width="20em",
+    )
+
+
+def cobranzas_paginacion() -> rx.Component:
+    return rx.hstack(
+        rx.button(
+            rx.icon("chevron-left", size=14),
+            "Anterior",
+            on_click=CobranzasState.pagina_anterior,
+            disabled=CobranzasState.pagina <= 1,
+            variant="soft",
+            color_scheme="gray",
+            size="1",
+        ),
+        rx.text(
+            "Página ",
+            CobranzasState.pagina,
+            " de ",
+            CobranzasState.total_paginas,
+            size="2",
+            color=rx.color("gray", 11),
+        ),
+        rx.button(
+            "Siguiente",
+            rx.icon("chevron-right", size=14),
+            on_click=CobranzasState.pagina_siguiente,
+            disabled=CobranzasState.pagina >= CobranzasState.total_paginas,
+            variant="soft",
+            color_scheme="gray",
+            size="1",
+        ),
+        spacing="4",
+        align="center",
+        justify="center",
+        width="100%",
     )
 
 
@@ -863,7 +960,12 @@ def cobranzas_page() -> rx.Component:
             rx.center(rx.spinner(size="3"), width="100%", padding="2em"),
             rx.cond(
                 CobranzasState.cobranzas_filtradas.length() > 0,
-                cobranzas_tabla(),
+                rx.vstack(
+                    cobranzas_tabla(),
+                    cobranzas_paginacion(),
+                    spacing="3",
+                    width="100%",
+                ),
                 rx.card(
                     rx.text(
                         "No hay cobranzas para mostrar.",
@@ -914,7 +1016,7 @@ def lineas_tabla() -> rx.Component:
         ),
         rx.table.body(
             rx.foreach(
-                LineasState.lineas_filtradas,
+                LineasState.lineas_pagina,
                 lambda linea: rx.table.row(
                     rx.table.row_header_cell(linea["nro_linea"]),
                     rx.table.cell(
@@ -987,11 +1089,129 @@ def lineas_tabla() -> rx.Component:
 
 
 def lineas_filtro() -> rx.Component:
-    return rx.checkbox(
-        "Sólo inactivas",
-        checked=LineasState.solo_inactivas,
-        on_change=LineasState.set_solo_inactivas,
-        size="2",
+    return rx.hstack(
+        rx.input(
+            placeholder="Buscar por línea, cobranza, condición, propietario, usuario…",
+            value=LineasState.busqueda,
+            on_change=LineasState.set_busqueda,
+            size="2",
+            width="300px",
+        ),
+        rx.box(
+            tipo_select(
+                CONDICION_OPCIONES,
+                LineasState.filtro_condicion,
+                LineasState.set_filtro_condicion,
+            ),
+            width="180px",
+        ),
+        lineas_filtro_cobranza(),
+        rx.checkbox(
+            "Sólo inactivas",
+            checked=LineasState.solo_inactivas,
+            on_change=LineasState.set_solo_inactivas,
+            size="2",
+        ),
+        spacing="3",
+        align="center",
+    )
+
+
+def lineas_filtro_cobranza() -> rx.Component:
+    """Combo multi-selección de cobranza: popover con buscador y checkboxes."""
+    return rx.popover.root(
+        rx.popover.trigger(
+            rx.button(
+                rx.icon("wallet", size=14),
+                LineasState.cobranza_filtro_resumen,
+                rx.icon("chevrons-up-down", size=14),
+                variant="soft",
+                color_scheme="gray",
+                size="2",
+            )
+        ),
+        rx.popover.content(
+            rx.vstack(
+                rx.input(
+                    rx.input.slot(rx.icon("search", size=14)),
+                    placeholder="Buscar cobranza…",
+                    value=LineasState.cobranza_busqueda,
+                    on_change=LineasState.set_cobranza_busqueda,
+                    size="1",
+                    width="100%",
+                ),
+                rx.hstack(
+                    rx.text(
+                        LineasState.cobranza_filtro_opciones.length(),
+                        " cobranzas",
+                        size="1",
+                        color=rx.color("gray", 11),
+                    ),
+                    rx.spacer(),
+                    rx.button(
+                        "Limpiar",
+                        size="1",
+                        variant="ghost",
+                        on_click=LineasState.limpiar_cobranzas_filtro,
+                    ),
+                    width="100%",
+                ),
+                rx.vstack(
+                    rx.foreach(
+                        LineasState.cobranza_filtro_opciones,
+                        lambda c: rx.checkbox(
+                            c["label"],
+                            checked=LineasState.cobranzas_filtro.contains(c["value"]),
+                            on_change=LineasState.toggle_cobranza_filtro(c["value"]),
+                            size="1",
+                        ),
+                    ),
+                    spacing="1",
+                    align="start",
+                    max_height="240px",
+                    overflow_y="auto",
+                    width="100%",
+                ),
+                spacing="2",
+                align="start",
+                width="320px",
+            ),
+        ),
+    )
+
+
+def lineas_paginacion() -> rx.Component:
+    return rx.hstack(
+        rx.button(
+            rx.icon("chevron-left", size=14),
+            "Anterior",
+            on_click=LineasState.pagina_anterior,
+            disabled=LineasState.pagina <= 1,
+            variant="soft",
+            color_scheme="gray",
+            size="1",
+        ),
+        rx.text(
+            "Página ",
+            LineasState.pagina,
+            " de ",
+            LineasState.total_paginas,
+            size="2",
+            color=rx.color("gray", 11),
+        ),
+        rx.button(
+            "Siguiente",
+            rx.icon("chevron-right", size=14),
+            on_click=LineasState.pagina_siguiente,
+            disabled=LineasState.pagina >= LineasState.total_paginas,
+            variant="soft",
+            color_scheme="gray",
+            size="1",
+        ),
+        spacing="4",
+        align="center",
+        justify="center",
+        width="100%",
     )
 
 
@@ -1256,7 +1476,12 @@ def lineas_page() -> rx.Component:
             rx.center(rx.spinner(size="3"), width="100%", padding="2em"),
             rx.cond(
                 LineasState.lineas_filtradas.length() > 0,
-                lineas_tabla(),
+                rx.vstack(
+                    lineas_tabla(),
+                    lineas_paginacion(),
+                    spacing="3",
+                    width="100%",
+                ),
                 rx.card(
                     rx.text(
                         "No hay líneas para mostrar.",
