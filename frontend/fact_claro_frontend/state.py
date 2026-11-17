@@ -2178,3 +2178,446 @@ class UsuariosState(AuthState):
             return
         self._reset_password()
         yield UsuariosState.load
+
+
+class EquiposState(rx.State):
+    """Listado, alta y edición de equipos (dispositivos que se pagan en cuotas).
+
+    La gestión de cuotas es otra pantalla: acá solo listado + alta/edición. Los
+    campos derivados (``aniomes_ultima_cuota``, ``cant_cuotas``) los maneja la
+    gestión de cuotas y no se editan desde este formulario.
+    """
+
+    equipos: list[dict] = []
+    lineas_opciones: list[dict] = []
+    cobranzas_opciones: list[dict] = []
+    cargando: bool = False
+    error: str = ""
+
+    # Filtros de la tabla.
+    busqueda: str = ""
+    filtro_condicion: str = TIPO_VACIO
+    filtro_cobranzas: list[str] = []
+    cobranza_busqueda: str = ""
+
+    # Paginación.
+    pagina: int = 1
+    por_pagina: int = 10
+
+    # Diálogo de alta.
+    nuevo_abierto: bool = False
+    nuevo_linea: str = TIPO_VACIO
+    nuevo_descripcion: str = ""
+    nuevo_nro_serie: str = ""
+    nuevo_cobranza: str = TIPO_VACIO
+    nuevo_condicion: str = TIPO_VACIO
+    nuevo_aniomes: str = ""
+    nuevo_valor_neto: str = ""
+    nuevo_valor_impuestos: str = ""
+    nuevo_valor_bruto: str = ""
+    nuevo_guardando: bool = False
+    nuevo_error: str = ""
+
+    # Diálogo de edición.
+    editando: bool = False
+    edit_id: int = 0
+    edit_descripcion: str = ""
+    edit_nro_serie: str = ""
+    edit_cobranza: str = TIPO_VACIO
+    edit_condicion: str = TIPO_VACIO
+    edit_aniomes: str = ""
+    edit_valor_neto: str = ""
+    edit_valor_impuestos: str = ""
+    edit_valor_bruto: str = ""
+    edit_guardando: bool = False
+
+    @rx.var
+    def lineas_opciones_select(self) -> list[dict]:
+        """Opciones del select de línea (alta): value = id, label = nro_linea."""
+        return [
+            {"value": str(l.get("id")), "label": str(l.get("nro_linea") or "")}
+            for l in self.lineas_opciones
+        ]
+
+    @rx.var
+    def cobranza_opciones_select(self) -> list[dict]:
+        """Opciones del select de cobranza: value = id, label legible."""
+        return [
+            {
+                "value": str(c.get("id")),
+                "label": f"{c.get('cod_cobranza') or ''} — {c.get('cobranza') or ''}",
+            }
+            for c in self.cobranzas_opciones
+        ]
+
+    @rx.var
+    def cobranza_filtro_opciones(self) -> list[dict]:
+        """Opciones del combo multi-cobranza, acotadas por la búsqueda interna."""
+        termino = self.cobranza_busqueda.strip().lower()
+        if not termino:
+            return self.cobranza_opciones_select
+        return [
+            c for c in self.cobranza_opciones_select if termino in c["label"].lower()
+        ]
+
+    @rx.var
+    def cobranza_filtro_resumen(self) -> str:
+        if not self.filtro_cobranzas:
+            return "Cobranzas (todas)"
+        return f"Cobranzas ({len(self.filtro_cobranzas)})"
+
+    @rx.var
+    def equipos_filtrados(self) -> list[dict]:
+        """Aplica los filtros y aplana línea/cobranza para la tabla."""
+        filas = self.equipos
+        if self.filtro_condicion != TIPO_VACIO:
+            filas = [e for e in filas if e.get("condicion") == self.filtro_condicion]
+        if self.filtro_cobranzas:
+            seleccion = set(self.filtro_cobranzas)
+            filas = [
+                e
+                for e in filas
+                if str((e.get("cobranza") or {}).get("id") or "") in seleccion
+            ]
+        consulta = self.busqueda.strip().lower()
+        if consulta:
+            filas = [
+                e
+                for e in filas
+                if consulta in str(e.get("descripcion") or "").lower()
+                or consulta in str(e.get("nro_serie") or "").lower()
+                or consulta
+                in str((e.get("linea") or {}).get("nro_linea") or "").lower()
+                or consulta
+                in str((e.get("cobranza") or {}).get("cod_cobranza") or "").lower()
+                or consulta in str(e.get("condicion") or "").lower()
+            ]
+        return [
+            {
+                **e,
+                "linea_nro": (e.get("linea") or {}).get("nro_linea") or "",
+                "cobranza_codigo": (e.get("cobranza") or {}).get("cod_cobranza") or "",
+            }
+            for e in filas
+        ]
+
+    @rx.var
+    def total_filtrados(self) -> int:
+        return len(self.equipos_filtrados)
+
+    @rx.var
+    def total_paginas(self) -> int:
+        if self.por_pagina <= 0:
+            return 1
+        return max(1, -(-self.total_filtrados // self.por_pagina))
+
+    @rx.var
+    def equipos_pagina(self) -> list[dict]:
+        inicio = (self.pagina - 1) * self.por_pagina
+        return self.equipos_filtrados[inicio : inicio + self.por_pagina]
+
+    @rx.event
+    async def load(self):
+        """Trae equipos, líneas (select alta) y cobranzas (select + filtro)."""
+        auth = await self.get_state(AuthState)
+        if not auth.token:
+            self.equipos = []
+            self.lineas_opciones = []
+            self.cobranzas_opciones = []
+            self.error = ""
+            return
+        self.cargando = True
+        self.error = ""
+        yield
+        try:
+            self.equipos = await api.list_equipos(auth.token)
+        except api.ApiError as exc:
+            self.equipos = []
+            self.error = exc.detail
+        try:
+            self.lineas_opciones = await api.list_lineas(auth.token)
+        except api.ApiError:
+            self.lineas_opciones = []
+        try:
+            self.cobranzas_opciones = await api.list_cobranzas(auth.token)
+        except api.ApiError:
+            self.cobranzas_opciones = []
+        self.cargando = False
+
+    # --- Filtros ------------------------------------------------------------
+
+    @rx.event
+    def set_busqueda(self, value: str):
+        self.busqueda = value
+        self.pagina = 1
+
+    @rx.event
+    def set_filtro_condicion(self, value: str):
+        self.filtro_condicion = value
+        self.pagina = 1
+
+    @rx.event
+    def set_cobranza_busqueda(self, value: str):
+        self.cobranza_busqueda = value
+
+    @rx.event
+    def toggle_cobranza_filtro(self, value: str, checked: bool):
+        if checked:
+            if value not in self.filtro_cobranzas:
+                self.filtro_cobranzas = [*self.filtro_cobranzas, value]
+        else:
+            self.filtro_cobranzas = [v for v in self.filtro_cobranzas if v != value]
+        self.pagina = 1
+
+    @rx.event
+    def limpiar_cobranzas_filtro(self):
+        self.filtro_cobranzas = []
+        self.cobranza_busqueda = ""
+        self.pagina = 1
+
+    # --- Paginación ---------------------------------------------------------
+
+    @rx.event
+    def pagina_anterior(self):
+        if self.pagina <= 1:
+            return
+        self.pagina -= 1
+
+    @rx.event
+    def pagina_siguiente(self):
+        if self.pagina >= self.total_paginas:
+            return
+        self.pagina += 1
+
+    # --- Alta ---------------------------------------------------------------
+
+    def _reset_nuevo(self):
+        self.nuevo_abierto = False
+        self.nuevo_linea = TIPO_VACIO
+        self.nuevo_descripcion = ""
+        self.nuevo_nro_serie = ""
+        self.nuevo_cobranza = TIPO_VACIO
+        self.nuevo_condicion = TIPO_VACIO
+        self.nuevo_aniomes = ""
+        self.nuevo_valor_neto = ""
+        self.nuevo_valor_impuestos = ""
+        self.nuevo_valor_bruto = ""
+        self.nuevo_guardando = False
+        self.nuevo_error = ""
+
+    @rx.event
+    def abrir_nuevo(self):
+        self._reset_nuevo()
+        self.nuevo_abierto = True
+
+    @rx.event
+    def set_nuevo_abierto(self, value: bool):
+        if value:
+            self.nuevo_abierto = True
+        else:
+            self._reset_nuevo()
+
+    @rx.event
+    def set_nuevo_linea(self, value: str):
+        self.nuevo_linea = value
+
+    @rx.event
+    def set_nuevo_descripcion(self, value: str):
+        self.nuevo_descripcion = value
+
+    @rx.event
+    def set_nuevo_nro_serie(self, value: str):
+        self.nuevo_nro_serie = value
+
+    @rx.event
+    def set_nuevo_cobranza(self, value: str):
+        self.nuevo_cobranza = value
+
+    @rx.event
+    def set_nuevo_condicion(self, value: str):
+        self.nuevo_condicion = value
+
+    @rx.event
+    def set_nuevo_aniomes(self, value: str):
+        self.nuevo_aniomes = value
+
+    @rx.event
+    def set_nuevo_valor_neto(self, value: str):
+        self.nuevo_valor_neto = value
+
+    @rx.event
+    def set_nuevo_valor_impuestos(self, value: str):
+        self.nuevo_valor_impuestos = value
+
+    @rx.event
+    def set_nuevo_valor_bruto(self, value: str):
+        self.nuevo_valor_bruto = value
+
+    def _parsear_float(self, texto: str) -> float | None:
+        texto = (texto or "").strip().replace(",", ".")
+        if not texto:
+            return None
+        try:
+            return float(texto)
+        except ValueError:
+            return None
+
+    @rx.event
+    async def guardar_nuevo(self):
+        auth = await self.get_state(AuthState)
+        if not auth.token:
+            self.nuevo_error = "Sesión no iniciada."
+            return
+        if self.nuevo_linea == TIPO_VACIO:
+            self.nuevo_error = "Seleccioná la línea del equipo."
+            return
+        descripcion = self.nuevo_descripcion.strip()
+        if not descripcion:
+            self.nuevo_error = "Ingresá una descripción."
+            return
+        aniomes = self.nuevo_aniomes.strip()
+        if not aniomes.isdigit() or len(aniomes) != 6:
+            self.nuevo_error = "La primera cuota debe ser AAAAMM (ej. 202601)."
+            return
+        data = {
+            "linea_id": int(self.nuevo_linea),
+            "descripcion": descripcion,
+            "nro_serie": self.nuevo_nro_serie.strip() or None,
+            "cobranza_id": int(self.nuevo_cobranza)
+            if self.nuevo_cobranza != TIPO_VACIO
+            else None,
+            "condicion": None
+            if self.nuevo_condicion == TIPO_VACIO
+            else self.nuevo_condicion,
+            "aniomes_primera_cuota": int(aniomes),
+            "valor_equipo_neto": self._parsear_float(self.nuevo_valor_neto),
+            "valor_equipo_impuestos": self._parsear_float(self.nuevo_valor_impuestos),
+            "valor_equipo_bruto": self._parsear_float(self.nuevo_valor_bruto),
+        }
+        self.nuevo_guardando = True
+        self.nuevo_error = ""
+        yield
+        try:
+            await api.create_equipo(auth.token, data)
+        except api.ApiError as exc:
+            self.nuevo_error = exc.detail
+            self.nuevo_guardando = False
+            return
+        self._reset_nuevo()
+        yield EquiposState.load
+
+    # --- Edición ------------------------------------------------------------
+
+    def _reset_edicion(self):
+        self.editando = False
+        self.edit_id = 0
+        self.edit_descripcion = ""
+        self.edit_nro_serie = ""
+        self.edit_cobranza = TIPO_VACIO
+        self.edit_condicion = TIPO_VACIO
+        self.edit_aniomes = ""
+        self.edit_valor_neto = ""
+        self.edit_valor_impuestos = ""
+        self.edit_valor_bruto = ""
+        self.edit_guardando = False
+
+    @rx.event
+    def abrir_edicion(self, equipo: dict):
+        self.edit_id = int(equipo.get("id") or 0)
+        self.edit_descripcion = str(equipo.get("descripcion") or "")
+        self.edit_nro_serie = str(equipo.get("nro_serie") or "")
+        self.edit_cobranza = str((equipo.get("cobranza") or {}).get("id") or TIPO_VACIO)
+        self.edit_condicion = str(equipo.get("condicion") or TIPO_VACIO)
+        self.edit_aniomes = str(equipo.get("aniomes_primera_cuota") or "")
+        self.edit_valor_neto = self._flotar(equipo.get("valor_equipo_neto"))
+        self.edit_valor_impuestos = self._flotar(equipo.get("valor_equipo_impuestos"))
+        self.edit_valor_bruto = self._flotar(equipo.get("valor_equipo_bruto"))
+        self.editando = True
+        self.error = ""
+
+    def _flotar(self, valor) -> str:
+        if valor is None:
+            return ""
+        return f"{valor:g}"
+
+    @rx.event
+    def set_editando(self, value: bool):
+        if value:
+            self.editando = True
+        else:
+            self._reset_edicion()
+
+    @rx.event
+    def set_edit_descripcion(self, value: str):
+        self.edit_descripcion = value
+
+    @rx.event
+    def set_edit_nro_serie(self, value: str):
+        self.edit_nro_serie = value
+
+    @rx.event
+    def set_edit_cobranza(self, value: str):
+        self.edit_cobranza = value
+
+    @rx.event
+    def set_edit_condicion(self, value: str):
+        self.edit_condicion = value
+
+    @rx.event
+    def set_edit_aniomes(self, value: str):
+        self.edit_aniomes = value
+
+    @rx.event
+    def set_edit_valor_neto(self, value: str):
+        self.edit_valor_neto = value
+
+    @rx.event
+    def set_edit_valor_impuestos(self, value: str):
+        self.edit_valor_impuestos = value
+
+    @rx.event
+    def set_edit_valor_bruto(self, value: str):
+        self.edit_valor_bruto = value
+
+    @rx.event
+    async def guardar_edicion(self):
+        auth = await self.get_state(AuthState)
+        if not auth.token:
+            self.error = "Sesión no iniciada."
+            return
+        if not self.edit_id:
+            self.error = "No hay equipo seleccionado."
+            return
+        descripcion = self.edit_descripcion.strip()
+        if not descripcion:
+            self.error = "La descripción no puede quedar vacía."
+            return
+        aniomes = self.edit_aniomes.strip()
+        if aniomes and (not aniomes.isdigit() or len(aniomes) != 6):
+            self.error = "La primera cuota debe ser AAAAMM (ej. 202601)."
+            return
+        data = {
+            "descripcion": descripcion,
+            "nro_serie": self.edit_nro_serie.strip() or None,
+            "cobranza_id": int(self.edit_cobranza)
+            if self.edit_cobranza != TIPO_VACIO
+            else None,
+            "condicion": None
+            if self.edit_condicion == TIPO_VACIO
+            else self.edit_condicion,
+            "aniomes_primera_cuota": int(aniomes) if aniomes else None,
+            "valor_equipo_neto": self._parsear_float(self.edit_valor_neto),
+            "valor_equipo_impuestos": self._parsear_float(self.edit_valor_impuestos),
+            "valor_equipo_bruto": self._parsear_float(self.edit_valor_bruto),
+        }
+        self.edit_guardando = True
+        self.error = ""
+        yield
+        try:
+            await api.update_equipo(auth.token, self.edit_id, data)
+        except api.ApiError as exc:
+            self.error = exc.detail
+            self.edit_guardando = False
+            return
+        self._reset_edicion()
+        yield EquiposState.load

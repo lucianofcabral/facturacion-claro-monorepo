@@ -463,3 +463,47 @@ async def update_usuario_password(
     if response.status_code != httpx.codes.OK:
         raise ApiError(_error_detail(response), response.status_code)
     return response.json()
+
+
+async def list_equipos(token: str) -> list[dict[str, Any]]:
+    """Llama a ``GET /equipos`` con el token y devuelve la lista."""
+    try:
+        async with _new_client() as client:
+            response = await client.get("/equipos", headers=auth_headers(token))
+    except httpx.HTTPError as exc:
+        raise ApiError("No se pudo conectar con la API.") from exc
+    if response.status_code != httpx.codes.OK:
+        raise ApiError(_error_detail(response), response.status_code)
+    return response.json()
+
+
+async def create_equipo(token: str, data: dict) -> dict[str, Any]:
+    """Llama a ``POST /equipos`` y devuelve la entidad creada (201)."""
+    try:
+        async with _new_client() as client:
+            response = await client.post(
+                "/equipos",
+                json=data,
+                headers=auth_headers(token),
+            )
+    except httpx.HTTPError as exc:
+        raise ApiError("No se pudo conectar con la API.") from exc
+    if response.status_code != httpx.codes.CREATED:
+        raise ApiError(_error_detail(response), response.status_code)
+    return response.json()
+
+
+async def update_equipo(token: str, id: int, data: dict) -> dict[str, Any]:
+    """Llama a ``PUT /equipos/{id}`` y devuelve la entidad actualizada."""
+    try:
+        async with _new_client() as client:
+            response = await client.put(
+                f"/equipos/{id}",
+                json=data,
+                headers=auth_headers(token),
+            )
+    except httpx.HTTPError as exc:
+        raise ApiError("No se pudo conectar con la API.") from exc
+    if response.status_code != httpx.codes.OK:
+        raise ApiError(_error_detail(response), response.status_code)
+    return response.json()

@@ -54,6 +54,7 @@ def nav_items() -> rx.Component:
         nav_link("Planes", "package", "/catalogos/planes"),
         nav_link("Cobranzas", "wallet", "/catalogos/cobranzas"),
         nav_link("Líneas", "smartphone", "/catalogos/lineas"),
+        nav_link("Equipos", "hard-drive", "/equipos"),
         nav_section("Operación"),
         nav_link("Ciclos", "calendar", "/ciclos"),
         nav_link("Resumen por línea", "chart-column", "/resumen"),

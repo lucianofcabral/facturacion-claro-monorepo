@@ -6,13 +6,14 @@ layout; el resto de las páginas usa ``shell()`` y valida el token en ``on_load`
 
 import reflex as rx
 
-from .pages import catalogos, ciclos, home, importar, login, resumen, usuarios
+from .pages import catalogos, ciclos, equipos, home, importar, login, resumen, usuarios
 from .state import (
     AuthState,
     CicloDetalleState,
     CiclosState,
     CobranzasState,
     ConceptosState,
+    EquiposState,
     LineasState,
     PlanesState,
     ResumenState,
@@ -60,6 +61,12 @@ app.add_page(
     route="/catalogos/lineas",
     title="Líneas · Fact Claro",
     on_load=[AuthState.check_auth, LineasState.load],
+)
+app.add_page(
+    equipos.equipos_page,
+    route="/equipos",
+    title="Equipos · Fact Claro",
+    on_load=[AuthState.check_auth, EquiposState.load],
 )
 # Ruta dinámica primero (doc de Reflex: las rutas dinámicas van antes que
 # las estáticas que comparten prefijo).
