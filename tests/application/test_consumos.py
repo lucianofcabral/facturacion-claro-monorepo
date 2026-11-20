@@ -5,6 +5,7 @@ import pytest
 from fact_claro_api.application.use_cases.consumos import (
     AsociarConsumoAEquipo,
     AsociarConsumosAEquipos,
+    LineaConsumosUseCase,
     ListarConsumosParaAsociar,
 )
 from fact_claro_api.domain.domain_enums import TipoFacturaEnum
@@ -15,11 +16,13 @@ from fact_claro_api.domain.entities import (
     ConsumoLineaEntity,
     FacturaEntity,
     LineaEntity,
+    PlanEntity,
 )
 from fact_claro_api.domain.exceptions import (
     ConsumoLineaNoEncontradoError,
     DomainError,
     EquipoNoEncontradoError,
+    LineaNoEncontradaError,
 )
 from tests.application.fakes import FakeUnitOfWork
 
@@ -231,3 +234,91 @@ class TestListarConsumosParaAsociar:
         ultima = ListarConsumosParaAsociar(uow).execute_paginado(page=3, page_size=10)
         assert ultima.total == 25
         assert [c.id for c in ultima.filas] == list(range(1020, 1025))
+
+
+class TestLineaConsumos:
+    def _consumo(self, uow, linea, ciclo, plan, concepto, neto, impuestos, bruto, id_):
+        factura = FacturaEntity(
+            id=id_,
+            ciclo=ciclo,
+            nro_factura=f"F{id_:05d}",
+            tipo_factura=TipoFacturaEnum.CONSUMOS,
+        )
+        return uow.consumo_lineas.seed(
+            ConsumoLineaEntity(
+                id=id_,
+                factura=factura,
+                linea=linea,
+                concepto=concepto,
+                plan=plan,
+                equipo_id=None,
+                cantidad=1.0,
+                monto_neto=neto,
+                monto_impuestos=impuestos,
+                monto_bruto=bruto,
+            )
+        )
+
+    def test_resumen_consolida_por_ciclo_y_plan(self, uow):
+        linea = uow.lineas.seed("1122334455")
+        ciclo1 = uow.ciclos.seed(2026, 10)
+        ciclo2 = uow.ciclos.seed(2026, 11)
+        plan_a = PlanEntity(id=1, id_plan="P001", descripcion="Plan A")
+        plan_b = PlanEntity(id=2, id_plan="P002", descripcion="Plan B")
+        c1 = ConceptoEntity(id=1, id_concepto="C01", concepto="Concepto 1")
+        c2 = ConceptoEntity(id=2, id_concepto="C02", concepto="Concepto 2")
+        self._consumo(uow, linea, ciclo1, plan_a, c1, 10.0, 2.0, 12.0, 1)
+        self._consumo(uow, linea, ciclo1, plan_a, c2, 5.0, 1.0, 6.0, 2)
+        self._consumo(uow, linea, ciclo1, plan_b, c1, 100.0, 21.0, 121.0, 3)
+        self._consumo(uow, linea, ciclo2, plan_a, c1, 1000.0, 210.0, 1210.0, 4)
+
+        resumen = LineaConsumosUseCase(uow).resumen("1122334455")
+
+        assert len(resumen) == 3
+        por_clave = {(r.ciclo, r.id_plan): r for r in resumen}
+        g1 = por_clave[(202610, "P001")]
+        assert g1.plan == "Plan A"
+        assert g1.neto == 15.0
+        assert g1.impuestos == 3.0
+        assert g1.bruto == 18.0
+        assert por_clave[(202610, "P002")].bruto == 121.0
+        assert por_clave[(202611, "P001")].bruto == 1210.0
+
+    def test_detalle_desglosa_por_concepto(self, uow):
+        linea = uow.lineas.seed("1122334455")
+        ciclo1 = uow.ciclos.seed(2026, 10)
+        ciclo2 = uow.ciclos.seed(2026, 11)
+        plan_a = PlanEntity(id=1, id_plan="P001", descripcion="Plan A")
+        c1 = ConceptoEntity(id=1, id_concepto="C01", concepto="Concepto 1")
+        c2 = ConceptoEntity(id=2, id_concepto="C02", concepto="Concepto 2")
+        self._consumo(uow, linea, ciclo1, plan_a, c1, 10.0, 2.0, 12.0, 1)
+        self._consumo(uow, linea, ciclo1, plan_a, c2, 5.0, 1.0, 6.0, 2)
+        self._consumo(uow, linea, ciclo2, plan_a, c1, 100.0, 21.0, 121.0, 3)
+
+        detalle = LineaConsumosUseCase(uow).detalle("1122334455")
+
+        assert len(detalle) == 3
+        assert {(d.ciclo, d.id_concepto) for d in detalle} == {
+            (202610, "C01"),
+            (202610, "C02"),
+            (202611, "C01"),
+        }
+
+    def test_detalle_filtra_por_ciclo(self, uow):
+        linea = uow.lineas.seed("1122334455")
+        ciclo1 = uow.ciclos.seed(2026, 10)
+        ciclo2 = uow.ciclos.seed(2026, 11)
+        plan_a = PlanEntity(id=1, id_plan="P001", descripcion="Plan A")
+        c1 = ConceptoEntity(id=1, id_concepto="C01", concepto="Concepto 1")
+        self._consumo(uow, linea, ciclo1, plan_a, c1, 10.0, 2.0, 12.0, 1)
+        self._consumo(uow, linea, ciclo2, plan_a, c1, 100.0, 21.0, 121.0, 3)
+
+        detalle = LineaConsumosUseCase(uow).detalle("1122334455", ciclo_id=ciclo1.id)
+
+        assert len(detalle) == 1
+        assert detalle[0].ciclo == 202610
+        assert detalle[0].bruto == 12.0
+
+    def test_linea_inexistente(self, uow):
+        with pytest.raises(LineaNoEncontradaError):
+            LineaConsumosUseCase(uow).resumen("9999999999")

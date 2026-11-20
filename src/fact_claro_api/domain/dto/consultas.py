@@ -199,6 +199,74 @@ class EquipoResumen(BaseModel):
     aniomes_primera_cuota: int
 
 
+class CobranzaLineaDetalle(BaseModel):
+    """Línea de una cobranza con el total de consumo de un ciclo.
+
+    `neto`/`impuestos`/`bruto` suman los montos de `consumo_linea` de la
+    línea en el ciclo seleccionado; `ciclo` es el `anio_mes` de ese ciclo.
+    """
+
+    nro_linea: str
+    condicion: str | None
+    propietario: str | None
+    usuario: str | None
+    ciclo: int
+    neto: float
+    impuestos: float
+    bruto: float
+
+
+class EquipoDetalle(BaseModel):
+    """Equipo para la tabla de detalle (sin nro_serie)."""
+
+    nro_linea: str
+    descripcion: str | None
+    condicion: str | None
+    cant_cuotas: int | None
+    primera_cuota: int
+    valor_bruto: float | None
+
+
+class ConsumoLineaResumen(BaseModel):
+    """Consumo de una línea consolidado por ciclo y plan."""
+
+    ciclo: int
+    id_plan: str | None
+    plan: str | None
+    neto: float
+    impuestos: float
+    bruto: float
+
+
+class ConsumoLineaDetalle(BaseModel):
+    """Consumo de una línea detallado por ciclo, plan y concepto."""
+
+    ciclo: int
+    id_plan: str | None
+    plan: str | None
+    id_concepto: str
+    concepto: str | None
+    neto: float
+    impuestos: float
+    bruto: float
+
+
+class CobranzaCuotaDetalle(BaseModel):
+    """Cuota de equipo de una cobranza para la tabla de detalle.
+
+    `cant_cuotas` es el total de cuotas del equipo (para mostrar
+    "nro_cuota de cant_cuotas"); `ciclo` es el `anio_mes` del ciclo.
+    """
+
+    nro_cuota: int
+    cant_cuotas: int | None
+    ciclo: int
+    descripcion: str | None
+    nro_linea: str
+    condicion: str | None
+    bruto: float
+
+
 class AsientoValores(BaseModel):
     """Valores calculados del asiento contable de un cierre.
 

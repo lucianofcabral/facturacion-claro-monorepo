@@ -1,9 +1,15 @@
-from fact_claro_api.domain.dto.consultas import ConsumoCandidato, PaginaConsumos
+from fact_claro_api.domain.dto.consultas import (
+    ConsumoCandidato,
+    ConsumoLineaDetalle,
+    ConsumoLineaResumen,
+    PaginaConsumos,
+)
 from fact_claro_api.domain.dto.edit import ConsumoLineaEdit
 from fact_claro_api.domain.exceptions import (
     ConsumoLineaNoEncontradoError,
     DomainError,
     EquipoNoEncontradoError,
+    LineaNoEncontradaError,
 )
 from fact_claro_api.domain.ports.uow import UnitOfWorkPort
 
@@ -149,3 +155,107 @@ class AsociarConsumosAEquipos:
                     ConsumoLineaEdit(id=consumo_id, equipo_id=equipo_id)
                 )
             uow.commit()
+
+
+class LineaConsumosUseCase:
+    """Consumos de una línea para la UI.
+
+    `resumen` consolida por ciclo y plan; `detalle` desglosa por concepto y
+    puede acotarse a un único ciclo.
+    """
+
+    def __init__(self, uow: UnitOfWorkPort):
+        self.uow: UnitOfWorkPort = uow
+
+    def _consumos(self, uow: UnitOfWorkPort, nro_linea: str):
+        if not uow.lineas.get_x_keys(nro_linea):
+            raise LineaNoEncontradaError(nro_linea)
+        return uow.consumo_lineas.get_consumos(nro_linea=nro_linea)
+
+    def resumen(self, nro_linea: str) -> list[ConsumoLineaResumen]:
+        """Consumo consolidado por ciclo y plan (sin desglose por concepto)."""
+        with self.uow as uow:
+            consumos = self._consumos(uow, nro_linea)
+            agrupado: dict[tuple, dict] = {}
+            for c in consumos:
+                clave = (
+                    c.factura.ciclo.anio_mes,
+                    c.plan.id_plan if c.plan else None,
+                    c.plan.descripcion if c.plan else None,
+                )
+                fila = agrupado.setdefault(
+                    clave,
+                    {
+                        "ciclo": clave[0],
+                        "id_plan": clave[1],
+                        "plan": clave[2],
+                        "neto": 0.0,
+                        "impuestos": 0.0,
+                        "bruto": 0.0,
+                    },
+                )
+                fila["neto"] += float(c.monto_neto or 0.0)
+                fila["impuestos"] += float(c.monto_impuestos or 0.0)
+                fila["bruto"] += float(c.monto_bruto or 0.0)
+            resultado = [
+                ConsumoLineaResumen(
+                    ciclo=f["ciclo"],
+                    id_plan=f["id_plan"],
+                    plan=f["plan"],
+                    neto=round(f["neto"], 2),
+                    impuestos=round(f["impuestos"], 2),
+                    bruto=round(f["bruto"], 2),
+                )
+                for f in agrupado.values()
+            ]
+            resultado.sort(key=lambda r: (r.ciclo, r.id_plan or ""))
+            return resultado
+
+    def detalle(
+        self, nro_linea: str, ciclo_id: int | None = None
+    ) -> list[ConsumoLineaDetalle]:
+        """Consumo desglosado por concepto; `ciclo_id` acota a un ciclo."""
+        with self.uow as uow:
+            consumos = self._consumos(uow, nro_linea)
+            if ciclo_id is not None:
+                consumos = [c for c in consumos if c.factura.ciclo.id == ciclo_id]
+            agrupado: dict[tuple, dict] = {}
+            for c in consumos:
+                clave = (
+                    c.factura.ciclo.anio_mes,
+                    c.plan.id_plan if c.plan else None,
+                    c.plan.descripcion if c.plan else None,
+                    c.concepto.id_concepto,
+                    c.concepto.concepto,
+                )
+                fila = agrupado.setdefault(
+                    clave,
+                    {
+                        "ciclo": clave[0],
+                        "id_plan": clave[1],
+                        "plan": clave[2],
+                        "id_concepto": clave[3],
+                        "concepto": clave[4],
+                        "neto": 0.0,
+                        "impuestos": 0.0,
+                        "bruto": 0.0,
+                    },
+                )
+                fila["neto"] += float(c.monto_neto or 0.0)
+                fila["impuestos"] += float(c.monto_impuestos or 0.0)
+                fila["bruto"] += float(c.monto_bruto or 0.0)
+            resultado = [
+                ConsumoLineaDetalle(
+                    ciclo=f["ciclo"],
+                    id_plan=f["id_plan"],
+                    plan=f["plan"],
+                    id_concepto=f["id_concepto"],
+                    concepto=f["concepto"],
+                    neto=round(f["neto"], 2),
+                    impuestos=round(f["impuestos"], 2),
+                    bruto=round(f["bruto"], 2),
+                )
+                for f in agrupado.values()
+            ]
+            resultado.sort(key=lambda r: (r.ciclo, r.id_plan or "", r.id_concepto))
+            return resultado

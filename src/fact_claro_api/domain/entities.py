@@ -154,6 +154,7 @@ class CuotaEquipoEntity(BaseModel):
     equipo: EquipoEntity
     ciclo: CicloEntity
     nro_cuota: int
+    condicion: CondicionEnum | None = None
     monto_cuota_neto: float
     monto_cuota_impuestos: float
     monto_cuota_bruto: float

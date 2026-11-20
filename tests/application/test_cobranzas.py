@@ -8,15 +8,25 @@ import pytest
 from pydantic import ValidationError
 
 from fact_claro_api.application.use_cases.cobranzas import (
+    CobranzaDetalleUseCase,
     CrearCobranzaUseCase,
     EditarCobranzaUseCase,
     EstadoCobranzasUseCase,
 )
+from fact_claro_api.domain.domain_enums import CondicionEnum, TipoFacturaEnum
 from fact_claro_api.domain.dto.create import CobranzaCreate
 from fact_claro_api.domain.dto.edit import CobranzaEdit
+from fact_claro_api.domain.entities import (
+    ConceptoEntity,
+    ConsumoLineaEntity,
+    EquipoEntity,
+    FacturaEntity,
+)
 from fact_claro_api.domain.exceptions import (
     CobranzaNoEncontradaError,
     CobranzaYaExisteError,
+    EntidadNoEncontradaError,
+    LineaNoEncontradaError,
 )
 from tests.application.fakes import FakeUnitOfWork
 
@@ -122,3 +132,150 @@ class TestEstadoCobranzas:
         estados = EstadoCobranzasUseCase(uow).execute()
 
         assert estados[0].tiene_cuotas_pendientes is True
+
+
+class TestCobranzaDetalle:
+    def _consumo(self, ciclo, linea, neto, impuestos, bruto, id_):
+        """Arma una ConsumoLineaEntity con su factura/concepto mínimos."""
+        factura = FacturaEntity(
+            id=id_,
+            ciclo=ciclo,
+            nro_factura=f"F{id_:05d}",
+            tipo_factura=TipoFacturaEnum.CONSUMOS,
+        )
+        concepto = ConceptoEntity(
+            id=id_,
+            id_concepto="CON001",
+            concepto="Consumo",
+            tipo_concepto=None,
+            extra_factura=False,
+        )
+        return ConsumoLineaEntity(
+            id=id_,
+            factura=factura,
+            linea=linea,
+            concepto=concepto,
+            plan=None,
+            equipo_id=None,
+            cantidad=1.0,
+            monto_neto=neto,
+            monto_impuestos=impuestos,
+            monto_bruto=bruto,
+        )
+
+    def test_lineas_suma_consumos_por_linea(self, uow):
+        uow.cobranzas.seed("COB001")
+        ciclo = uow.ciclos.seed(2026, 10)
+        l1 = uow.cobranzas.seed_linea("COB001", "1111111111")
+        l2 = uow.cobranzas.seed_linea("COB001", "2222222222")
+        uow.consumo_lineas.seed(self._consumo(ciclo, l1, 10.0, 2.1, 12.1, 1))
+        uow.consumo_lineas.seed(self._consumo(ciclo, l1, 5.0, 1.05, 6.05, 2))
+        uow.consumo_lineas.seed(self._consumo(ciclo, l2, 100.0, 21.0, 121.0, 3))
+
+        detalle = CobranzaDetalleUseCase(uow).lineas("COB001", ciclo.id)
+
+        assert [d.nro_linea for d in detalle] == ["1111111111", "2222222222"]
+        assert detalle[0].ciclo == 202610
+        assert detalle[0].neto == 15.0
+        assert detalle[0].impuestos == 3.15
+        assert detalle[0].bruto == 18.15
+        assert detalle[1].neto == 100.0
+        assert detalle[1].bruto == 121.0
+
+    def test_lineas_filtra_por_cobranza_y_ciclo(self, uow):
+        uow.cobranzas.seed("COB001")
+        uow.cobranzas.seed("COB002")
+        ciclo1 = uow.ciclos.seed(2026, 10)
+        ciclo2 = uow.ciclos.seed(2026, 11)
+        l_cob1 = uow.cobranzas.seed_linea("COB001", "1111111111")
+        l_cob2 = uow.cobranzas.seed_linea("COB002", "9999999999")
+        uow.consumo_lineas.seed(self._consumo(ciclo1, l_cob1, 1.0, 0.0, 1.0, 1))
+        uow.consumo_lineas.seed(self._consumo(ciclo1, l_cob2, 2.0, 0.0, 2.0, 2))
+        uow.consumo_lineas.seed(self._consumo(ciclo2, l_cob1, 3.0, 0.0, 3.0, 3))
+
+        detalle = CobranzaDetalleUseCase(uow).lineas("COB001", ciclo1.id)
+
+        assert [d.nro_linea for d in detalle] == ["1111111111"]
+        assert detalle[0].neto == 1.0
+
+    def test_lineas_cobranza_inexistente(self, uow):
+        with pytest.raises(CobranzaNoEncontradaError):
+            CobranzaDetalleUseCase(uow).lineas("NADA", 1)
+
+    def test_lineas_ciclo_inexistente(self, uow):
+        uow.cobranzas.seed("COB001")
+        with pytest.raises(EntidadNoEncontradaError):
+            CobranzaDetalleUseCase(uow).lineas("COB001", 999)
+
+    def test_equipos(self, uow):
+        uow.cobranzas.seed("COB001")
+        uow.cobranzas.seed_equipo(
+            "COB001",
+            nro_linea="1111111111",
+            descripcion="iPhone 15",
+            condicion=CondicionEnum.SM,
+            cant_cuotas=24,
+            aniomes_primera_cuota=202610,
+            valor_bruto=500000.0,
+        )
+
+        detalle = CobranzaDetalleUseCase(uow).equipos("COB001")
+
+        assert len(detalle) == 1
+        d = detalle[0]
+        assert d.nro_linea == "1111111111"
+        assert d.descripcion == "iPhone 15"
+        assert d.condicion == "SM"
+        assert d.cant_cuotas == 24
+        assert d.primera_cuota == 202610
+        assert d.valor_bruto == 500000.0
+
+    def test_cuotas(self, uow):
+        uow.cobranzas.seed("COB001")
+        ciclo = uow.ciclos.seed(2026, 10)
+        uow.cobranzas.seed_cuota(
+            "COB001",
+            ciclo,
+            nro_cuota=3,
+            condicion=CondicionEnum.EMPLEADOS,
+            cant_cuotas=24,
+        )
+
+        detalle = CobranzaDetalleUseCase(uow).cuotas("COB001")
+
+        assert len(detalle) == 1
+        d = detalle[0]
+        assert d.nro_cuota == 3
+        assert d.cant_cuotas == 24
+        assert d.ciclo == 202610
+        assert d.descripcion == "equipo"
+        assert d.condicion == "Empleados"
+        assert d.bruto == 121.0
+
+    def test_equipos_por_linea(self, uow):
+        linea = uow.lineas.seed("1111111111")
+        equipo = EquipoEntity(
+            id=1,
+            linea=linea,
+            descripcion="iPhone 15",
+            condicion=CondicionEnum.SM,
+            aniomes_primera_cuota=202610,
+            cant_cuotas=24,
+            valor_equipo_bruto=500000.0,
+        )
+        uow.equipos.set_directo(equipo)
+
+        detalle = CobranzaDetalleUseCase(uow).equipos_por_linea("1111111111")
+
+        assert len(detalle) == 1
+        d = detalle[0]
+        assert d.nro_linea == "1111111111"
+        assert d.descripcion == "iPhone 15"
+        assert d.condicion == "SM"
+        assert d.cant_cuotas == 24
+        assert d.primera_cuota == 202610
+        assert d.valor_bruto == 500000.0
+
+    def test_equipos_por_linea_inexistente(self, uow):
+        with pytest.raises(LineaNoEncontradaError):
+            CobranzaDetalleUseCase(uow).equipos_por_linea("9999999999")

@@ -112,6 +112,7 @@ def to_cuota_equipo_entity(cuota: CuotaEquipoOrm) -> CuotaEquipoEntity:
         equipo=to_equipo_entity(cuota.equipo),
         ciclo=to_ciclo_entity(cuota.ciclo),
         nro_cuota=cuota.nro_cuota,
+        condicion=cuota.condicion.value if cuota.condicion else None,
         monto_cuota_neto=cuota.monto_cuota_neto,
         monto_cuota_impuestos=cuota.monto_cuota_impuestos,
         monto_cuota_bruto=cuota.monto_cuota_bruto,

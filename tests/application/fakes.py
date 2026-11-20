@@ -284,6 +284,7 @@ class FakeCicloRepo:
         self._ciclos: dict[int, CicloEntity] = {}
         self._next_id = 1
         self._documentos = documento_repo
+        self.consumo_repo: FakeConsumoLineaRepo | None = None
         self._lineas_por_ciclo: dict[int, int] = {}
         self._documentos_por_ciclo: dict[int, int] = {}
         self._cuotas_por_ciclo: dict[int, int] = {}
@@ -347,6 +348,31 @@ class FakeCicloRepo:
             (c for c in self._ciclos.values() if c.anio == anio and c.mes == mes), None
         )
 
+    def get_consumos(
+        self,
+        anio: int,
+        mes: int,
+        nro_linea: str | None = None,
+        cod_cobranza: str | None = None,
+        tipo_concepto=None,
+        condicion=None,
+    ) -> list[ConsumoLineaEntity]:
+        if self.consumo_repo is None:
+            return []
+        consumos = self.consumo_repo.get_consumos(
+            anio=anio, mes=mes, nro_linea=nro_linea
+        )
+        if cod_cobranza is not None:
+            consumos = [
+                c
+                for c in consumos
+                if c.linea.cobranza is not None
+                and c.linea.cobranza.cod_cobranza == cod_cobranza
+            ]
+        if condicion is not None:
+            consumos = [c for c in consumos if c.linea.condicion == condicion]
+        return consumos
+
     def get_documentos(self, anio: int, mes: int) -> list[DocumentoEntity]:
         ciclo = self.get_x_keys(anio, mes)
         if ciclo is None or self._documentos is None:
@@ -401,6 +427,7 @@ class FakeCobranzaRepo:
         self._next_id = 1
         self._lineas: dict[str, list[LineaEntity]] = {}
         self._cuotas: dict[str, list[CuotaEquipoEntity]] = {}
+        self._equipos: dict[str, list[EquipoEntity]] = {}
 
     def get_x_id(self, id: int) -> CobranzaEntity | None:
         return self._por_id.get(id)
@@ -417,7 +444,7 @@ class FakeCobranzaRepo:
         return self._lineas.get(cod_cobranza, [])
 
     def get_equipos(self, cod_cobranza: str) -> list[EquipoEntity]:
-        return []
+        return self._equipos.get(cod_cobranza, [])
 
     def get_cuotas_equipos(self, cod_cobranza: str) -> list[CuotaEquipoEntity]:
         return self._cuotas.get(cod_cobranza, [])
@@ -446,7 +473,12 @@ class FakeCobranzaRepo:
         return linea
 
     def seed_cuota(
-        self, cod_cobranza: str, ciclo: CicloEntity, nro_cuota: int = 1
+        self,
+        cod_cobranza: str,
+        ciclo: CicloEntity,
+        nro_cuota: int = 1,
+        condicion: CondicionEnum | None = None,
+        cant_cuotas: int | None = None,
     ) -> CuotaEquipoEntity:
         lineas = self._lineas.get(cod_cobranza, [])
         linea = lineas[0] if lineas else self.seed_linea(cod_cobranza, "0000000001")
@@ -455,11 +487,13 @@ class FakeCobranzaRepo:
             linea=linea,
             descripcion="equipo",
             aniomes_primera_cuota=202501,
+            cant_cuotas=cant_cuotas,
         )
         cuota = CuotaEquipoEntity(
             equipo=equipo,
             ciclo=ciclo,
             nro_cuota=nro_cuota,
+            condicion=condicion,
             monto_cuota_neto=100.0,
             monto_cuota_impuestos=21.0,
             monto_cuota_bruto=121.0,
@@ -467,6 +501,31 @@ class FakeCobranzaRepo:
         self._cuotas.setdefault(cod_cobranza, []).append(cuota)
         self._next_id += 1
         return cuota
+
+    def seed_equipo(
+        self,
+        cod_cobranza: str,
+        nro_linea: str = "0000000001",
+        descripcion: str = "equipo",
+        condicion: CondicionEnum | None = None,
+        cant_cuotas: int | None = None,
+        aniomes_primera_cuota: int = 202501,
+        valor_bruto: float | None = None,
+    ) -> EquipoEntity:
+        linea = self.seed_linea(cod_cobranza, nro_linea)
+        equipo = EquipoEntity(
+            id=self._next_id,
+            linea=linea,
+            descripcion=descripcion,
+            cobranza=self.get_x_keys(cod_cobranza),
+            condicion=condicion,
+            aniomes_primera_cuota=aniomes_primera_cuota,
+            cant_cuotas=cant_cuotas,
+            valor_equipo_bruto=valor_bruto,
+        )
+        self._equipos.setdefault(cod_cobranza, []).append(equipo)
+        self._next_id += 1
+        return equipo
 
     def add(self, model: CobranzaCreate) -> CobranzaEntity:
         entity = CobranzaEntity(
@@ -1249,6 +1308,7 @@ class FakeUnitOfWork:
         self.equipos.cuota_repo = self.cuota_equipos
         self.facturas = FakeFacturaRepo(ciclo_repo=self.ciclos)
         self.consumo_lineas = FakeConsumoLineaRepo(factura_repo=self.facturas)
+        self.ciclos.consumo_repo = self.consumo_lineas
         self.consumo_planes = FakeRelacionVaciaRepo()
         self.cargo_ciclos = FakeCargoCicloRepo(factura_repo=self.facturas)
         self.usuarios = FakeUsuarioRepo()

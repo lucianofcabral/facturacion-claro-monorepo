@@ -10,7 +10,7 @@ actualizada, DELETE opera por clave de negocio y devuelve 204. Cobranza no
 expone DELETE: su use case de eliminación no existe en este repo.
 """
 
-from fastapi import APIRouter, Depends, status
+from fastapi import APIRouter, Depends, Query, status
 
 from fact_claro_api.application.use_cases.catalogos import (
     CrearConceptoUseCase,
@@ -28,8 +28,17 @@ from fact_claro_api.application.use_cases.catalogos import (
     ListarPlanesUseCase,
 )
 from fact_claro_api.application.use_cases.cobranzas import (
+    CobranzaDetalleUseCase,
     CrearCobranzaUseCase,
     EditarCobranzaUseCase,
+)
+from fact_claro_api.application.use_cases.consumos import LineaConsumosUseCase
+from fact_claro_api.domain.dto.consultas import (
+    CobranzaCuotaDetalle,
+    CobranzaLineaDetalle,
+    ConsumoLineaDetalle,
+    ConsumoLineaResumen,
+    EquipoDetalle,
 )
 from fact_claro_api.domain.dto.create import (
     CobranzaCreate,
@@ -172,6 +181,80 @@ def editar_cobranza(
     return EditarCobranzaUseCase(uow).execute(
         CobranzaEdit(id=id, **cambio.model_dump(exclude_unset=True))
     )
+
+
+@router.get(
+    "/cobranzas/{cod_cobranza}/lineas", response_model=list[CobranzaLineaDetalle]
+)
+def cobranza_lineas(
+    cod_cobranza: str,
+    ciclo_id: int = Query(..., ge=1),
+    uow: UnitOfWorkPort = Depends(get_uow),
+    _: UsuarioEntity = Depends(get_current_user),
+) -> list[CobranzaLineaDetalle]:
+    """Líneas de la cobranza con consumo en el ciclo (suma neto/impuestos/bruto)."""
+    return CobranzaDetalleUseCase(uow).lineas(cod_cobranza, ciclo_id)
+
+
+@router.get(
+    "/cobranzas/{cod_cobranza}/equipos", response_model=list[EquipoDetalle]
+)
+def cobranza_equipos(
+    cod_cobranza: str,
+    uow: UnitOfWorkPort = Depends(get_uow),
+    _: UsuarioEntity = Depends(get_current_user),
+) -> list[EquipoDetalle]:
+    """Equipos de la cobranza (sin nro_serie)."""
+    return CobranzaDetalleUseCase(uow).equipos(cod_cobranza)
+
+
+@router.get(
+    "/lineas/{nro_linea}/equipos", response_model=list[EquipoDetalle]
+)
+def linea_equipos(
+    nro_linea: str,
+    uow: UnitOfWorkPort = Depends(get_uow),
+    _: UsuarioEntity = Depends(get_current_user),
+) -> list[EquipoDetalle]:
+    """Equipos de una línea (sin nro_serie)."""
+    return CobranzaDetalleUseCase(uow).equipos_por_linea(nro_linea)
+
+
+@router.get(
+    "/lineas/{nro_linea}/consumos/resumen", response_model=list[ConsumoLineaResumen]
+)
+def linea_consumos_resumen(
+    nro_linea: str,
+    uow: UnitOfWorkPort = Depends(get_uow),
+    _: UsuarioEntity = Depends(get_current_user),
+) -> list[ConsumoLineaResumen]:
+    """Consumo de la línea consolidado por ciclo y plan."""
+    return LineaConsumosUseCase(uow).resumen(nro_linea)
+
+
+@router.get(
+    "/lineas/{nro_linea}/consumos/detalle", response_model=list[ConsumoLineaDetalle]
+)
+def linea_consumos_detalle(
+    nro_linea: str,
+    ciclo_id: int | None = Query(None, ge=1),
+    uow: UnitOfWorkPort = Depends(get_uow),
+    _: UsuarioEntity = Depends(get_current_user),
+) -> list[ConsumoLineaDetalle]:
+    """Consumo de la línea desglosado por concepto (opcional: un solo ciclo)."""
+    return LineaConsumosUseCase(uow).detalle(nro_linea, ciclo_id)
+
+
+@router.get(
+    "/cobranzas/{cod_cobranza}/cuotas", response_model=list[CobranzaCuotaDetalle]
+)
+def cobranza_cuotas(
+    cod_cobranza: str,
+    uow: UnitOfWorkPort = Depends(get_uow),
+    _: UsuarioEntity = Depends(get_current_user),
+) -> list[CobranzaCuotaDetalle]:
+    """Cuotas de equipos de la cobranza."""
+    return CobranzaDetalleUseCase(uow).cuotas(cod_cobranza)
 
 
 @router.get("/lineas", response_model=list[LineaEntity])
