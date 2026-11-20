@@ -1,15 +1,21 @@
 """Páginas de ciclos: listado de cards y detalle de un ciclo.
 
 El detalle es el "hub" del ciclo: encabezado con las acciones globales
-(factura y asiento) y pestañas para el resumen por línea, el cierre y las
-secciones que se agregan en las próximas tareas (consumos, cuotas, archivos
-y exportación).
+(factura y asiento) y pestañas para el resumen por línea, el cierre, los
+consumos, las cuotas de equipos, los archivos y la exportación por condición.
 """
 
 import reflex as rx
 
 from ..components.layout import shell
-from ..state import CicloDetalleState, CiclosState
+from ..components.tablas import cabecera_ordenable
+from ..state import (
+    CONSUMOS_SUBVISTA_POR_CONCEPTO,
+    CONSUMOS_SUBVISTA_POR_LINEA,
+    CicloDetalleState,
+    CiclosState,
+)
+from .catalogos import paginacion_detalle
 from .resumen import resumen_checkboxes, resumen_tabla
 
 # Valores de las pestañas del hub del ciclo (rx.tabs.trigger/content).
@@ -19,6 +25,10 @@ TAB_CONSUMOS = "consumos"
 TAB_CUOTAS = "cuotas"
 TAB_ARCHIVOS = "archivos"
 TAB_EXPORTACION = "exportacion"
+
+# Id del ``rx.upload`` de la pestaña "Archivos" (los handlers reciben los
+# archivos ya subidos por ``rx.upload_files(upload_id=...)``).
+UPLOAD_DOCUMENTOS_ID = "ciclo_documentos"
 
 
 def ciclo_card(ciclo) -> rx.Component:
@@ -403,16 +413,587 @@ def ciclo_detalle_tab_cierre() -> rx.Component:
     )
 
 
-def ciclo_detalle_tab_placeholder(titulo: str) -> rx.Component:
-    """Placeholder de las pestañas que implementa otra tarea."""
+def ciclo_detalle_sin_datos(mensaje: str) -> rx.Component:
+    """Card de "sin datos" de las tablas del hub."""
+    return rx.card(
+        rx.text(mensaje, size="2", color=rx.color("gray", 11)),
+        width="100%",
+    )
+
+
+def ciclo_detalle_boton_actualizar(on_click, cargando) -> rx.Component:
+    """Botón "Actualizar" de una pestaña, con spinner mientras recarga."""
+    return rx.button(
+        rx.cond(cargando, rx.spinner(size="1"), rx.icon("refresh-cw", size=16)),
+        "Actualizar",
+        on_click=on_click,
+        disabled=cargando,
+        variant="soft",
+        color_scheme="gray",
+        size="2",
+    )
+
+
+# --- Pestaña "Archivos" ------------------------------------------------------
+
+
+def ciclo_detalle_tabla_archivos() -> rx.Component:
+    """Tabla de documentos del ciclo, con descarga por fila."""
+    return rx.box(
+        rx.table.root(
+            rx.table.header(
+                rx.table.row(
+                    cabecera_ordenable(
+                        "Nombre",
+                        "nombre",
+                        CicloDetalleState.documentos_sort_col,
+                        CicloDetalleState.documentos_sort_dir,
+                        CicloDetalleState.set_documentos_sort,
+                    ),
+                    cabecera_ordenable(
+                        "Tipo",
+                        "tipo",
+                        CicloDetalleState.documentos_sort_col,
+                        CicloDetalleState.documentos_sort_dir,
+                        CicloDetalleState.set_documentos_sort,
+                    ),
+                    cabecera_ordenable(
+                        "Tamaño",
+                        "tamanio",
+                        CicloDetalleState.documentos_sort_col,
+                        CicloDetalleState.documentos_sort_dir,
+                        CicloDetalleState.set_documentos_sort,
+                    ),
+                    cabecera_ordenable(
+                        "Descripción",
+                        "descripcion",
+                        CicloDetalleState.documentos_sort_col,
+                        CicloDetalleState.documentos_sort_dir,
+                        CicloDetalleState.set_documentos_sort,
+                    ),
+                    cabecera_ordenable(
+                        "Creado",
+                        "creado",
+                        CicloDetalleState.documentos_sort_col,
+                        CicloDetalleState.documentos_sort_dir,
+                        CicloDetalleState.set_documentos_sort,
+                    ),
+                    rx.table.column_header_cell(""),
+                ),
+            ),
+            rx.table.body(
+                rx.foreach(
+                    CicloDetalleState.documentos_filas_pagina,
+                    lambda documento: rx.table.row(
+                        rx.table.row_header_cell(documento["nombre"]),
+                        rx.table.cell(documento["tipo"]),
+                        rx.table.cell(documento["tamanio"]),
+                        rx.table.cell(documento["descripcion"]),
+                        rx.table.cell(documento["creado"]),
+                        rx.table.cell(
+                            rx.button(
+                                rx.cond(
+                                    CicloDetalleState.descargando_documento
+                                    == documento["document_hash"],
+                                    rx.spinner(size="1"),
+                                    rx.icon("download", size=14),
+                                ),
+                                "Descargar",
+                                on_click=CicloDetalleState.descargar_documento(
+                                    documento
+                                ),
+                                disabled=CicloDetalleState.descargando_documento
+                                != "",
+                                variant="soft",
+                                size="1",
+                            ),
+                        ),
+                    ),
+                ),
+            ),
+            width="100%",
+        ),
+        width="100%",
+        overflow_x="auto",
+    )
+
+
+def ciclo_detalle_upload_documento() -> rx.Component:
+    """Zona de subida (drag & drop o selector) + descripción + botón."""
     return rx.card(
         rx.vstack(
-            rx.text(titulo, size="2", weight="medium"),
-            rx.text("Próximamente", size="2", color=rx.color("gray", 11)),
-            spacing="1",
+            rx.text("Subir documento", size="2", weight="medium"),
+            rx.upload(
+                rx.vstack(
+                    rx.icon("upload", size=24),
+                    rx.text(
+                        "Arrastrá el archivo o hacé click para elegirlo",
+                        size="2",
+                        weight="medium",
+                    ),
+                    rx.text(
+                        "Se guarda atado a este ciclo",
+                        size="1",
+                        color=rx.color("gray", 11),
+                    ),
+                    spacing="1",
+                    align="center",
+                ),
+                id=UPLOAD_DOCUMENTOS_ID,
+                max_files=1,
+                multiple=False,
+                on_drop=CicloDetalleState.handle_upload(
+                    rx.upload_files(upload_id=UPLOAD_DOCUMENTOS_ID)
+                ),
+                border=f"1px dashed {rx.color('gray', 7)}",
+                border_radius="0.5em",
+                padding="1.5em",
+                width="100%",
+                cursor="pointer",
+            ),
+            rx.cond(
+                CicloDetalleState.subiendo_archivo != "",
+                rx.text(
+                    "Archivo: ",
+                    rx.text(
+                        CicloDetalleState.subiendo_archivo,
+                        weight="bold",
+                        as_="span",
+                    ),
+                    size="2",
+                ),
+                rx.text(
+                    "Todavía no elegiste ningún archivo.",
+                    size="2",
+                    color=rx.color("gray", 11),
+                ),
+            ),
+            rx.input(
+                placeholder="Descripción (opcional)",
+                value=CicloDetalleState.descripcion_documento,
+                on_change=CicloDetalleState.set_descripcion_documento,
+                width="100%",
+            ),
+            rx.button(
+                rx.cond(
+                    CicloDetalleState.subiendo,
+                    rx.spinner(size="1"),
+                    rx.icon("upload", size=16),
+                ),
+                "Subir documento",
+                on_click=CicloDetalleState.subir_documento(
+                    rx.upload_files(upload_id=UPLOAD_DOCUMENTOS_ID)
+                ),
+                disabled=CicloDetalleState.subiendo,
+                size="2",
+            ),
+            spacing="3",
             width="100%",
             align="start",
         ),
+        width="100%",
+    )
+
+
+def ciclo_detalle_tab_archivos() -> rx.Component:
+    """Pestaña Archivos: subir, listar y descargar documentos del ciclo."""
+    return rx.vstack(
+        ciclo_detalle_upload_documento(),
+        rx.hstack(
+            rx.text("Documentos del ciclo", size="2", weight="medium"),
+            rx.spacer(),
+            ciclo_detalle_boton_actualizar(
+                CicloDetalleState.cargar_documentos,
+                CicloDetalleState.documentos_cargando,
+            ),
+            spacing="2",
+            width="100%",
+            align="center",
+        ),
+        rx.cond(
+            CicloDetalleState.documentos_cargando,
+            rx.center(rx.spinner(size="3"), width="100%", padding="2em"),
+            rx.cond(
+                CicloDetalleState.documentos_filas.length() > 0,
+                rx.vstack(
+                    ciclo_detalle_tabla_archivos(),
+                    paginacion_detalle(
+                        CicloDetalleState.documentos_pagina,
+                        CicloDetalleState.documentos_total_paginas,
+                        CicloDetalleState.documentos_pagina_anterior,
+                        CicloDetalleState.documentos_pagina_siguiente,
+                    ),
+                    spacing="3",
+                    width="100%",
+                ),
+                ciclo_detalle_sin_datos("Este ciclo todavía no tiene documentos."),
+            ),
+        ),
+        spacing="4",
+        width="100%",
+    )
+
+
+# --- Pestaña "Exportación" ---------------------------------------------------
+
+
+def ciclo_detalle_tab_exportacion() -> rx.Component:
+    """Pestaña Exportación: un botón de Excel por planilla del cierre."""
+    return rx.card(
+        rx.vstack(
+            rx.text("Exportar planillas", size="2", weight="medium"),
+            rx.text(
+                "Genera el Excel de cada planilla del cierre por condición.",
+                size="2",
+                color=rx.color("gray", 11),
+            ),
+            rx.flex(
+                rx.foreach(
+                    CicloDetalleState.exportacion_opciones,
+                    lambda opcion: rx.button(
+                        rx.cond(
+                            CicloDetalleState.exportando == opcion["tipo"],
+                            rx.spinner(size="1"),
+                            rx.icon("file-spreadsheet", size=16),
+                        ),
+                        opcion["label"],
+                        on_click=CicloDetalleState.exportar(opcion["tipo"]),
+                        disabled=CicloDetalleState.exportando != "",
+                        variant="soft",
+                        size="3",
+                    ),
+                ),
+                wrap="wrap",
+                spacing="3",
+                width="100%",
+            ),
+            spacing="3",
+            width="100%",
+            align="start",
+        ),
+        width="100%",
+    )
+
+
+# --- Pestaña "Consumos" ------------------------------------------------------
+
+
+def ciclo_detalle_tabla_consumos_resumen() -> rx.Component:
+    """Consumos del ciclo consolidados por línea."""
+    return rx.box(
+        rx.table.root(
+            rx.table.header(
+                rx.table.row(
+                    cabecera_ordenable(
+                        "Línea",
+                        "nro_linea",
+                        CicloDetalleState.consumos_resumen_sort_col,
+                        CicloDetalleState.consumos_resumen_sort_dir,
+                        CicloDetalleState.set_sort_consumos_resumen,
+                    ),
+                    cabecera_ordenable(
+                        "Condición",
+                        "condicion",
+                        CicloDetalleState.consumos_resumen_sort_col,
+                        CicloDetalleState.consumos_resumen_sort_dir,
+                        CicloDetalleState.set_sort_consumos_resumen,
+                    ),
+                    cabecera_ordenable(
+                        "Propietario",
+                        "propietario",
+                        CicloDetalleState.consumos_resumen_sort_col,
+                        CicloDetalleState.consumos_resumen_sort_dir,
+                        CicloDetalleState.set_sort_consumos_resumen,
+                    ),
+                    cabecera_ordenable(
+                        "Usuario",
+                        "usuario",
+                        CicloDetalleState.consumos_resumen_sort_col,
+                        CicloDetalleState.consumos_resumen_sort_dir,
+                        CicloDetalleState.set_sort_consumos_resumen,
+                    ),
+                    cabecera_ordenable(
+                        "Neto",
+                        "neto",
+                        CicloDetalleState.consumos_resumen_sort_col,
+                        CicloDetalleState.consumos_resumen_sort_dir,
+                        CicloDetalleState.set_sort_consumos_resumen,
+                    ),
+                    cabecera_ordenable(
+                        "Impuestos",
+                        "impuestos",
+                        CicloDetalleState.consumos_resumen_sort_col,
+                        CicloDetalleState.consumos_resumen_sort_dir,
+                        CicloDetalleState.set_sort_consumos_resumen,
+                    ),
+                    cabecera_ordenable(
+                        "Bruto",
+                        "bruto",
+                        CicloDetalleState.consumos_resumen_sort_col,
+                        CicloDetalleState.consumos_resumen_sort_dir,
+                        CicloDetalleState.set_sort_consumos_resumen,
+                    ),
+                ),
+            ),
+            rx.table.body(
+                rx.foreach(
+                    CicloDetalleState.consumos_filas_pagina,
+                    lambda consumo: rx.table.row(
+                        rx.table.row_header_cell(consumo["nro_linea"]),
+                        rx.table.cell(consumo["condicion"]),
+                        rx.table.cell(consumo["propietario"]),
+                        rx.table.cell(consumo["usuario"]),
+                        rx.table.cell(consumo["neto"]),
+                        rx.table.cell(consumo["impuestos"]),
+                        rx.table.cell(consumo["bruto"]),
+                    ),
+                ),
+            ),
+            width="100%",
+        ),
+        width="100%",
+        overflow_x="auto",
+    )
+
+
+def ciclo_detalle_tabla_consumos_detalle() -> rx.Component:
+    """Consumos del ciclo desglosados por línea, plan y concepto."""
+    return rx.box(
+        rx.table.root(
+            rx.table.header(
+                rx.table.row(
+                    cabecera_ordenable(
+                        "Línea",
+                        "nro_linea",
+                        CicloDetalleState.consumos_detalle_sort_col,
+                        CicloDetalleState.consumos_detalle_sort_dir,
+                        CicloDetalleState.set_sort_consumos_detalle,
+                    ),
+                    cabecera_ordenable(
+                        "Plan",
+                        "plan",
+                        CicloDetalleState.consumos_detalle_sort_col,
+                        CicloDetalleState.consumos_detalle_sort_dir,
+                        CicloDetalleState.set_sort_consumos_detalle,
+                    ),
+                    cabecera_ordenable(
+                        "Concepto",
+                        "concepto",
+                        CicloDetalleState.consumos_detalle_sort_col,
+                        CicloDetalleState.consumos_detalle_sort_dir,
+                        CicloDetalleState.set_sort_consumos_detalle,
+                    ),
+                    cabecera_ordenable(
+                        "Neto",
+                        "neto",
+                        CicloDetalleState.consumos_detalle_sort_col,
+                        CicloDetalleState.consumos_detalle_sort_dir,
+                        CicloDetalleState.set_sort_consumos_detalle,
+                    ),
+                    cabecera_ordenable(
+                        "Impuestos",
+                        "impuestos",
+                        CicloDetalleState.consumos_detalle_sort_col,
+                        CicloDetalleState.consumos_detalle_sort_dir,
+                        CicloDetalleState.set_sort_consumos_detalle,
+                    ),
+                    cabecera_ordenable(
+                        "Bruto",
+                        "bruto",
+                        CicloDetalleState.consumos_detalle_sort_col,
+                        CicloDetalleState.consumos_detalle_sort_dir,
+                        CicloDetalleState.set_sort_consumos_detalle,
+                    ),
+                ),
+            ),
+            rx.table.body(
+                rx.foreach(
+                    CicloDetalleState.consumos_filas_pagina,
+                    lambda consumo: rx.table.row(
+                        rx.table.row_header_cell(consumo["nro_linea"]),
+                        rx.table.cell(consumo["plan"]),
+                        rx.table.cell(consumo["concepto"]),
+                        rx.table.cell(consumo["neto"]),
+                        rx.table.cell(consumo["impuestos"]),
+                        rx.table.cell(consumo["bruto"]),
+                    ),
+                ),
+            ),
+            width="100%",
+        ),
+        width="100%",
+        overflow_x="auto",
+    )
+
+
+def ciclo_detalle_vista_consumos() -> rx.Component:
+    """Combo Por línea / Por concepto de la pestaña Consumos."""
+    return rx.segmented_control.root(
+        rx.segmented_control.item(
+            "Por línea", value=CONSUMOS_SUBVISTA_POR_LINEA
+        ),
+        rx.segmented_control.item(
+            "Por concepto", value=CONSUMOS_SUBVISTA_POR_CONCEPTO
+        ),
+        value=CicloDetalleState.consumos_vista,
+        on_change=CicloDetalleState.set_vista_consumos,
+        size="2",
+    )
+
+
+def ciclo_detalle_tab_consumos() -> rx.Component:
+    """Pestaña Consumos: resumen por línea y detalle por concepto."""
+    return rx.vstack(
+        rx.hstack(
+            ciclo_detalle_vista_consumos(),
+            rx.spacer(),
+            ciclo_detalle_boton_actualizar(
+                CicloDetalleState.cargar_consumos,
+                CicloDetalleState.consumos_cargando,
+            ),
+            spacing="2",
+            width="100%",
+            align="center",
+            wrap="wrap",
+        ),
+        rx.cond(
+            CicloDetalleState.consumos_cargando,
+            rx.center(rx.spinner(size="3"), width="100%", padding="2em"),
+            rx.cond(
+                CicloDetalleState.consumos_filas_actuales.length() > 0,
+                rx.vstack(
+                    rx.cond(
+                        CicloDetalleState.consumos_vista
+                        == CONSUMOS_SUBVISTA_POR_CONCEPTO,
+                        ciclo_detalle_tabla_consumos_detalle(),
+                        ciclo_detalle_tabla_consumos_resumen(),
+                    ),
+                    paginacion_detalle(
+                        CicloDetalleState.consumos_pagina,
+                        CicloDetalleState.consumos_total_paginas,
+                        CicloDetalleState.consumos_pagina_anterior,
+                        CicloDetalleState.consumos_pagina_siguiente,
+                    ),
+                    spacing="3",
+                    width="100%",
+                ),
+                ciclo_detalle_sin_datos("Este ciclo no tiene consumos cargados."),
+            ),
+        ),
+        spacing="4",
+        width="100%",
+    )
+
+
+# --- Pestaña "Equipos y cuotas" ----------------------------------------------
+
+
+def ciclo_detalle_tabla_cuotas() -> rx.Component:
+    """Cuotas de los equipos del ciclo."""
+    return rx.box(
+        rx.table.root(
+            rx.table.header(
+                rx.table.row(
+                    cabecera_ordenable(
+                        "Cuota",
+                        "nro_cuota",
+                        CicloDetalleState.cuotas_sort_col,
+                        CicloDetalleState.cuotas_sort_dir,
+                        CicloDetalleState.set_sort_cuotas,
+                    ),
+                    cabecera_ordenable(
+                        "Ciclo",
+                        "ciclo",
+                        CicloDetalleState.cuotas_sort_col,
+                        CicloDetalleState.cuotas_sort_dir,
+                        CicloDetalleState.set_sort_cuotas,
+                    ),
+                    cabecera_ordenable(
+                        "Equipo",
+                        "descripcion",
+                        CicloDetalleState.cuotas_sort_col,
+                        CicloDetalleState.cuotas_sort_dir,
+                        CicloDetalleState.set_sort_cuotas,
+                    ),
+                    cabecera_ordenable(
+                        "Línea",
+                        "nro_linea",
+                        CicloDetalleState.cuotas_sort_col,
+                        CicloDetalleState.cuotas_sort_dir,
+                        CicloDetalleState.set_sort_cuotas,
+                    ),
+                    cabecera_ordenable(
+                        "Condición",
+                        "condicion",
+                        CicloDetalleState.cuotas_sort_col,
+                        CicloDetalleState.cuotas_sort_dir,
+                        CicloDetalleState.set_sort_cuotas,
+                    ),
+                    cabecera_ordenable(
+                        "Bruto",
+                        "bruto",
+                        CicloDetalleState.cuotas_sort_col,
+                        CicloDetalleState.cuotas_sort_dir,
+                        CicloDetalleState.set_sort_cuotas,
+                    ),
+                ),
+            ),
+            rx.table.body(
+                rx.foreach(
+                    CicloDetalleState.cuotas_filas_pagina,
+                    lambda cuota: rx.table.row(
+                        rx.table.row_header_cell(cuota["nro_cuota"]),
+                        rx.table.cell(cuota["ciclo"]),
+                        rx.table.cell(cuota["equipo"]),
+                        rx.table.cell(cuota["nro_linea"]),
+                        rx.table.cell(cuota["condicion"]),
+                        rx.table.cell(cuota["bruto"]),
+                    ),
+                ),
+            ),
+            width="100%",
+        ),
+        width="100%",
+        overflow_x="auto",
+    )
+
+
+def ciclo_detalle_tab_cuotas() -> rx.Component:
+    """Pestaña Equipos y cuotas: cuotas de equipos del ciclo."""
+    return rx.vstack(
+        rx.hstack(
+            rx.text("Cuotas de equipos", size="2", weight="medium"),
+            rx.spacer(),
+            ciclo_detalle_boton_actualizar(
+                CicloDetalleState.cargar_cuotas,
+                CicloDetalleState.cuotas_cargando,
+            ),
+            spacing="2",
+            width="100%",
+            align="center",
+        ),
+        rx.cond(
+            CicloDetalleState.cuotas_cargando,
+            rx.center(rx.spinner(size="3"), width="100%", padding="2em"),
+            rx.cond(
+                CicloDetalleState.cuotas_filas.length() > 0,
+                rx.vstack(
+                    ciclo_detalle_tabla_cuotas(),
+                    paginacion_detalle(
+                        CicloDetalleState.cuotas_pagina,
+                        CicloDetalleState.cuotas_total_paginas,
+                        CicloDetalleState.cuotas_pagina_anterior,
+                        CicloDetalleState.cuotas_pagina_siguiente,
+                    ),
+                    spacing="3",
+                    width="100%",
+                ),
+                ciclo_detalle_sin_datos(
+                    "Este ciclo no tiene cuotas de equipos."
+                ),
+            ),
+        ),
+        spacing="4",
         width="100%",
     )
 
@@ -430,17 +1011,11 @@ def ciclo_detalle_tabs() -> rx.Component:
         ),
         rx.tabs.content(ciclo_detalle_tab_resumen(), value=TAB_RESUMEN),
         rx.tabs.content(ciclo_detalle_tab_cierre(), value=TAB_CIERRE),
+        rx.tabs.content(ciclo_detalle_tab_consumos(), value=TAB_CONSUMOS),
+        rx.tabs.content(ciclo_detalle_tab_cuotas(), value=TAB_CUOTAS),
+        rx.tabs.content(ciclo_detalle_tab_archivos(), value=TAB_ARCHIVOS),
         rx.tabs.content(
-            ciclo_detalle_tab_placeholder("Consumos"), value=TAB_CONSUMOS
-        ),
-        rx.tabs.content(
-            ciclo_detalle_tab_placeholder("Equipos y cuotas"), value=TAB_CUOTAS
-        ),
-        rx.tabs.content(
-            ciclo_detalle_tab_placeholder("Archivos"), value=TAB_ARCHIVOS
-        ),
-        rx.tabs.content(
-            ciclo_detalle_tab_placeholder("Exportación"), value=TAB_EXPORTACION
+            ciclo_detalle_tab_exportacion(), value=TAB_EXPORTACION
         ),
         default_value=TAB_RESUMEN,
         width="100%",

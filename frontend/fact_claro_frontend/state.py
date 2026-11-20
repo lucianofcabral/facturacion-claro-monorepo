@@ -70,6 +70,21 @@ def _formatear_celda(valor) -> str:
     return str(valor)
 
 
+def _formatear_tamanio(valor) -> str:
+    """Formatea un tamaño en bytes como ``512 B``, ``1,5 KB`` o ``2,3 MB``."""
+    try:
+        tamanio = float(valor or 0)
+    except (TypeError, ValueError):
+        return "—"
+    if tamanio < 1024:
+        return f"{tamanio:.0f} B"
+    for unidad in ("KB", "MB", "GB"):
+        tamanio /= 1024
+        if tamanio < 1024:
+            return f"{tamanio:.1f} {unidad}".replace(".", ",")
+    return f"{tamanio:.1f} TB".replace(".", ",")
+
+
 TOKEN_STORAGE_KEY = "fact_claro_token"
 
 # Valor centinela para la opción "—" del select de tipo de concepto. Radix no
@@ -111,6 +126,20 @@ CONDICION_OPCIONES = [
     "Concejo",
     "Empleados Solo Excedentes",
     "Otros",
+]
+
+# MIME del Excel que devuelve ``GET /ciclos/{id}/exportar/{tipo}``.
+XLSX_MIME = "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
+
+# Planillas exportables del cierre: ``tipo`` es el segmento de la URL y
+# ``label`` la etiqueta legible del botón.
+EXPORTACION_TIPOS = [
+    {"tipo": "general", "label": "General"},
+    {"tipo": "cobranza", "label": "Cobranza"},
+    {"tipo": "concejo", "label": "Concejo"},
+    {"tipo": "empleados", "label": "Empleados"},
+    {"tipo": "segurometal", "label": "Segurometal"},
+    {"tipo": "productores_otros", "label": "Productores y otros"},
 ]
 
 
@@ -2450,6 +2479,44 @@ class CicloDetalleState(rx.State):
     cerrando: bool = False
     descargando_asiento: bool = False
 
+    # Archivos del ciclo (pestaña "Archivos"): metadatos, sin el contenido.
+    documentos: list[dict] = []
+    documentos_cargando: bool = False
+    documentos_pagina: int = 1
+    documentos_por_pagina: int = 10
+    documentos_sort_col: str = ""
+    documentos_sort_dir: str = "asc"
+    subiendo: bool = False
+    subiendo_archivo: str = ""
+    descripcion_documento: str = ""
+    descargando_documento: str = ""
+
+    # Exportación Excel por condición (pestaña "Exportación"): ``exportando``
+    # guarda el tipo en curso para mostrar el spinner en ese botón.
+    exportando: str = ""
+
+    # Consumos del ciclo (pestaña "Consumos"): dos vistas conmutables (por
+    # línea y por concepto), cada una con su propio orden y paginación
+    # client-side. Ambas listas se cargan juntas.
+    consumos_resumen: list[dict] = []
+    consumos_detalle: list[dict] = []
+    consumos_cargando: bool = False
+    consumos_vista: str = CONSUMOS_SUBVISTA_POR_LINEA
+    consumos_pagina: int = 1
+    consumos_por_pagina: int = 10
+    consumos_resumen_sort_col: str = ""
+    consumos_resumen_sort_dir: str = "asc"
+    consumos_detalle_sort_col: str = ""
+    consumos_detalle_sort_dir: str = "asc"
+
+    # Cuotas de equipos del ciclo (pestaña "Equipos y cuotas").
+    cuotas: list[dict] = []
+    cuotas_cargando: bool = False
+    cuotas_pagina: int = 1
+    cuotas_por_pagina: int = 10
+    cuotas_sort_col: str = ""
+    cuotas_sort_dir: str = "asc"
+
     # Orden por columna: la clave es el nombre de la columna clickeada.
     sort_col: str = ""
     sort_dir: str = "asc"
@@ -2508,6 +2575,156 @@ class CicloDetalleState(rx.State):
             return "No hay cierre"
         return "Vigente" if self.cierre_estado.get("vigente") else "No vigente"
 
+    # --- Archivos -----------------------------------------------------------
+
+    @rx.var
+    def documentos_ordenados(self) -> list[dict]:
+        """Documentos ordenados por la columna activa (antes de formatear)."""
+        return ordenar_filas(
+            self.documentos, self.documentos_sort_col, self.documentos_sort_dir
+        )
+
+    @rx.var
+    def documentos_filas(self) -> list[dict]:
+        """Filas de la tabla de archivos: tamaño y fecha ya formateados."""
+        return [
+            {
+                "document_hash": str(documento.get("document_hash") or ""),
+                "nombre": str(documento.get("nombre") or "—"),
+                "tipo": str(documento.get("tipo") or "—"),
+                "tamanio": _formatear_tamanio(documento.get("tamanio")),
+                "descripcion": str(documento.get("descripcion") or "—"),
+                "creado": _formatear_fecha(documento.get("creado")),
+                "mime": str(documento.get("mime") or "application/octet-stream"),
+            }
+            for documento in self.documentos_ordenados
+        ]
+
+    @rx.var
+    def documentos_total_paginas(self) -> int:
+        if self.documentos_por_pagina <= 0:
+            return 1
+        return max(1, -(-len(self.documentos_filas) // self.documentos_por_pagina))
+
+    @rx.var
+    def documentos_filas_pagina(self) -> list[dict]:
+        """Slice de la página actual sobre los archivos ordenados."""
+        inicio = (self.documentos_pagina - 1) * self.documentos_por_pagina
+        return self.documentos_filas[inicio : inicio + self.documentos_por_pagina]
+
+    # --- Exportación --------------------------------------------------------
+
+    @rx.var
+    def exportacion_opciones(self) -> list[dict]:
+        """Botones de exportación: tipo de planilla + etiqueta legible."""
+        return EXPORTACION_TIPOS
+
+    # --- Consumos -----------------------------------------------------------
+
+    @rx.var
+    def consumos_resumen_filas(self) -> list[dict]:
+        """Consumos por línea ordenados, con los montos ya formateados."""
+        ordenadas = ordenar_filas(
+            self.consumos_resumen,
+            self.consumos_resumen_sort_col,
+            self.consumos_resumen_sort_dir,
+        )
+        return [
+            {
+                "nro_linea": str(consumo.get("nro_linea") or "—"),
+                "condicion": str(consumo.get("condicion") or "—"),
+                "propietario": str(consumo.get("propietario") or "—"),
+                "usuario": str(consumo.get("usuario") or "—"),
+                "neto": _formatear_monto(consumo.get("neto")),
+                "impuestos": _formatear_monto(consumo.get("impuestos")),
+                "bruto": _formatear_monto(consumo.get("bruto")),
+            }
+            for consumo in ordenadas
+        ]
+
+    @rx.var
+    def consumos_detalle_filas(self) -> list[dict]:
+        """Consumos por concepto ordenados, con los montos ya formateados."""
+        ordenadas = ordenar_filas(
+            self.consumos_detalle,
+            self.consumos_detalle_sort_col,
+            self.consumos_detalle_sort_dir,
+        )
+        return [
+            {
+                "nro_linea": str(consumo.get("nro_linea") or "—"),
+                "plan": str(consumo.get("plan") or consumo.get("id_plan") or "—"),
+                "concepto": str(
+                    consumo.get("concepto") or consumo.get("id_concepto") or "—"
+                ),
+                "neto": _formatear_monto(consumo.get("neto")),
+                "impuestos": _formatear_monto(consumo.get("impuestos")),
+                "bruto": _formatear_monto(consumo.get("bruto")),
+            }
+            for consumo in ordenadas
+        ]
+
+    @rx.var
+    def consumos_filas_actuales(self) -> list[dict]:
+        """Filas formateadas de la vista de consumos activa (sin paginar)."""
+        if self.consumos_vista == CONSUMOS_SUBVISTA_POR_CONCEPTO:
+            return self.consumos_detalle_filas
+        return self.consumos_resumen_filas
+
+    @rx.var
+    def consumos_total_paginas(self) -> int:
+        if self.consumos_por_pagina <= 0:
+            return 1
+        return max(1, -(-len(self.consumos_filas_actuales) // self.consumos_por_pagina))
+
+    @rx.var
+    def consumos_filas_pagina(self) -> list[dict]:
+        """Slice de la página actual sobre las filas de la vista activa."""
+        inicio = (self.consumos_pagina - 1) * self.consumos_por_pagina
+        return self.consumos_filas_actuales[inicio : inicio + self.consumos_por_pagina]
+
+    # --- Cuotas de equipos --------------------------------------------------
+
+    @rx.var
+    def cuotas_ordenadas(self) -> list[dict]:
+        """Cuotas RAW ordenadas por la columna activa (antes de formatear).
+
+        La columna "Cuota" se ordena por ``nro_cuota`` (numérico), no por el
+        rótulo formateado ``N de TOTAL``.
+        """
+        return ordenar_filas(self.cuotas, self.cuotas_sort_col, self.cuotas_sort_dir)
+
+    @rx.var
+    def cuotas_filas(self) -> list[dict]:
+        """Filas de cuotas del ciclo con el rótulo ``nro_cuota de cant_cuotas``."""
+        return [
+            {
+                "nro_cuota": (
+                    f"{cuota.get('nro_cuota')} de {cuota.get('cant_cuotas')}"
+                    if cuota.get("cant_cuotas")
+                    else str(cuota.get("nro_cuota") or "—")
+                ),
+                "ciclo": str(cuota.get("ciclo") or "—"),
+                "equipo": str(cuota.get("descripcion") or "—"),
+                "nro_linea": str(cuota.get("nro_linea") or "—"),
+                "condicion": str(cuota.get("condicion") or "—"),
+                "bruto": _formatear_monto(cuota.get("bruto")),
+            }
+            for cuota in self.cuotas_ordenadas
+        ]
+
+    @rx.var
+    def cuotas_total_paginas(self) -> int:
+        if self.cuotas_por_pagina <= 0:
+            return 1
+        return max(1, -(-len(self.cuotas_filas) // self.cuotas_por_pagina))
+
+    @rx.var
+    def cuotas_filas_pagina(self) -> list[dict]:
+        """Slice de la página actual sobre las cuotas ordenadas."""
+        inicio = (self.cuotas_pagina - 1) * self.cuotas_por_pagina
+        return self.cuotas_filas[inicio : inicio + self.cuotas_por_pagina]
+
     def _reset(self):
         """Helper (no event): limpia el detalle antes de cargar otro ciclo."""
         self.id_ciclo = 0
@@ -2523,6 +2740,27 @@ class CicloDetalleState(rx.State):
         self.cierre_estado = None
         self.cerrando = False
         self.descargando_asiento = False
+        self.documentos = []
+        self.documentos_pagina = 1
+        self.documentos_sort_col = ""
+        self.documentos_sort_dir = "asc"
+        self.subiendo = False
+        self.subiendo_archivo = ""
+        self.descripcion_documento = ""
+        self.descargando_documento = ""
+        self.exportando = ""
+        self.consumos_resumen = []
+        self.consumos_detalle = []
+        self.consumos_vista = CONSUMOS_SUBVISTA_POR_LINEA
+        self.consumos_pagina = 1
+        self.consumos_resumen_sort_col = ""
+        self.consumos_resumen_sort_dir = "asc"
+        self.consumos_detalle_sort_col = ""
+        self.consumos_detalle_sort_dir = "asc"
+        self.cuotas = []
+        self.cuotas_pagina = 1
+        self.cuotas_sort_col = ""
+        self.cuotas_sort_dir = "asc"
 
     async def _cargar_cierre(self, token: str):
         """Helper (no event): trae el cierre vigente del ciclo (puede ser None)."""
@@ -2593,7 +2831,12 @@ class CicloDetalleState(rx.State):
 
     @rx.event
     async def load(self, ciclo_id: str = ""):
-        """Carga el ciclo pedido (URL o argumento) y sus cobranzas."""
+        """Carga el ciclo pedido (URL o argumento) y los datos de sus pestañas.
+
+        Primero el encabezado, las cobranzas y el cierre (pestaña Resumen);
+        después los archivos, los consumos y las cuotas, cada uno con su propio
+        spinner porque tienen su propia pestaña.
+        """
         auth = await self.get_state(AuthState)
         if not auth.token:
             # Sin sesión no se llama a la API (check_auth ya redirige al login).
@@ -2617,6 +2860,18 @@ class CicloDetalleState(rx.State):
         await self._cargar_cobranzas(auth.token)
         await self._cargar_cierre(auth.token)
         self.cargando = False
+        self.documentos_cargando = True
+        self.consumos_cargando = True
+        self.cuotas_cargando = True
+        yield
+        # El resto de las pestañas tiene su propio spinner: se cargan después
+        # de liberar el de la pestaña Resumen (la que se muestra por defecto).
+        await self._cargar_documentos(auth.token)
+        await self._cargar_consumos(auth.token)
+        await self._cargar_cuotas(auth.token)
+        self.documentos_cargando = False
+        self.consumos_cargando = False
+        self.cuotas_cargando = False
 
     @rx.event
     async def toggle_cobranza(self, cod_cobranza: str, value: bool):
@@ -2659,6 +2914,7 @@ class CicloDetalleState(rx.State):
             self.descargando = False
             return
         self.descargando = False
+        await self._cargar_documentos(auth.token)
         nombre = f"factura_{self.periodo or self.id_ciclo}.pdf"
         yield rx.download(data=pdf, filename=nombre, mime_type="application/pdf")
 
@@ -2702,6 +2958,9 @@ class CicloDetalleState(rx.State):
         await self._resolver_encabezado(auth.token)
         await self._cargar_cobranzas(auth.token)
         await self._recargar_resumen(auth.token)
+        # El cierre genera la factura y el asiento: se persisten como
+        # documentos del ciclo y la pestaña "Archivos" debe mostrarlos.
+        await self._cargar_documentos(auth.token)
 
     @rx.event
     async def descargar_asiento(self):
@@ -2727,8 +2986,334 @@ class CicloDetalleState(rx.State):
             self.descargando_asiento = False
             return
         self.descargando_asiento = False
+        await self._cargar_documentos(auth.token)
         nombre = f"asiento_{self.periodo or self.id_ciclo}.pdf"
         yield rx.download(data=pdf, filename=nombre, mime_type="application/pdf")
+
+    # --- Archivos -----------------------------------------------------------
+
+    async def _cargar_documentos(self, token: str):
+        """Helper (no event): trae los metadatos de los documentos del ciclo."""
+        if not self.id_ciclo:
+            self.documentos = []
+            return
+        try:
+            self.documentos = await api.list_documentos(token, self.id_ciclo)
+        except api.ApiError as exc:
+            self.documentos = []
+            self.error = exc.detail
+
+    @rx.event
+    async def cargar_documentos(self):
+        """Refresca la lista de archivos (``GET /ciclos/{id}/documentos``)."""
+        auth = await self.get_state(AuthState)
+        if not auth.token:
+            self.error = "Sesión no iniciada."
+            return
+        if not self.id_ciclo:
+            self.error = "No hay ciclo seleccionado."
+            return
+        self.documentos_cargando = True
+        self.error = ""
+        yield  # muestra el spinner antes de la llamada HTTP
+        try:
+            await self._cargar_documentos(auth.token)
+        finally:
+            self.documentos_cargando = False
+
+    @rx.event
+    def set_documentos_sort(self, columna: str):
+        """Ordena los archivos por ``columna``; repetir alterna asc/desc."""
+        if self.documentos_sort_col == columna:
+            self.documentos_sort_dir = (
+                "desc" if self.documentos_sort_dir == "asc" else "asc"
+            )
+        else:
+            self.documentos_sort_col = columna
+            self.documentos_sort_dir = "asc"
+        self.documentos_pagina = 1
+
+    @rx.event
+    def documentos_pagina_anterior(self):
+        """Va a la página anterior de la tabla de archivos."""
+        if self.documentos_pagina <= 1:
+            return
+        self.documentos_pagina -= 1
+
+    @rx.event
+    def documentos_pagina_siguiente(self):
+        """Va a la página siguiente de la tabla de archivos."""
+        if self.documentos_pagina >= self.documentos_total_paginas:
+            return
+        self.documentos_pagina += 1
+
+    @rx.event
+    async def handle_upload(self, files: list[rx.UploadFile]):
+        """Guarda el nombre del archivo elegido (drag & drop o selector)."""
+        archivo = files[0] if files else None
+        self.error = ""
+        self.subiendo_archivo = (archivo.name or "") if archivo is not None else ""
+
+    @rx.event
+    def set_descripcion_documento(self, value: str):
+        self.descripcion_documento = value
+
+    @rx.event
+    async def subir_documento(self, files: list[rx.UploadFile]):
+        """Sube el archivo elegido (``POST /ciclos/{id}/documentos``).
+
+        Los bytes viajan en el multipart que arma ``api.subir_documento``; al
+        terminar se refresca la tabla de archivos.
+        """
+        auth = await self.get_state(AuthState)
+        if not auth.token:
+            self.error = "Sesión no iniciada."
+            return
+        if not self.id_ciclo:
+            self.error = "No hay ciclo seleccionado."
+            return
+        archivo = files[0] if files else None
+        if archivo is None:
+            self.error = "Elegí un archivo para subir."
+            return
+        nombre = archivo.name or "documento"
+        self.subiendo = True
+        self.error = ""
+        yield  # spinner en el botón
+        try:
+            contenido = await archivo.read()
+        except Exception:  # archivo ilegible/borrado
+            self.error = "No se pudo leer el archivo."
+            self.subiendo = False
+            return
+        if not contenido:
+            self.error = "El archivo está vacío."
+            self.subiendo = False
+            return
+        try:
+            await api.subir_documento(
+                auth.token,
+                self.id_ciclo,
+                contenido,
+                nombre,
+                self.descripcion_documento.strip(),
+            )
+        except api.ApiError as exc:
+            self.error = exc.detail
+            self.subiendo = False
+            return
+        self.subiendo = False
+        self.subiendo_archivo = ""
+        self.descripcion_documento = ""
+        await self._cargar_documentos(auth.token)
+
+    @rx.event
+    async def descargar_documento(self, documento: dict):
+        """Baja un documento (``GET .../documentos/{hash}``) al navegador.
+
+        Mismo mecanismo que ``descargar_factura``: ``rx.download`` arma un data
+        URI base64, sin escribir archivos en el servidor.
+        """
+        auth = await self.get_state(AuthState)
+        if not auth.token:
+            self.error = "Sesión no iniciada."
+            return
+        if not self.id_ciclo:
+            self.error = "No hay ciclo seleccionado."
+            return
+        document_hash = str(documento.get("document_hash") or "")
+        if not document_hash:
+            self.error = "No hay documento seleccionado."
+            return
+        self.descargando_documento = document_hash
+        self.error = ""
+        yield  # spinner en la fila
+        try:
+            contenido = await api.descargar_documento(
+                auth.token, self.id_ciclo, document_hash
+            )
+        except api.ApiError as exc:
+            self.error = exc.detail
+            self.descargando_documento = ""
+            return
+        self.descargando_documento = ""
+        nombre = str(documento.get("nombre") or "documento")
+        mime = str(documento.get("mime") or "application/octet-stream")
+        yield rx.download(data=contenido, filename=nombre, mime_type=mime)
+
+    # --- Exportación --------------------------------------------------------
+
+    @rx.event
+    async def exportar(self, tipo: str):
+        """Genera el Excel de la planilla ``tipo`` y lo baja al navegador."""
+        auth = await self.get_state(AuthState)
+        if not auth.token:
+            self.error = "Sesión no iniciada."
+            return
+        if not self.id_ciclo:
+            self.error = "No hay ciclo seleccionado."
+            return
+        if tipo not in {opcion["tipo"] for opcion in EXPORTACION_TIPOS}:
+            self.error = f"Tipo de exportación desconocido: {tipo}."
+            return
+        self.exportando = tipo
+        self.error = ""
+        yield  # spinner en el botón
+        try:
+            excel = await api.exportar_excel(auth.token, self.id_ciclo, tipo)
+        except api.ApiError as exc:
+            self.error = exc.detail
+            self.exportando = ""
+            return
+        self.exportando = ""
+        nombre = f"{tipo}_{self.periodo or self.id_ciclo}.xlsx"
+        yield rx.download(data=excel, filename=nombre, mime_type=XLSX_MIME)
+
+    # --- Consumos -----------------------------------------------------------
+
+    async def _cargar_consumos(self, token: str):
+        """Helper (no event): trae las dos tablas de consumos del ciclo."""
+        if not self.id_ciclo:
+            self.consumos_resumen = []
+            self.consumos_detalle = []
+            return
+        try:
+            self.consumos_resumen = await api.list_ciclo_consumos_resumen(
+                token, self.id_ciclo
+            )
+        except api.ApiError as exc:
+            self.consumos_resumen = []
+            self.error = exc.detail
+        try:
+            self.consumos_detalle = await api.list_ciclo_consumos_detalle(
+                token, self.id_ciclo
+            )
+        except api.ApiError as exc:
+            self.consumos_detalle = []
+            self.error = exc.detail
+
+    @rx.event
+    async def cargar_consumos(self):
+        """Refresca el resumen por línea y el detalle por concepto."""
+        auth = await self.get_state(AuthState)
+        if not auth.token:
+            self.error = "Sesión no iniciada."
+            return
+        if not self.id_ciclo:
+            self.error = "No hay ciclo seleccionado."
+            return
+        self.consumos_cargando = True
+        self.error = ""
+        yield  # muestra el spinner antes de las llamadas HTTP
+        try:
+            await self._cargar_consumos(auth.token)
+        finally:
+            self.consumos_cargando = False
+
+    @rx.event
+    def set_sort_consumos_resumen(self, columna: str):
+        """Ordena la tabla por línea; repetir la misma columna alterna asc/desc."""
+        if self.consumos_resumen_sort_col == columna:
+            self.consumos_resumen_sort_dir = (
+                "desc" if self.consumos_resumen_sort_dir == "asc" else "asc"
+            )
+        else:
+            self.consumos_resumen_sort_col = columna
+            self.consumos_resumen_sort_dir = "asc"
+        self.consumos_pagina = 1
+
+    @rx.event
+    def set_sort_consumos_detalle(self, columna: str):
+        """Ordena la tabla por concepto; repetir la misma columna alterna asc/desc."""
+        if self.consumos_detalle_sort_col == columna:
+            self.consumos_detalle_sort_dir = (
+                "desc" if self.consumos_detalle_sort_dir == "asc" else "asc"
+            )
+        else:
+            self.consumos_detalle_sort_col = columna
+            self.consumos_detalle_sort_dir = "asc"
+        self.consumos_pagina = 1
+
+    @rx.event
+    def set_vista_consumos(self, value: str | list[str]):
+        """Cambia la vista de consumos (por línea / por concepto).
+
+        El ``on_change`` de ``rx.segmented_control`` puede entregar un valor
+        suelto (``type="single"``) o una lista (``type="multiple"``).
+        """
+        if isinstance(value, list):
+            value = value[0] if value else CONSUMOS_SUBVISTA_POR_LINEA
+        self.consumos_vista = value or CONSUMOS_SUBVISTA_POR_LINEA
+        self.consumos_pagina = 1
+
+    @rx.event
+    def consumos_pagina_anterior(self):
+        """Va a la página anterior de la tabla de consumos."""
+        if self.consumos_pagina <= 1:
+            return
+        self.consumos_pagina -= 1
+
+    @rx.event
+    def consumos_pagina_siguiente(self):
+        """Va a la página siguiente de la tabla de consumos."""
+        if self.consumos_pagina >= self.consumos_total_paginas:
+            return
+        self.consumos_pagina += 1
+
+    # --- Cuotas de equipos --------------------------------------------------
+
+    async def _cargar_cuotas(self, token: str):
+        """Helper (no event): trae las cuotas de equipos del ciclo."""
+        if not self.id_ciclo:
+            self.cuotas = []
+            return
+        try:
+            self.cuotas = await api.list_ciclo_cuotas(token, self.id_ciclo)
+        except api.ApiError as exc:
+            self.cuotas = []
+            self.error = exc.detail
+
+    @rx.event
+    async def cargar_cuotas(self):
+        """Refresca las cuotas de equipos (``GET /ciclos/{id}/cuotas``)."""
+        auth = await self.get_state(AuthState)
+        if not auth.token:
+            self.error = "Sesión no iniciada."
+            return
+        if not self.id_ciclo:
+            self.error = "No hay ciclo seleccionado."
+            return
+        self.cuotas_cargando = True
+        self.error = ""
+        yield  # muestra el spinner antes de la llamada HTTP
+        try:
+            await self._cargar_cuotas(auth.token)
+        finally:
+            self.cuotas_cargando = False
+
+    @rx.event
+    def set_sort_cuotas(self, columna: str):
+        """Ordena las cuotas por ``columna``; repetir alterna asc/desc."""
+        if self.cuotas_sort_col == columna:
+            self.cuotas_sort_dir = "desc" if self.cuotas_sort_dir == "asc" else "asc"
+        else:
+            self.cuotas_sort_col = columna
+            self.cuotas_sort_dir = "asc"
+        self.cuotas_pagina = 1
+
+    @rx.event
+    def cuotas_pagina_anterior(self):
+        """Va a la página anterior de la tabla de cuotas."""
+        if self.cuotas_pagina <= 1:
+            return
+        self.cuotas_pagina -= 1
+
+    @rx.event
+    def cuotas_pagina_siguiente(self):
+        """Va a la página siguiente de la tabla de cuotas."""
+        if self.cuotas_pagina >= self.cuotas_total_paginas:
+            return
+        self.cuotas_pagina += 1
 
 
 class ImportarState(AuthState):
