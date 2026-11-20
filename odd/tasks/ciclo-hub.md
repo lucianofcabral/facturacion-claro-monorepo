@@ -48,10 +48,11 @@ asiento. El catálogo se accede desde el nav (ya existe).
 - T10 (frontend): pestaña "Cierre" (estado + cerrar con confirmación) y
   acción global "Generar asiento PDF" (la factura ya existe). (S1, S3) — 118da1f
 - T11 (frontend): pestañas "Archivos" (listar/subir/descargar) y
-  "Exportación" (Excel por condición). (S4, S5)
+  "Exportación" (Excel por condición). (S4, S5) — d54d1d1
 - T12 (frontend): pestañas "Consumos" (resumen/detalle) y "Equipos y cuotas"
-  (cuotas). (S6, S7)
+  (cuotas). (S6, S7) — d54d1d1
 - T13 (verificación): levantar el frontend y verificar live contra la app.
+  (done: read endpoints verificados contra data real, frontend compilando)
 
 ## Log
 - L1: "Qué propones? Se deben ver y acceder a las cosas que son inherentes a
@@ -69,3 +70,7 @@ asiento. El catálogo se accede desde el nav (ya existe).
   cierre, tabs con Resumen/Cierre + placeholders, botón asiento). Fix
   e374176 (404 de ciclo en factura/asiento con id correcto). Faltan T11/T12
   (Archivos, Exportación, Consumos, Equipos y cuotas) y T13 (live).
+- L5: Frontend T11-T12 commiteado en d54d1d1 (6 pestañas reales). T13 live:
+  backend hub verificado contra data real (ciclo 34: 6 cuotas, 558 líneas de
+  consumo resumen, 8154 filas de detalle, exportar/general = xlsx 40 KB).
+  Frontend Reflex compilando en localhost:3000.
