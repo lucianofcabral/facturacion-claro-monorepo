@@ -2425,7 +2425,8 @@ class ResumenState(rx.State):
 
 
 class CicloDetalleState(rx.State):
-    """Detalle de un ciclo: encabezado, factura PDF y resumen por línea.
+    """Detalle de un ciclo como hub: encabezado, factura y asiento PDF,
+    resumen por línea y estado/cierre del ciclo.
 
     El ``ciclo_id`` de la URL llega como var de ruta (``self.ciclo_id``, str);
     se parsea a ``id_ciclo`` (int) para hablar con la API.
@@ -2442,6 +2443,12 @@ class CicloDetalleState(rx.State):
     cargando: bool = False
     error: str = ""
     descargando: bool = False
+
+    # Cierre del ciclo (pestaña "Cierre"): el cierre vigente llega como
+    # ``None`` cuando el ciclo todavía no fue cerrado.
+    cierre_estado: dict | None = None
+    cerrando: bool = False
+    descargando_asiento: bool = False
 
     # Orden por columna: la clave es el nombre de la columna clickeada.
     sort_col: str = ""
@@ -2482,6 +2489,25 @@ class CicloDetalleState(rx.State):
             self.sort_col = columna
             self.sort_dir = "asc"
 
+    @rx.var
+    def hay_cierre(self) -> bool:
+        """True si el ciclo tiene un cierre vigente."""
+        return bool(self.cierre_estado)
+
+    @rx.var
+    def cierre_fecha(self) -> str:
+        """Fecha del cierre vigente (``—`` si el ciclo no tiene cierre)."""
+        if not self.cierre_estado:
+            return "—"
+        return _formatear_fecha(self.cierre_estado.get("fecha_cierre"))
+
+    @rx.var
+    def cierre_estado_texto(self) -> str:
+        """Estado legible del cierre del ciclo."""
+        if not self.cierre_estado:
+            return "No hay cierre"
+        return "Vigente" if self.cierre_estado.get("vigente") else "No vigente"
+
     def _reset(self):
         """Helper (no event): limpia el detalle antes de cargar otro ciclo."""
         self.id_ciclo = 0
@@ -2494,6 +2520,20 @@ class CicloDetalleState(rx.State):
         self.filas = []
         self.error = ""
         self.descargando = False
+        self.cierre_estado = None
+        self.cerrando = False
+        self.descargando_asiento = False
+
+    async def _cargar_cierre(self, token: str):
+        """Helper (no event): trae el cierre vigente del ciclo (puede ser None)."""
+        if not self.id_ciclo:
+            self.cierre_estado = None
+            return
+        try:
+            self.cierre_estado = await api.get_cierre(token, self.id_ciclo)
+        except api.ApiError as exc:
+            self.cierre_estado = None
+            self.error = exc.detail
 
     async def _cargar_cobranzas(self, token: str):
         """Helper (no event): trae las cobranzas del snapshot del ciclo."""
@@ -2575,6 +2615,7 @@ class CicloDetalleState(rx.State):
         if not self.periodo:
             self.periodo = str(id_ciclo)
         await self._cargar_cobranzas(auth.token)
+        await self._cargar_cierre(auth.token)
         self.cargando = False
 
     @rx.event
@@ -2619,6 +2660,74 @@ class CicloDetalleState(rx.State):
             return
         self.descargando = False
         nombre = f"factura_{self.periodo or self.id_ciclo}.pdf"
+        yield rx.download(data=pdf, filename=nombre, mime_type="application/pdf")
+
+    @rx.event
+    async def cargar_cierre(self):
+        """Refresca el estado del cierre (``GET /ciclos/{id}/cierre``)."""
+        auth = await self.get_state(AuthState)
+        if not auth.token:
+            self.error = "Sesión no iniciada."
+            return
+        if not self.id_ciclo:
+            self.error = "No hay ciclo seleccionado."
+            return
+        self.error = ""
+        await self._cargar_cierre(auth.token)
+
+    @rx.event
+    async def cerrar_ciclo(self):
+        """Cierra el ciclo (``POST /ciclos/{id}/cierre``) y refresca el hub.
+
+        El cierre guarda el snapshot de las planillas y genera la factura y el
+        asiento, así que después se recargan encabezado, cobranzas y resumen.
+        """
+        auth = await self.get_state(AuthState)
+        if not auth.token:
+            self.error = "Sesión no iniciada."
+            return
+        if not self.id_ciclo:
+            self.error = "No hay ciclo seleccionado."
+            return
+        self.cerrando = True
+        self.error = ""
+        yield  # spinner en el botón
+        try:
+            self.cierre_estado = await api.post_cierre(auth.token, self.id_ciclo)
+        except api.ApiError as exc:
+            self.error = exc.detail
+            self.cerrando = False
+            return
+        self.cerrando = False
+        await self._resolver_encabezado(auth.token)
+        await self._cargar_cobranzas(auth.token)
+        await self._recargar_resumen(auth.token)
+
+    @rx.event
+    async def descargar_asiento(self):
+        """Genera el asiento contable (PDF) y dispara la descarga.
+
+        Mismo mecanismo que ``descargar_factura``: ``rx.download`` arma un data
+        URI base64, sin escribir archivos en el servidor.
+        """
+        auth = await self.get_state(AuthState)
+        if not auth.token:
+            self.error = "Sesión no iniciada."
+            return
+        if not self.id_ciclo:
+            self.error = "No hay ciclo seleccionado."
+            return
+        self.descargando_asiento = True
+        self.error = ""
+        yield  # spinner en el botón
+        try:
+            pdf = await api.post_asiento(auth.token, self.id_ciclo)
+        except api.ApiError as exc:
+            self.error = exc.detail
+            self.descargando_asiento = False
+            return
+        self.descargando_asiento = False
+        nombre = f"asiento_{self.periodo or self.id_ciclo}.pdf"
         yield rx.download(data=pdf, filename=nombre, mime_type="application/pdf")
 
 

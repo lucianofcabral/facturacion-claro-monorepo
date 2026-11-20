@@ -527,6 +527,194 @@ async def importar_ciclo(
     return response.json()
 
 
+# --- Hub de un ciclo: cierre, asiento, documentos, exportación, cuotas y
+# --- consumos (todo bajo /ciclos/{id}/...).
+
+
+async def get_cierre(token: str, ciclo_id: int) -> dict[str, Any] | None:
+    """Llama a ``GET /ciclos/{id}/cierre`` y devuelve el cierre vigente.
+
+    La respuesta es ``null`` (``None``) cuando el ciclo todavía no tiene
+    ningún cierre vigente.
+    """
+    try:
+        async with _new_client() as client:
+            response = await client.get(
+                f"/ciclos/{ciclo_id}/cierre",
+                headers=auth_headers(token),
+            )
+    except httpx.HTTPError as exc:
+        raise ApiError("No se pudo conectar con la API.") from exc
+    if response.status_code != httpx.codes.OK:
+        raise ApiError(_error_detail(response), response.status_code)
+    return response.json()
+
+
+async def post_cierre(token: str, ciclo_id: int) -> dict[str, Any]:
+    """Llama a ``POST /ciclos/{id}/cierre`` y devuelve el cierre creado (201).
+
+    Cerrar el ciclo persiste el snapshot de las planillas y genera la factura
+    y el asiento; el 404 trae el detalle del backend si el ciclo no existe.
+    """
+    try:
+        async with _new_client() as client:
+            response = await client.post(
+                f"/ciclos/{ciclo_id}/cierre",
+                headers=auth_headers(token),
+            )
+    except httpx.HTTPError as exc:
+        raise ApiError("No se pudo conectar con la API.") from exc
+    if response.status_code != httpx.codes.CREATED:
+        raise ApiError(_error_detail(response), response.status_code)
+    return response.json()
+
+
+async def post_asiento(token: str, ciclo_id: int) -> bytes:
+    """Llama a ``POST /ciclos/{id}/asiento`` y devuelve los bytes del PDF.
+
+    La respuesta es binaria (``application/pdf``), no JSON; los errores sí
+    vienen como ``{"detail": ...}``.
+    """
+    try:
+        async with _new_client() as client:
+            response = await client.post(
+                f"/ciclos/{ciclo_id}/asiento",
+                headers=auth_headers(token),
+            )
+    except httpx.HTTPError as exc:
+        raise ApiError("No se pudo conectar con la API.") from exc
+    if response.status_code != httpx.codes.OK:
+        raise ApiError(_error_detail(response), response.status_code)
+    return response.content
+
+
+async def list_documentos(token: str, ciclo_id: int) -> list[dict[str, Any]]:
+    """Llama a ``GET /ciclos/{id}/documentos`` (metadatos, sin contenido)."""
+    try:
+        async with _new_client() as client:
+            response = await client.get(
+                f"/ciclos/{ciclo_id}/documentos",
+                headers=auth_headers(token),
+            )
+    except httpx.HTTPError as exc:
+        raise ApiError("No se pudo conectar con la API.") from exc
+    if response.status_code != httpx.codes.OK:
+        raise ApiError(_error_detail(response), response.status_code)
+    return response.json()
+
+
+async def subir_documento(
+    token: str,
+    ciclo_id: int,
+    file_bytes: bytes,
+    filename: str,
+    descripcion: str = "",
+) -> dict[str, Any]:
+    """Sube un documento al ciclo y devuelve sus metadatos (201).
+
+    Multipart: campo ``archivo`` + form ``descripcion``.
+    """
+    try:
+        async with _new_client() as client:
+            response = await client.post(
+                f"/ciclos/{ciclo_id}/documentos",
+                files={"archivo": (filename, file_bytes, "application/octet-stream")},
+                data={"descripcion": descripcion},
+                # Sólo el Bearer: httpx arma el Content-Type multipart (con su
+                # boundary) y un Content-Type explícito lo rompería.
+                headers={"Authorization": f"Bearer {token}"},
+            )
+    except httpx.HTTPError as exc:
+        raise ApiError("No se pudo conectar con la API.") from exc
+    if response.status_code != httpx.codes.CREATED:
+        raise ApiError(_error_detail(response), response.status_code)
+    return response.json()
+
+
+async def descargar_documento(
+    token: str, ciclo_id: int, document_hash: str
+) -> bytes:
+    """Baja el contenido de un documento del ciclo (``bytes``).
+
+    La respuesta es binaria; los errores sí vienen como ``{"detail": ...}``.
+    """
+    try:
+        async with _new_client() as client:
+            response = await client.get(
+                f"/ciclos/{ciclo_id}/documentos/{document_hash}",
+                headers=auth_headers(token),
+            )
+    except httpx.HTTPError as exc:
+        raise ApiError("No se pudo conectar con la API.") from exc
+    if response.status_code != httpx.codes.OK:
+        raise ApiError(_error_detail(response), response.status_code)
+    return response.content
+
+
+async def exportar_excel(token: str, ciclo_id: int, tipo: str) -> bytes:
+    """Genera el Excel de una planilla del ciclo (``tipo``) y devuelve bytes."""
+    try:
+        async with _new_client() as client:
+            response = await client.get(
+                f"/ciclos/{ciclo_id}/exportar/{tipo}",
+                headers=auth_headers(token),
+            )
+    except httpx.HTTPError as exc:
+        raise ApiError("No se pudo conectar con la API.") from exc
+    if response.status_code != httpx.codes.OK:
+        raise ApiError(_error_detail(response), response.status_code)
+    return response.content
+
+
+async def list_ciclo_cuotas(token: str, ciclo_id: int) -> list[dict[str, Any]]:
+    """Cuotas de equipos del ciclo (``GET /ciclos/{id}/cuotas``)."""
+    try:
+        async with _new_client() as client:
+            response = await client.get(
+                f"/ciclos/{ciclo_id}/cuotas",
+                headers=auth_headers(token),
+            )
+    except httpx.HTTPError as exc:
+        raise ApiError("No se pudo conectar con la API.") from exc
+    if response.status_code != httpx.codes.OK:
+        raise ApiError(_error_detail(response), response.status_code)
+    return response.json()
+
+
+async def list_ciclo_consumos_resumen(
+    token: str, ciclo_id: int
+) -> list[dict[str, Any]]:
+    """Consumos del ciclo consolidados por línea (tabla viva)."""
+    try:
+        async with _new_client() as client:
+            response = await client.get(
+                f"/ciclos/{ciclo_id}/consumos/resumen",
+                headers=auth_headers(token),
+            )
+    except httpx.HTTPError as exc:
+        raise ApiError("No se pudo conectar con la API.") from exc
+    if response.status_code != httpx.codes.OK:
+        raise ApiError(_error_detail(response), response.status_code)
+    return response.json()
+
+
+async def list_ciclo_consumos_detalle(
+    token: str, ciclo_id: int
+) -> list[dict[str, Any]]:
+    """Consumos del ciclo desglosados por línea, plan y concepto."""
+    try:
+        async with _new_client() as client:
+            response = await client.get(
+                f"/ciclos/{ciclo_id}/consumos/detalle",
+                headers=auth_headers(token),
+            )
+    except httpx.HTTPError as exc:
+        raise ApiError("No se pudo conectar con la API.") from exc
+    if response.status_code != httpx.codes.OK:
+        raise ApiError(_error_detail(response), response.status_code)
+    return response.json()
+
+
 async def list_usuarios(token: str) -> list[dict[str, Any]]:
     """Llama a ``GET /usuarios`` (solo admin) y devuelve la lista."""
     try:
