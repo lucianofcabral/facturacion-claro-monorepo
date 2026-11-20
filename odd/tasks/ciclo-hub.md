@@ -37,7 +37,21 @@ asiento. El catálogo se accede desde el nav (ya existe).
 - T6 (backend): consumos por ciclo — `GET /ciclos/{id}/consumos/resumen` y
   `GET /ciclos/{id}/consumos/detalle`. (S7) — 7642142
 - T7 (tests): tests de presentación/aplicación de los endpoints nuevos. — 6cec44b
-- T8+ (frontend, fase posterior): layout del hub con pestañas + migrar resumen.
+- T8 (frontend): métodos de API para los endpoints del hub en `api.py`:
+  `get_cierre`, `post_cierre`, `post_asiento`, `list_documentos`,
+  `subir_documento`, `descargar_documento`, `exportar_excel`,
+  `list_ciclo_cuotas`, `list_ciclo_consumos_resumen`,
+  `list_ciclo_consumos_detalle`. (S1, S3-S7) — 118da1f
+- T9 (frontend): estado del hub en `state.py` + layout con pestañas en
+  `ciclo_detalle_page` + migrar el resumen existente a la pestaña "Resumen".
+  (S8) — 118da1f
+- T10 (frontend): pestaña "Cierre" (estado + cerrar con confirmación) y
+  acción global "Generar asiento PDF" (la factura ya existe). (S1, S3) — 118da1f
+- T11 (frontend): pestañas "Archivos" (listar/subir/descargar) y
+  "Exportación" (Excel por condición). (S4, S5)
+- T12 (frontend): pestañas "Consumos" (resumen/detalle) y "Equipos y cuotas"
+  (cuotas). (S6, S7)
+- T13 (verificación): levantar el frontend y verificar live contra la app.
 
 ## Log
 - L1: "Qué propones? Se deben ver y acceder a las cosas que son inherentes a
@@ -51,3 +65,7 @@ asiento. El catálogo se accede desde el nav (ya existe).
   b5859f5 (validar ciclo en cierre y alinear nombre de planilla productores)
   + tests 6cec44b (64 tests: use cases + endpoints). Suite 366 passed. Falta
   el frontend del hub (T8+).
+- L4: Frontend T8-T10 commiteado en 118da1f (api.py +10 métodos, estado de
+  cierre, tabs con Resumen/Cierre + placeholders, botón asiento). Fix
+  e374176 (404 de ciclo en factura/asiento con id correcto). Faltan T11/T12
+  (Archivos, Exportación, Consumos, Equipos y cuotas) y T13 (live).
