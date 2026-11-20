@@ -231,6 +231,8 @@ class CerrarCicloUseCase:
 
     def execute(self, ciclo_id: int) -> CierreEntity:
         with self.uow as uow:
+            if uow.ciclos.get_x_id(ciclo_id) is None:
+                raise EntidadNoEncontradaError(f"No existe el ciclo {ciclo_id}")
             prev = uow.cierres.get_cierre_vigente(ciclo_id)
             if prev is not None:
                 uow.cierres.update(CierreEdit(id=prev.id, vigente=False))
@@ -358,6 +360,8 @@ class EstadoCierreUseCase:
 
     def execute(self, ciclo_id: int) -> CierreEntity | None:
         with self.uow as uow:
+            if uow.ciclos.get_x_id(ciclo_id) is None:
+                raise EntidadNoEncontradaError(f"No existe el ciclo {ciclo_id}")
             return uow.cierres.get_cierre_vigente(ciclo_id)
 
 
@@ -390,7 +394,7 @@ _EXPORTADORES = {
     "productores_otros": (
         GenerarDatasetProductoresOtrosUseCase,
         exportar_dataset_productores_otros_excel,
-        "Plantilla_Productores_Otros",
+        "Plantilla_Prod_y_Otros",
     ),
 }
 
