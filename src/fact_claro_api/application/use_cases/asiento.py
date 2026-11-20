@@ -9,7 +9,7 @@ from fact_claro_api.application.generar_asiento_pdf import generar_asiento_pdf
 from fact_claro_api.domain.dto.consultas import AsientoValores
 from fact_claro_api.domain.dto.create import DocumentoCreate
 from fact_claro_api.domain.entities import CicloEntity, DocumentoEntity
-from fact_claro_api.domain.exceptions import CicloNoEncontradoError
+from fact_claro_api.domain.exceptions import EntidadNoEncontradaError
 from fact_claro_api.domain.ports.uow import UnitOfWorkPort
 
 _CENTESIMOS = Decimal("0.01")
@@ -35,7 +35,7 @@ class GenerarAsientoPdfUseCase:
     def _ejecutar_en(self, uow: UnitOfWorkPort, ciclo_id: int) -> DocumentoEntity:
         ciclo = uow.ciclos.get_x_id(ciclo_id)
         if ciclo is None:
-            raise CicloNoEncontradoError(0, 0)
+            raise EntidadNoEncontradaError(f"No existe el ciclo {ciclo_id}")
         cierre = uow.cierres.get_cierre_vigente(ciclo_id)
         if cierre is None:
             raise ValueError("El ciclo no tiene un cierre vigente")
