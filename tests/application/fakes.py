@@ -956,13 +956,33 @@ class FakeCuotaEquipoRepo:
         self._por_clave: dict[tuple[int, int], CuotaEquipoEntity] = {}
 
     def get_cuotas(self, equipo_id: int | None = None, **kwargs) -> list:
-        if equipo_id is None:
-            return list(self._por_clave.values())
-        return [
-            cuota
-            for (equipo, _ciclo), cuota in self._por_clave.items()
-            if equipo == equipo_id
-        ]
+        anio = kwargs.get("anio")
+        mes = kwargs.get("mes")
+        nro_linea = kwargs.get("nro_linea")
+        cod_cobranza = kwargs.get("cod_cobranza")
+        resultado = list(self._por_clave.values())
+        if equipo_id is not None:
+            resultado = [
+                cuota
+                for (equipo, _ciclo), cuota in self._por_clave.items()
+                if equipo == equipo_id
+            ]
+        if anio is not None:
+            resultado = [c for c in resultado if c.ciclo.anio == anio]
+        if mes is not None:
+            resultado = [c for c in resultado if c.ciclo.mes == mes]
+        if nro_linea is not None:
+            resultado = [
+                c for c in resultado if c.equipo.linea.nro_linea == nro_linea
+            ]
+        if cod_cobranza is not None:
+            resultado = [
+                c
+                for c in resultado
+                if c.equipo.cobranza is not None
+                and c.equipo.cobranza.cod_cobranza == cod_cobranza
+            ]
+        return resultado
 
     def get_x_id(self, equipo_id: int, ciclo_id: int) -> CuotaEquipoEntity | None:
         return self._por_clave.get((equipo_id, ciclo_id))

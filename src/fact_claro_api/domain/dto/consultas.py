@@ -327,3 +327,36 @@ class FacturaValores(BaseModel):
     consumo_otro_bruto: Decimal
     total_final: Decimal
     no_computable: Decimal
+
+
+class ConsumoCicloResumen(BaseModel):
+    """Consumos de un ciclo consolidados por línea (tabla viva, no snapshot).
+
+    `neto`/`impuestos`/`bruto` suman los montos de `consumo_linea` de la
+    línea en el ciclo; `condicion`/`propietario`/`usuario` vienen de la línea.
+    """
+
+    nro_linea: str
+    condicion: str | None
+    propietario: str | None
+    usuario: str | None
+    neto: float
+    impuestos: float
+    bruto: float
+
+
+class ConsumoCicloDetalle(BaseModel):
+    """Consumos de un ciclo desglosados por línea, plan y concepto.
+
+    Igual que `ConsumoCicloResumen` pero con el desglose por plan/concepto
+    en vez de consolidar por línea.
+    """
+
+    nro_linea: str
+    id_plan: str | None
+    plan: str | None
+    id_concepto: str
+    concepto: str | None
+    neto: float
+    impuestos: float
+    bruto: float

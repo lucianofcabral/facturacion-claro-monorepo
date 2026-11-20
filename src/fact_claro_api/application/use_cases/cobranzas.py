@@ -178,3 +178,32 @@ class CobranzaDetalleUseCase:
                 )
                 for cuota in uow.cobranzas.get_cuotas_equipos(cod_cobranza)
             ]
+
+
+class CuotasCicloUseCase:
+    """Cuotas de equipos de un ciclo para la UI del hub."""
+
+    def __init__(self, uow: UnitOfWorkPort):
+        self.uow = uow
+
+    def execute(self, ciclo_id: int) -> list[CobranzaCuotaDetalle]:
+        """Cuotas de todos los equipos del ciclo, ordenadas por línea y cuota."""
+        with self.uow as uow:
+            ciclo = uow.ciclos.get_x_id(ciclo_id)
+            if ciclo is None:
+                raise EntidadNoEncontradaError(f"No existe el ciclo {ciclo_id}")
+            cuotas = uow.cuota_equipos.get_cuotas(anio=ciclo.anio, mes=ciclo.mes)
+            detalle = [
+                CobranzaCuotaDetalle(
+                    nro_cuota=cuota.nro_cuota,
+                    cant_cuotas=cuota.equipo.cant_cuotas,
+                    ciclo=cuota.ciclo.anio_mes,
+                    descripcion=cuota.equipo.descripcion,
+                    nro_linea=cuota.equipo.linea.nro_linea,
+                    condicion=cuota.condicion.value if cuota.condicion else None,
+                    bruto=float(cuota.monto_cuota_bruto),
+                )
+                for cuota in cuotas
+            ]
+            detalle.sort(key=lambda d: (d.nro_linea, d.nro_cuota))
+            return detalle

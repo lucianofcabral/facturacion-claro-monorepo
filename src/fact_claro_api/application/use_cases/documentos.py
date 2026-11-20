@@ -7,6 +7,7 @@ from fact_claro_api.domain.entities import DocumentoEntity
 from fact_claro_api.domain.exceptions import (
     CicloNoEncontradoError,
     CierreNoEncontradoError,
+    EntidadNoEncontradaError,
 )
 from fact_claro_api.domain.ports.uow import UnitOfWorkPort
 
@@ -84,4 +85,54 @@ class SubirDocumentoUseCase:
             )
             documento = uow.documentos.add(nuevo)
             uow.commit()
+            return documento
+
+
+class DocumentosCicloUseCase:
+    """Documentos atados a un ciclo para la UI del hub.
+
+    `listar` devuelve los metadatos; `subir` delega en `SubirDocumentoUseCase`
+    resolviendo el anio/mes a partir del ciclo; `obtener` devuelve el
+    documento (con su contenido) para la descarga.
+    """
+
+    def __init__(self, uow: UnitOfWorkPort):
+        self.uow = uow
+
+    def _ciclo(self, uow: UnitOfWorkPort, ciclo_id: int):
+        ciclo = uow.ciclos.get_x_id(ciclo_id)
+        if ciclo is None:
+            raise EntidadNoEncontradaError(f"No existe el ciclo {ciclo_id}")
+        return ciclo
+
+    def listar(self, ciclo_id: int) -> list[DocumentoEntity]:
+        with self.uow as uow:
+            self._ciclo(uow, ciclo_id)
+            return uow.documentos.get_x_ciclo(ciclo_id)
+
+    def subir(
+        self,
+        ciclo_id: int,
+        contenido: bytes,
+        nombre: str | None = None,
+        descripcion: str = "",
+    ) -> DocumentoEntity:
+        with self.uow as uow:
+            ciclo = self._ciclo(uow, ciclo_id)
+            anio, mes = ciclo.anio, ciclo.mes
+        return SubirDocumentoUseCase(self.uow).execute(
+            anio,
+            mes,
+            contenido=contenido,
+            nombre=nombre,
+            descripcion=descripcion,
+        )
+
+    def obtener(self, ciclo_id: int, document_hash: str) -> DocumentoEntity:
+        with self.uow as uow:
+            documento = uow.documentos.get_x_hash(document_hash)
+            if documento is None or documento.ciclo_id != ciclo_id:
+                raise EntidadNoEncontradaError(
+                    f"No existe el documento {document_hash} del ciclo {ciclo_id}"
+                )
             return documento

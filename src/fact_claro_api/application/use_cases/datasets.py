@@ -8,6 +8,14 @@ productores_y_otros).
 
 from decimal import Decimal
 
+from fact_claro_api.application.exportar_excel import (
+    exportar_dataset_cobranza_excel,
+    exportar_dataset_concejo_excel,
+    exportar_dataset_empleados_excel,
+    exportar_dataset_general_excel,
+    exportar_dataset_productores_otros_excel,
+    exportar_dataset_segurometal_excel,
+)
 from fact_claro_api.application.use_cases.asiento import GenerarAsientoPdfUseCase
 from fact_claro_api.application.use_cases.factura import GenerarFacturaPdfUseCase
 from fact_claro_api.domain.dto.consultas import (
@@ -21,6 +29,7 @@ from fact_claro_api.domain.dto.consultas import (
 from fact_claro_api.domain.dto.create import CierreCreate, DatasetCreate, PlanillaCreate
 from fact_claro_api.domain.dto.edit import CierreEdit
 from fact_claro_api.domain.entities import CierreEntity, PlanillaEntity
+from fact_claro_api.domain.exceptions import EntidadNoEncontradaError
 from fact_claro_api.domain.ports.uow import UnitOfWorkPort
 
 COLUMNAS_DATASET_GENERAL: list[str] = [
@@ -339,3 +348,73 @@ class CerrarCicloUseCase:
                 descripcion=descripcion,
             )
         )
+
+
+class EstadoCierreUseCase:
+    """Estado del cierre vigente de un ciclo (None si no hay cierre)."""
+
+    def __init__(self, uow: UnitOfWorkPort):
+        self.uow = uow
+
+    def execute(self, ciclo_id: int) -> CierreEntity | None:
+        with self.uow as uow:
+            return uow.cierres.get_cierre_vigente(ciclo_id)
+
+
+_EXPORTADORES = {
+    "general": (
+        GenerarDatasetGeneralUseCase,
+        exportar_dataset_general_excel,
+        "Plantilla_General",
+    ),
+    "cobranza": (
+        GenerarDatasetCobranzaUseCase,
+        exportar_dataset_cobranza_excel,
+        "Plantilla_Cobranza",
+    ),
+    "concejo": (
+        GenerarDatasetConcejoUseCase,
+        exportar_dataset_concejo_excel,
+        "Plantilla_Concejo",
+    ),
+    "empleados": (
+        GenerarDatasetEmpleadosUseCase,
+        exportar_dataset_empleados_excel,
+        "Plantilla_Empleados",
+    ),
+    "segurometal": (
+        GenerarDatasetSegurometalUseCase,
+        exportar_dataset_segurometal_excel,
+        "Plantilla_Segurometal",
+    ),
+    "productores_otros": (
+        GenerarDatasetProductoresOtrosUseCase,
+        exportar_dataset_productores_otros_excel,
+        "Plantilla_Productores_Otros",
+    ),
+}
+
+
+class ExportarDatasetExcelUseCase:
+    """Genera el Excel de una planilla del ciclo por su condición.
+
+    Devuelve `(contenido, nombre_archivo)`: los bytes del `.xlsx` y el nombre
+    del adjunto (por ejemplo `Plantilla_General_202610.xlsx`).
+    """
+
+    def __init__(self, uow: UnitOfWorkPort):
+        self.uow = uow
+
+    def execute(self, ciclo_id: int, tipo: str) -> tuple[bytes, str]:
+        if tipo not in _EXPORTADORES:
+            raise ValueError(f"Tipo de exportación desconocido: {tipo}")
+        use_case_cls, exportar, nombre_planilla = _EXPORTADORES[tipo]
+        with self.uow as uow:
+            ciclo = uow.ciclos.get_x_id(ciclo_id)
+            if ciclo is None:
+                raise EntidadNoEncontradaError(f"No existe el ciclo {ciclo_id}")
+            anio_mes = ciclo.anio_mes or (ciclo.anio * 100 + ciclo.mes)
+        preview = use_case_cls(self.uow).execute(ciclo_id)
+        contenido = exportar(preview, anio_mes)
+        nombre_archivo = f"{nombre_planilla}_{anio_mes}.xlsx"
+        return contenido, nombre_archivo
