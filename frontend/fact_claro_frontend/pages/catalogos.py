@@ -8,11 +8,19 @@ import reflex as rx
 
 from ..components.filtros import enum_select, multiselect_combo, opciones_select
 from ..components.layout import shell
+from ..components.tablas import cabecera_ordenable
 from ..state import (
     CONDICION_OPCIONES,
+    CONSUMOS_SUBVISTA_POR_CONCEPTO,
+    CONSUMOS_SUBVISTA_POR_LINEA,
+    DETALLE_SUBVISTA_CUOTAS,
+    DETALLE_SUBVISTA_EQUIPOS,
+    DETALLE_VISTA_EQUIPOS,
+    DETALLE_VISTA_LINEAS,
+    LINEA_DETALLE_CONSUMOS,
+    LINEA_DETALLE_EQUIPOS,
     TIPO_CONCEPTO_OPCIONES,
     TIPO_PLAN_OPCIONES,
-    TIPO_VACIO,
     CobranzasState,
     ConceptosState,
     LineasState,
@@ -39,10 +47,34 @@ def conceptos_tabla() -> rx.Component:
     return rx.table.root(
         rx.table.header(
             rx.table.row(
-                rx.table.column_header_cell("id_concepto"),
-                rx.table.column_header_cell("Concepto"),
-                rx.table.column_header_cell("Tipo"),
-                rx.table.column_header_cell("Extra factura"),
+                cabecera_ordenable(
+                    "id_concepto",
+                    "id_concepto",
+                    ConceptosState.sort_col,
+                    ConceptosState.sort_dir,
+                    ConceptosState.set_sort,
+                ),
+                cabecera_ordenable(
+                    "Concepto",
+                    "concepto",
+                    ConceptosState.sort_col,
+                    ConceptosState.sort_dir,
+                    ConceptosState.set_sort,
+                ),
+                cabecera_ordenable(
+                    "Tipo",
+                    "tipo_concepto",
+                    ConceptosState.sort_col,
+                    ConceptosState.sort_dir,
+                    ConceptosState.set_sort,
+                ),
+                cabecera_ordenable(
+                    "Extra factura",
+                    "extra_factura",
+                    ConceptosState.sort_col,
+                    ConceptosState.sort_dir,
+                    ConceptosState.set_sort,
+                ),
                 rx.table.column_header_cell("Acciones"),
             ),
         ),
@@ -366,10 +398,34 @@ def planes_tabla() -> rx.Component:
     return rx.table.root(
         rx.table.header(
             rx.table.row(
-                rx.table.column_header_cell("id_plan"),
-                rx.table.column_header_cell("Descripción"),
-                rx.table.column_header_cell("Tipo"),
-                rx.table.column_header_cell("Estado"),
+                cabecera_ordenable(
+                    "id_plan",
+                    "id_plan",
+                    PlanesState.sort_col,
+                    PlanesState.sort_dir,
+                    PlanesState.set_sort,
+                ),
+                cabecera_ordenable(
+                    "Descripción",
+                    "descripcion",
+                    PlanesState.sort_col,
+                    PlanesState.sort_dir,
+                    PlanesState.set_sort,
+                ),
+                cabecera_ordenable(
+                    "Tipo",
+                    "tipo_plan",
+                    PlanesState.sort_col,
+                    PlanesState.sort_dir,
+                    PlanesState.set_sort,
+                ),
+                cabecera_ordenable(
+                    "Estado",
+                    "active",
+                    PlanesState.sort_col,
+                    PlanesState.sort_dir,
+                    PlanesState.set_sort,
+                ),
                 rx.table.column_header_cell("Acciones"),
             ),
         ),
@@ -702,8 +758,20 @@ def cobranzas_tabla() -> rx.Component:
     return rx.table.root(
         rx.table.header(
             rx.table.row(
-                rx.table.column_header_cell("cod_cobranza"),
-                rx.table.column_header_cell("Descripción"),
+                cabecera_ordenable(
+                    "cod_cobranza",
+                    "cod_cobranza",
+                    CobranzasState.sort_col,
+                    CobranzasState.sort_dir,
+                    CobranzasState.set_sort,
+                ),
+                cabecera_ordenable(
+                    "Descripción",
+                    "cobranza",
+                    CobranzasState.sort_col,
+                    CobranzasState.sort_dir,
+                    CobranzasState.set_sort,
+                ),
                 rx.table.column_header_cell("Acciones"),
             ),
         ),
@@ -781,8 +849,392 @@ def cobranzas_paginacion() -> rx.Component:
     )
 
 
+def cobranzas_detalle_combo_vista() -> rx.Component:
+    """Combo principal del detalle: Líneas / Equipos."""
+    return rx.select.root(
+        rx.select.trigger(placeholder="Vista", width="100%"),
+        rx.select.content(
+            rx.select.group(
+                rx.select.item("Líneas", value=DETALLE_VISTA_LINEAS),
+                rx.select.item("Equipos", value=DETALLE_VISTA_EQUIPOS),
+            ),
+            position="popper",
+        ),
+        value=CobranzasState.detalle_vista,
+        on_change=CobranzasState.set_detalle_vista,
+    )
+
+
+def combo_ciclos(opciones, value, on_change, *, placeholder: str = "Ciclo") -> rx.Component:
+    """Combo de ciclos reutilizable.
+
+    Recibe las opciones ya ordenadas (el helper ``_opciones_ciclos`` de state
+    hace la ordenación descendente, intrínseca a las opciones) y renderiza el
+    select. Lo usan el combo de periodos (Cobranza) y el de Consumos (Línea).
+    """
+    return rx.select.root(
+        rx.select.trigger(placeholder=placeholder, width="100%"),
+        rx.select.content(
+            rx.select.group(
+                rx.foreach(
+                    opciones,
+                    lambda opcion: rx.select.item(
+                        opcion["label"], value=opcion["value"]
+                    ),
+                ),
+            ),
+            position="popper",
+        ),
+        value=value,
+        on_change=on_change,
+    )
+
+
+def cobranzas_detalle_combo_periodo() -> rx.Component:
+    """Combo de periodos de Líneas (value = id del ciclo, label = anio_mes)."""
+    return combo_ciclos(
+        CobranzasState.detalle_periodo_opciones,
+        CobranzasState.detalle_periodo_id.to_string(),
+        CobranzasState.seleccionar_periodo,
+        placeholder="Periodo",
+    )
+
+
+def cobranzas_detalle_combo_subvista() -> rx.Component:
+    """Sub-combo de Equipos: Equipos / Cuotas."""
+    return rx.select.root(
+        rx.select.trigger(placeholder="Detalle", width="100%"),
+        rx.select.content(
+            rx.select.group(
+                rx.select.item("Equipos", value=DETALLE_SUBVISTA_EQUIPOS),
+                rx.select.item("Cuotas", value=DETALLE_SUBVISTA_CUOTAS),
+            ),
+            position="popper",
+        ),
+        value=CobranzasState.detalle_subvista,
+        on_change=CobranzasState.set_detalle_subvista,
+    )
+
+
+def cobranzas_detalle_tabla_lineas() -> rx.Component:
+    """Tabla de líneas de la cobranza en el periodo elegido."""
+    return rx.table.root(
+        rx.table.header(
+            rx.table.row(
+                cabecera_ordenable(
+                    "nro_linea",
+                    "nro_linea",
+                    CobranzasState.detalle_sort_col,
+                    CobranzasState.detalle_sort_dir,
+                    CobranzasState.set_detalle_sort,
+                ),
+                cabecera_ordenable(
+                    "Condición",
+                    "condicion",
+                    CobranzasState.detalle_sort_col,
+                    CobranzasState.detalle_sort_dir,
+                    CobranzasState.set_detalle_sort,
+                ),
+                cabecera_ordenable(
+                    "Propietario",
+                    "propietario",
+                    CobranzasState.detalle_sort_col,
+                    CobranzasState.detalle_sort_dir,
+                    CobranzasState.set_detalle_sort,
+                ),
+                cabecera_ordenable(
+                    "Usuario",
+                    "usuario",
+                    CobranzasState.detalle_sort_col,
+                    CobranzasState.detalle_sort_dir,
+                    CobranzasState.set_detalle_sort,
+                ),
+                cabecera_ordenable(
+                    "Ciclo",
+                    "ciclo",
+                    CobranzasState.detalle_sort_col,
+                    CobranzasState.detalle_sort_dir,
+                    CobranzasState.set_detalle_sort,
+                ),
+                cabecera_ordenable(
+                    "Neto",
+                    "neto",
+                    CobranzasState.detalle_sort_col,
+                    CobranzasState.detalle_sort_dir,
+                    CobranzasState.set_detalle_sort,
+                ),
+                cabecera_ordenable(
+                    "Impuestos",
+                    "impuestos",
+                    CobranzasState.detalle_sort_col,
+                    CobranzasState.detalle_sort_dir,
+                    CobranzasState.set_detalle_sort,
+                ),
+                cabecera_ordenable(
+                    "Bruto",
+                    "bruto",
+                    CobranzasState.detalle_sort_col,
+                    CobranzasState.detalle_sort_dir,
+                    CobranzasState.set_detalle_sort,
+                ),
+            ),
+        ),
+        rx.table.body(
+            rx.foreach(
+                CobranzasState.detalle_filas_pagina,
+                lambda linea: rx.table.row(
+                    rx.table.row_header_cell(linea["nro_linea"]),
+                    rx.table.cell(linea["condicion"]),
+                    rx.table.cell(linea["propietario"]),
+                    rx.table.cell(linea["usuario"]),
+                    rx.table.cell(linea["ciclo"]),
+                    rx.table.cell(linea["neto"]),
+                    rx.table.cell(linea["impuestos"]),
+                    rx.table.cell(linea["bruto"]),
+                ),
+            ),
+        ),
+        width="100%",
+    )
+
+
+def tabla_equipos(filas, sort_col, sort_dir, on_sort) -> rx.Component:
+    """Tabla de equipos (sin nro_serie), reutilizable por cualquier formulario.
+
+    ``filas`` es una lista de dicts ya formateada con las claves
+    ``nro_linea, descripcion, condicion, cant_cuotas, primera_cuota,
+    valor_bruto``: la usan el detalle de cobranza y el de línea. El orden es
+    responsabilidad del State que la invoca: recibe ``sort_col``/``sort_dir`` y
+    el handler ``on_sort`` para que las cabeceras sean clicables.
+    """
+    return rx.table.root(
+        rx.table.header(
+            rx.table.row(
+                cabecera_ordenable(
+                    "nro_linea", "nro_linea", sort_col, sort_dir, on_sort
+                ),
+                cabecera_ordenable(
+                    "Descripción", "descripcion", sort_col, sort_dir, on_sort
+                ),
+                cabecera_ordenable(
+                    "Condición", "condicion", sort_col, sort_dir, on_sort
+                ),
+                cabecera_ordenable(
+                    "Cant. cuotas", "cant_cuotas", sort_col, sort_dir, on_sort
+                ),
+                cabecera_ordenable(
+                    "Primera cuota", "primera_cuota", sort_col, sort_dir, on_sort
+                ),
+                cabecera_ordenable(
+                    "Valor bruto", "valor_bruto", sort_col, sort_dir, on_sort
+                ),
+            ),
+        ),
+        rx.table.body(
+            rx.foreach(
+                filas,
+                lambda equipo: rx.table.row(
+                    rx.table.row_header_cell(equipo["nro_linea"]),
+                    rx.table.cell(equipo["descripcion"]),
+                    rx.table.cell(equipo["condicion"]),
+                    rx.table.cell(equipo["cant_cuotas"]),
+                    rx.table.cell(equipo["primera_cuota"]),
+                    rx.table.cell(equipo["valor_bruto"]),
+                ),
+            ),
+        ),
+        width="100%",
+    )
+
+
+def cobranzas_detalle_tabla_cuotas() -> rx.Component:
+    """Tabla de cuotas de los equipos de la cobranza."""
+    return rx.table.root(
+        rx.table.header(
+            rx.table.row(
+                cabecera_ordenable(
+                    "Cuota",
+                    "nro_cuota",
+                    CobranzasState.detalle_sort_col,
+                    CobranzasState.detalle_sort_dir,
+                    CobranzasState.set_detalle_sort,
+                ),
+                cabecera_ordenable(
+                    "Ciclo",
+                    "ciclo",
+                    CobranzasState.detalle_sort_col,
+                    CobranzasState.detalle_sort_dir,
+                    CobranzasState.set_detalle_sort,
+                ),
+                cabecera_ordenable(
+                    "Descripción",
+                    "descripcion",
+                    CobranzasState.detalle_sort_col,
+                    CobranzasState.detalle_sort_dir,
+                    CobranzasState.set_detalle_sort,
+                ),
+                cabecera_ordenable(
+                    "nro_linea",
+                    "nro_linea",
+                    CobranzasState.detalle_sort_col,
+                    CobranzasState.detalle_sort_dir,
+                    CobranzasState.set_detalle_sort,
+                ),
+                cabecera_ordenable(
+                    "Condición",
+                    "condicion",
+                    CobranzasState.detalle_sort_col,
+                    CobranzasState.detalle_sort_dir,
+                    CobranzasState.set_detalle_sort,
+                ),
+                cabecera_ordenable(
+                    "Bruto",
+                    "bruto",
+                    CobranzasState.detalle_sort_col,
+                    CobranzasState.detalle_sort_dir,
+                    CobranzasState.set_detalle_sort,
+                ),
+            ),
+        ),
+        rx.table.body(
+            rx.foreach(
+                CobranzasState.detalle_filas_pagina,
+                lambda cuota: rx.table.row(
+                    rx.table.row_header_cell(cuota["cuota"]),
+                    rx.table.cell(cuota["ciclo"]),
+                    rx.table.cell(cuota["descripcion"]),
+                    rx.table.cell(cuota["nro_linea"]),
+                    rx.table.cell(cuota["condicion"]),
+                    rx.table.cell(cuota["bruto"]),
+                ),
+            ),
+        ),
+        width="100%",
+    )
+
+
+def paginacion_detalle(
+    pagina, total_paginas, on_anterior, on_siguiente
+) -> rx.Component:
+    """Barra "Anterior · Página X de Y · Siguiente" reutilizable.
+
+    Recibe la página y el total actuales (``int``/``Var``) y los dos event
+    handlers, en lugar de leer de un ``State`` concreto.
+    """
+    return rx.hstack(
+        rx.button(
+            rx.icon("chevron-left", size=14),
+            "Anterior",
+            on_click=on_anterior,
+            disabled=pagina <= 1,
+            variant="soft",
+            color_scheme="gray",
+            size="1",
+        ),
+        rx.text(
+            "Página ",
+            pagina,
+            " de ",
+            total_paginas,
+            size="2",
+            color=rx.color("gray", 11),
+        ),
+        rx.button(
+            "Siguiente",
+            rx.icon("chevron-right", size=14),
+            on_click=on_siguiente,
+            disabled=pagina >= total_paginas,
+            variant="soft",
+            color_scheme="gray",
+            size="1",
+        ),
+        spacing="4",
+        align="center",
+        justify="center",
+        width="100%",
+    )
+
+
+def cobranzas_dialogo_detalle() -> rx.Component:
+    """Sección "Detalle": combos y tabla de líneas/equipos/cuotas."""
+    return rx.vstack(
+        rx.text("Detalle", size="3", weight="bold"),
+        rx.flex(
+            rx.vstack(
+                rx.text("Vista", size="2", weight="medium"),
+                cobranzas_detalle_combo_vista(),
+                spacing="1",
+                width="100%",
+                align="start",
+            ),
+            rx.cond(
+                CobranzasState.detalle_vista == DETALLE_VISTA_LINEAS,
+                rx.vstack(
+                    rx.text("Periodo", size="2", weight="medium"),
+                    cobranzas_detalle_combo_periodo(),
+                    spacing="1",
+                    width="100%",
+                    align="start",
+                ),
+                rx.vstack(
+                    rx.text("Equipos / Cuotas", size="2", weight="medium"),
+                    cobranzas_detalle_combo_subvista(),
+                    spacing="1",
+                    width="100%",
+                    align="start",
+                ),
+            ),
+            spacing="3",
+            width="100%",
+            align="start",
+        ),
+        rx.cond(
+            CobranzasState.detalle_cargando,
+            rx.spinner(size="2"),
+            rx.fragment(),
+        ),
+        rx.cond(
+            CobranzasState.detalle_error != "",
+            rx.text(
+                CobranzasState.detalle_error,
+                size="2",
+                color=rx.color("red", 11),
+                width="100%",
+            ),
+            rx.fragment(),
+        ),
+        rx.box(
+            rx.cond(
+                CobranzasState.detalle_vista == DETALLE_VISTA_LINEAS,
+                cobranzas_detalle_tabla_lineas(),
+                rx.cond(
+                    CobranzasState.detalle_subvista == DETALLE_SUBVISTA_EQUIPOS,
+                    tabla_equipos(
+                        CobranzasState.detalle_filas_pagina,
+                        CobranzasState.detalle_sort_col,
+                        CobranzasState.detalle_sort_dir,
+                        CobranzasState.set_detalle_sort,
+                    ),
+                    cobranzas_detalle_tabla_cuotas(),
+                ),
+            ),
+            width="100%",
+            overflow_x="auto",
+        ),
+        paginacion_detalle(
+            CobranzasState.detalle_pagina,
+            CobranzasState.detalle_total_paginas,
+            CobranzasState.detalle_pagina_anterior,
+            CobranzasState.detalle_pagina_siguiente,
+        ),
+        spacing="3",
+        width="100%",
+        align="start",
+    )
+
+
 def cobranzas_dialogo_edicion() -> rx.Component:
-    """Diálogo de edición: solo la descripción."""
+    """Diálogo de edición: descripción + detalle de líneas/equipos/cuotas."""
     return rx.dialog.root(
         rx.dialog.content(
             rx.dialog.title("Editar cobranza"),
@@ -799,6 +1251,7 @@ def cobranzas_dialogo_edicion() -> rx.Component:
                     width="100%",
                     align="start",
                 ),
+                cobranzas_dialogo_detalle(),
                 rx.cond(
                     CobranzasState.error != "",
                     rx.text(
@@ -829,7 +1282,7 @@ def cobranzas_dialogo_edicion() -> rx.Component:
                 spacing="4",
                 width="100%",
             ),
-            max_width="32em",
+            max_width="56em",
         ),
         open=CobranzasState.editando,
         on_open_change=CobranzasState.set_editando,
@@ -969,12 +1422,48 @@ def lineas_tabla() -> rx.Component:
     return rx.table.root(
         rx.table.header(
             rx.table.row(
-                rx.table.column_header_cell("nro_linea"),
-                rx.table.column_header_cell("Cobranza"),
-                rx.table.column_header_cell("Condición"),
-                rx.table.column_header_cell("Propietario"),
-                rx.table.column_header_cell("Usuario"),
-                rx.table.column_header_cell("Estado"),
+                cabecera_ordenable(
+                    "nro_linea",
+                    "nro_linea",
+                    LineasState.sort_col,
+                    LineasState.sort_dir,
+                    LineasState.set_sort,
+                ),
+                cabecera_ordenable(
+                    "Cobranza",
+                    "cobranza_codigo",
+                    LineasState.sort_col,
+                    LineasState.sort_dir,
+                    LineasState.set_sort,
+                ),
+                cabecera_ordenable(
+                    "Condición",
+                    "condicion",
+                    LineasState.sort_col,
+                    LineasState.sort_dir,
+                    LineasState.set_sort,
+                ),
+                cabecera_ordenable(
+                    "Propietario",
+                    "propietario",
+                    LineasState.sort_col,
+                    LineasState.sort_dir,
+                    LineasState.set_sort,
+                ),
+                cabecera_ordenable(
+                    "Usuario",
+                    "usuario",
+                    LineasState.sort_col,
+                    LineasState.sort_dir,
+                    LineasState.set_sort,
+                ),
+                cabecera_ordenable(
+                    "Estado",
+                    "active",
+                    LineasState.sort_col,
+                    LineasState.sort_dir,
+                    LineasState.set_sort,
+                ),
                 rx.table.column_header_cell("Acciones"),
             ),
         ),
@@ -1176,6 +1665,319 @@ def lineas_campos_texto(propietario, usuario, obs, on_propietario, on_usuario, o
     )
 
 
+def lineas_detalle_combo_vista() -> rx.Component:
+    """Combo principal del detalle de línea: Equipos / Consumos."""
+    return rx.select.root(
+        rx.select.trigger(placeholder="Vista", width="100%"),
+        rx.select.content(
+            rx.select.group(
+                rx.select.item("Equipos", value=LINEA_DETALLE_EQUIPOS),
+                rx.select.item("Consumos", value=LINEA_DETALLE_CONSUMOS),
+            ),
+            position="popper",
+        ),
+        value=LineasState.detalle_vista,
+        on_change=LineasState.set_detalle_vista,
+    )
+
+
+def lineas_consumos_combo_agrupacion() -> rx.Component:
+    """Sub-combo de Consumos: Por línea / Por concepto."""
+    return rx.select.root(
+        rx.select.trigger(placeholder="Agrupación", width="100%"),
+        rx.select.content(
+            rx.select.group(
+                rx.select.item("Por línea", value=CONSUMOS_SUBVISTA_POR_LINEA),
+                rx.select.item("Por concepto", value=CONSUMOS_SUBVISTA_POR_CONCEPTO),
+            ),
+            position="popper",
+        ),
+        value=LineasState.consumos_subvista,
+        on_change=LineasState.set_consumos_subvista,
+    )
+
+
+def lineas_consumos_combo_ciclo() -> rx.Component:
+    """Combo de ciclos del detalle por concepto (incluye "Todos")."""
+    return combo_ciclos(
+        LineasState.consumos_ciclo_opciones,
+        LineasState.consumos_ciclo_id.to_string(),
+        LineasState.seleccionar_consumos_ciclo,
+        placeholder="Ciclo",
+    )
+
+
+def lineas_consumos_tabla_por_linea() -> rx.Component:
+    """Consumo consolidado por ciclo+plan de la línea."""
+    return rx.table.root(
+        rx.table.header(
+            rx.table.row(
+                cabecera_ordenable(
+                    "Ciclo",
+                    "ciclo",
+                    LineasState.consumos_sort_col,
+                    LineasState.consumos_sort_dir,
+                    LineasState.set_consumos_sort,
+                ),
+                cabecera_ordenable(
+                    "id_plan",
+                    "id_plan",
+                    LineasState.consumos_sort_col,
+                    LineasState.consumos_sort_dir,
+                    LineasState.set_consumos_sort,
+                ),
+                cabecera_ordenable(
+                    "Plan",
+                    "plan",
+                    LineasState.consumos_sort_col,
+                    LineasState.consumos_sort_dir,
+                    LineasState.set_consumos_sort,
+                ),
+                cabecera_ordenable(
+                    "Neto",
+                    "neto",
+                    LineasState.consumos_sort_col,
+                    LineasState.consumos_sort_dir,
+                    LineasState.set_consumos_sort,
+                ),
+                cabecera_ordenable(
+                    "Impuestos",
+                    "impuestos",
+                    LineasState.consumos_sort_col,
+                    LineasState.consumos_sort_dir,
+                    LineasState.set_consumos_sort,
+                ),
+                cabecera_ordenable(
+                    "Bruto",
+                    "bruto",
+                    LineasState.consumos_sort_col,
+                    LineasState.consumos_sort_dir,
+                    LineasState.set_consumos_sort,
+                ),
+            ),
+        ),
+        rx.table.body(
+            rx.foreach(
+                LineasState.consumos_filas_pagina,
+                lambda consumo: rx.table.row(
+                    rx.table.row_header_cell(consumo["ciclo"]),
+                    rx.table.cell(consumo["id_plan"]),
+                    rx.table.cell(consumo["plan"]),
+                    rx.table.cell(consumo["neto"]),
+                    rx.table.cell(consumo["impuestos"]),
+                    rx.table.cell(consumo["bruto"]),
+                ),
+            ),
+        ),
+        width="100%",
+    )
+
+
+def lineas_consumos_tabla_por_concepto() -> rx.Component:
+    """Consumo desglosado por concepto (con ciclo opcional)."""
+    return rx.table.root(
+        rx.table.header(
+            rx.table.row(
+                cabecera_ordenable(
+                    "Ciclo",
+                    "ciclo",
+                    LineasState.consumos_sort_col,
+                    LineasState.consumos_sort_dir,
+                    LineasState.set_consumos_sort,
+                ),
+                cabecera_ordenable(
+                    "id_plan",
+                    "id_plan",
+                    LineasState.consumos_sort_col,
+                    LineasState.consumos_sort_dir,
+                    LineasState.set_consumos_sort,
+                ),
+                cabecera_ordenable(
+                    "Plan",
+                    "plan",
+                    LineasState.consumos_sort_col,
+                    LineasState.consumos_sort_dir,
+                    LineasState.set_consumos_sort,
+                ),
+                cabecera_ordenable(
+                    "id_concepto",
+                    "id_concepto",
+                    LineasState.consumos_sort_col,
+                    LineasState.consumos_sort_dir,
+                    LineasState.set_consumos_sort,
+                ),
+                cabecera_ordenable(
+                    "Concepto",
+                    "concepto",
+                    LineasState.consumos_sort_col,
+                    LineasState.consumos_sort_dir,
+                    LineasState.set_consumos_sort,
+                ),
+                cabecera_ordenable(
+                    "Neto",
+                    "neto",
+                    LineasState.consumos_sort_col,
+                    LineasState.consumos_sort_dir,
+                    LineasState.set_consumos_sort,
+                ),
+                cabecera_ordenable(
+                    "Impuestos",
+                    "impuestos",
+                    LineasState.consumos_sort_col,
+                    LineasState.consumos_sort_dir,
+                    LineasState.set_consumos_sort,
+                ),
+                cabecera_ordenable(
+                    "Bruto",
+                    "bruto",
+                    LineasState.consumos_sort_col,
+                    LineasState.consumos_sort_dir,
+                    LineasState.set_consumos_sort,
+                ),
+            ),
+        ),
+        rx.table.body(
+            rx.foreach(
+                LineasState.consumos_filas_pagina,
+                lambda consumo: rx.table.row(
+                    rx.table.row_header_cell(consumo["ciclo"]),
+                    rx.table.cell(consumo["id_plan"]),
+                    rx.table.cell(consumo["plan"]),
+                    rx.table.cell(consumo["id_concepto"]),
+                    rx.table.cell(consumo["concepto"]),
+                    rx.table.cell(consumo["neto"]),
+                    rx.table.cell(consumo["impuestos"]),
+                    rx.table.cell(consumo["bruto"]),
+                ),
+            ),
+        ),
+        width="100%",
+    )
+
+
+def lineas_dialogo_detalle() -> rx.Component:
+    """Sección "Detalle": combo Equipos/Consumos y sus tablas paginadas."""
+    return rx.vstack(
+        rx.text("Detalle", size="3", weight="bold"),
+        rx.flex(
+            rx.vstack(
+                rx.text("Vista", size="2", weight="medium"),
+                lineas_detalle_combo_vista(),
+                spacing="1",
+                width="100%",
+                align="start",
+            ),
+            rx.cond(
+                LineasState.detalle_vista == LINEA_DETALLE_CONSUMOS,
+                rx.vstack(
+                    rx.text("Agrupación", size="2", weight="medium"),
+                    lineas_consumos_combo_agrupacion(),
+                    spacing="1",
+                    width="100%",
+                    align="start",
+                ),
+                rx.fragment(),
+            ),
+            rx.cond(
+                LineasState.detalle_vista == LINEA_DETALLE_CONSUMOS,
+                rx.cond(
+                    LineasState.consumos_subvista
+                    == CONSUMOS_SUBVISTA_POR_CONCEPTO,
+                    rx.vstack(
+                        rx.text("Ciclo", size="2", weight="medium"),
+                        lineas_consumos_combo_ciclo(),
+                        spacing="1",
+                        width="100%",
+                        align="start",
+                    ),
+                    rx.fragment(),
+                ),
+                rx.fragment(),
+            ),
+            spacing="3",
+            width="100%",
+            align="start",
+        ),
+        rx.cond(
+            LineasState.detalle_vista == LINEA_DETALLE_EQUIPOS,
+            rx.vstack(
+                rx.cond(
+                    LineasState.equipos_cargando,
+                    rx.spinner(size="2"),
+                    rx.fragment(),
+                ),
+                rx.cond(
+                    LineasState.equipos_error != "",
+                    rx.text(
+                        LineasState.equipos_error,
+                        size="2",
+                        color=rx.color("red", 11),
+                        width="100%",
+                    ),
+                    rx.fragment(),
+                ),
+                rx.box(
+                    tabla_equipos(
+                        LineasState.equipos_filas_pagina,
+                        LineasState.equipos_sort_col,
+                        LineasState.equipos_sort_dir,
+                        LineasState.set_equipos_sort,
+                    ),
+                    width="100%",
+                    overflow_x="auto",
+                ),
+                paginacion_detalle(
+                    LineasState.equipos_pagina,
+                    LineasState.equipos_total_paginas,
+                    LineasState.equipos_pagina_anterior,
+                    LineasState.equipos_pagina_siguiente,
+                ),
+                spacing="3",
+                width="100%",
+                align="start",
+            ),
+            rx.vstack(
+                rx.cond(
+                    LineasState.consumos_cargando,
+                    rx.spinner(size="2"),
+                    rx.fragment(),
+                ),
+                rx.cond(
+                    LineasState.consumos_error != "",
+                    rx.text(
+                        LineasState.consumos_error,
+                        size="2",
+                        color=rx.color("red", 11),
+                        width="100%",
+                    ),
+                    rx.fragment(),
+                ),
+                rx.box(
+                    rx.cond(
+                        LineasState.consumos_subvista == CONSUMOS_SUBVISTA_POR_CONCEPTO,
+                        lineas_consumos_tabla_por_concepto(),
+                        lineas_consumos_tabla_por_linea(),
+                    ),
+                    width="100%",
+                    overflow_x="auto",
+                ),
+                paginacion_detalle(
+                    LineasState.consumos_pagina,
+                    LineasState.consumos_total_paginas,
+                    LineasState.consumos_pagina_anterior,
+                    LineasState.consumos_pagina_siguiente,
+                ),
+                spacing="3",
+                width="100%",
+                align="start",
+            ),
+        ),
+        spacing="3",
+        width="100%",
+        align="start",
+    )
+
+
 def lineas_dialogo_edicion() -> rx.Component:
     """Diálogo de edición (sin nro_linea ni suspendida, como LineaEdit)."""
     return rx.dialog.root(
@@ -1217,6 +2019,7 @@ def lineas_dialogo_edicion() -> rx.Component:
                     LineasState.edit_active,
                     LineasState.set_edit_active,
                 ),
+                lineas_dialogo_detalle(),
                 rx.cond(
                     LineasState.error != "",
                     rx.text(
@@ -1247,7 +2050,7 @@ def lineas_dialogo_edicion() -> rx.Component:
                 spacing="4",
                 width="100%",
             ),
-            max_width="34em",
+            max_width="56em",
             max_height="85vh",
             overflow_y="auto",
         ),

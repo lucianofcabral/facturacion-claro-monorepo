@@ -28,6 +28,23 @@ def _formatear_monto(valor) -> str:
     return texto.replace(",", "\x00").replace(".", ",").replace("\x00", ".")
 
 
+def _opciones_ciclos(ciclos: list[dict], *, con_todos: bool = False) -> list[dict]:
+    """Opciones de un combo de ciclos, ordenadas DESCENDENTE por anio_mes.
+
+    El orden es intrínseco a las opciones del combo: más reciente primero, con
+    "Todos" (value "0") opcional al inicio. Todo combo de ciclos usa esto.
+    """
+    opciones = [
+        {"value": str(ciclo.get("id") or ""), "label": str(ciclo.get("anio_mes") or "")}
+        for ciclo in sorted(
+            ciclos, key=lambda ciclo: int(ciclo.get("anio_mes") or 0), reverse=True
+        )
+    ]
+    if con_todos:
+        opciones = [{"value": "0", "label": "Todos"}, *opciones]
+    return opciones
+
+
 def _formatear_fecha(valor) -> str:
     """Convierte una fecha ISO (``2025-12-05``) a ``05/12/2025``."""
     if not valor:
@@ -70,6 +87,21 @@ TIPO_PLAN_OPCIONES = [
     "Servicios Móviles",
     "Servicios Fijos",
 ]
+
+# Vistas del detalle de cobranza (diálogo de edición): el combo principal elige
+# entre líneas y equipos; dentro de equipos, el sub-combo elige equipos o cuotas.
+DETALLE_VISTA_LINEAS = "lineas"
+DETALLE_VISTA_EQUIPOS = "equipos"
+DETALLE_SUBVISTA_EQUIPOS = "equipos"
+DETALLE_SUBVISTA_CUOTAS = "cuotas"
+
+# Vistas del detalle de línea (diálogo de edición): el combo principal elige
+# entre equipos (la tabla de siempre) y consumos; dentro de consumos, el
+# sub-combo elige la agrupación por línea o por concepto.
+LINEA_DETALLE_EQUIPOS = "equipos"
+LINEA_DETALLE_CONSUMOS = "consumos"
+CONSUMOS_SUBVISTA_POR_LINEA = "por_linea"
+CONSUMOS_SUBVISTA_POR_CONCEPTO = "por_concepto"
 
 CONDICION_OPCIONES = [
     "No Existe",
@@ -178,6 +210,10 @@ class ConceptosState(rx.State):
     sin_configurar: bool = False
     busqueda: str = ""
 
+    # Orden por columna (click en la cabecera de la tabla).
+    sort_col: str = ""
+    sort_dir: str = "asc"
+
     # Paginación.
     pagina: int = 1
     por_pagina: int = 10
@@ -223,6 +259,11 @@ class ConceptosState(rx.State):
         return resultado
 
     @rx.var
+    def conceptos_ordenados(self) -> list[dict]:
+        """Conceptos filtrados, ordenados por la columna activa."""
+        return ordenar_filas(self.conceptos_filtrados, self.sort_col, self.sort_dir)
+
+    @rx.var
     def total_filtrados(self) -> int:
         return len(self.conceptos_filtrados)
 
@@ -234,9 +275,9 @@ class ConceptosState(rx.State):
 
     @rx.var
     def conceptos_pagina(self) -> list[dict]:
-        """Slice de la página actual sobre los conceptos ya filtrados."""
+        """Slice de la página actual sobre los conceptos filtrados y ordenados."""
         inicio = (self.pagina - 1) * self.por_pagina
-        return self.conceptos_filtrados[inicio : inicio + self.por_pagina]
+        return self.conceptos_ordenados[inicio : inicio + self.por_pagina]
 
     @rx.event
     async def load(self):
@@ -288,6 +329,18 @@ class ConceptosState(rx.State):
         if self.pagina >= self.total_paginas:
             return
         self.pagina += 1
+
+    # --- Orden por columna -------------------------------------------------
+
+    @rx.event
+    def set_sort(self, columna: str):
+        """Ordena por ``columna``; repetir la misma columna alterna asc/desc."""
+        if self.sort_col == columna:
+            self.sort_dir = "desc" if self.sort_dir == "asc" else "asc"
+        else:
+            self.sort_col = columna
+            self.sort_dir = "asc"
+        self.pagina = 1
 
     # --- Edición -----------------------------------------------------------
 
@@ -465,6 +518,10 @@ class PlanesState(rx.State):
     sin_configurar: bool = False
     busqueda: str = ""
 
+    # Orden por columna (click en la cabecera de la tabla).
+    sort_col: str = ""
+    sort_dir: str = "asc"
+
     # Paginación.
     pagina: int = 1
     por_pagina: int = 10
@@ -511,6 +568,11 @@ class PlanesState(rx.State):
         return resultado
 
     @rx.var
+    def planes_ordenados(self) -> list[dict]:
+        """Planes filtrados, ordenados por la columna activa."""
+        return ordenar_filas(self.planes_filtrados, self.sort_col, self.sort_dir)
+
+    @rx.var
     def total_filtrados(self) -> int:
         return len(self.planes_filtrados)
 
@@ -522,9 +584,9 @@ class PlanesState(rx.State):
 
     @rx.var
     def planes_pagina(self) -> list[dict]:
-        """Slice de la página actual sobre los planes ya filtrados."""
+        """Slice de la página actual sobre los planes filtrados y ordenados."""
         inicio = (self.pagina - 1) * self.por_pagina
-        return self.planes_filtrados[inicio : inicio + self.por_pagina]
+        return self.planes_ordenados[inicio : inicio + self.por_pagina]
 
     @rx.event
     async def load(self):
@@ -605,6 +667,18 @@ class PlanesState(rx.State):
             self.error = exc.detail
             return
         yield PlanesState.load
+
+    # --- Orden por columna -------------------------------------------------
+
+    @rx.event
+    def set_sort(self, columna: str):
+        """Ordena por ``columna``; repetir la misma columna alterna asc/desc."""
+        if self.sort_col == columna:
+            self.sort_dir = "desc" if self.sort_dir == "asc" else "asc"
+        else:
+            self.sort_col = columna
+            self.sort_dir = "asc"
+        self.pagina = 1
 
     # --- Edición -----------------------------------------------------------
 
@@ -774,6 +848,10 @@ class CobranzasState(rx.State):
     # Buscador (filtra cod_cobranza y cobranza, case-insensitive).
     busqueda: str = ""
 
+    # Orden por columna (click en la cabecera de la tabla).
+    sort_col: str = ""
+    sort_dir: str = "asc"
+
     # Paginación.
     pagina: int = 1
     por_pagina: int = 10
@@ -781,8 +859,26 @@ class CobranzasState(rx.State):
     # Diálogo de edición (solo descripción).
     editando: bool = False
     edit_id: int = 0
+    edit_cod_cobranza: str = ""
     edit_descripcion: str = ""
     guardando: bool = False
+
+    # Detalle del diálogo de edición: líneas (por periodo) o equipos/cuotas.
+    detalle_vista: str = DETALLE_VISTA_LINEAS
+    detalle_subvista: str = DETALLE_SUBVISTA_EQUIPOS
+    detalle_ciclos: list[dict] = []
+    detalle_periodo_id: int = 0
+    detalle_lineas: list[dict] = []
+    detalle_equipos: list[dict] = []
+    detalle_cuotas: list[dict] = []
+    detalle_cargando: bool = False
+    detalle_error: str = ""
+    detalle_pagina: int = 1
+    detalle_por_pagina: int = 10
+    # Un solo orden compartido por las 3 tablas del detalle (líneas, equipos y
+    # cuotas comparten la paginación).
+    detalle_sort_col: str = ""
+    detalle_sort_dir: str = "asc"
 
     # Diálogo de alta.
     nuevo_abierto: bool = False
@@ -805,6 +901,11 @@ class CobranzasState(rx.State):
         ]
 
     @rx.var
+    def cobranzas_ordenadas(self) -> list[dict]:
+        """Cobranzas filtradas, ordenadas por la columna activa."""
+        return ordenar_filas(self.cobranzas_filtradas, self.sort_col, self.sort_dir)
+
+    @rx.var
     def total_filtradas(self) -> int:
         return len(self.cobranzas_filtradas)
 
@@ -816,9 +917,113 @@ class CobranzasState(rx.State):
 
     @rx.var
     def cobranzas_pagina(self) -> list[dict]:
-        """Slice de la página actual sobre las cobranzas ya filtradas."""
+        """Slice de la página actual sobre las cobranzas filtradas y ordenadas."""
         inicio = (self.pagina - 1) * self.por_pagina
-        return self.cobranzas_filtradas[inicio : inicio + self.por_pagina]
+        return self.cobranzas_ordenadas[inicio : inicio + self.por_pagina]
+
+    @rx.var
+    def detalle_periodo_opciones(self) -> list[dict]:
+        """Opciones del combo de periodos (descendente, más reciente primero)."""
+        return _opciones_ciclos(self.detalle_ciclos)
+
+    @rx.var
+    def detalle_lineas_ordenadas(self) -> list[dict]:
+        """Líneas RAW (montos numéricos) ordenadas antes de formatear."""
+        return ordenar_filas(
+            self.detalle_lineas, self.detalle_sort_col, self.detalle_sort_dir
+        )
+
+    @rx.var
+    def detalle_lineas_filas(self) -> list[dict]:
+        """Filas de la tabla de líneas con los montos ya formateados."""
+        return [
+            {
+                "nro_linea": str(linea.get("nro_linea") or "—"),
+                "condicion": str(linea.get("condicion") or "—"),
+                "propietario": str(linea.get("propietario") or "—"),
+                "usuario": str(linea.get("usuario") or "—"),
+                "ciclo": str(linea.get("ciclo") or "—"),
+                "neto": _formatear_monto(linea.get("neto")),
+                "impuestos": _formatear_monto(linea.get("impuestos")),
+                "bruto": _formatear_monto(linea.get("bruto")),
+            }
+            for linea in self.detalle_lineas_ordenadas
+        ]
+
+    @rx.var
+    def detalle_equipos_ordenados(self) -> list[dict]:
+        """Equipos RAW (valor bruto numérico) ordenados antes de formatear."""
+        return ordenar_filas(
+            self.detalle_equipos, self.detalle_sort_col, self.detalle_sort_dir
+        )
+
+    @rx.var
+    def detalle_equipos_filas(self) -> list[dict]:
+        """Filas de la tabla de equipos con el valor bruto ya formateado."""
+        return [
+            {
+                "nro_linea": str(equipo.get("nro_linea") or "—"),
+                "descripcion": str(equipo.get("descripcion") or "—"),
+                "condicion": str(equipo.get("condicion") or "—"),
+                "cant_cuotas": (
+                    str(equipo.get("cant_cuotas")) if equipo.get("cant_cuotas") else "—"
+                ),
+                "primera_cuota": str(equipo.get("primera_cuota") or "—"),
+                "valor_bruto": _formatear_monto(equipo.get("valor_bruto")),
+            }
+            for equipo in self.detalle_equipos_ordenados
+        ]
+
+    @rx.var
+    def detalle_cuotas_ordenadas(self) -> list[dict]:
+        """Cuotas RAW ordenadas por la columna activa (antes de formatear).
+
+        La columna "Cuota" se ordena por ``nro_cuota`` (numérico), no por el
+        rótulo formateado ``N de TOTAL``.
+        """
+        return ordenar_filas(
+            self.detalle_cuotas, self.detalle_sort_col, self.detalle_sort_dir
+        )
+
+    @rx.var
+    def detalle_cuotas_filas(self) -> list[dict]:
+        """Filas de cuotas con el rótulo ``nro_cuota de cant_cuotas``."""
+        return [
+            {
+                "cuota": (
+                    f"{cuota.get('nro_cuota')} de {cuota.get('cant_cuotas')}"
+                    if cuota.get("cant_cuotas")
+                    else str(cuota.get("nro_cuota") or "—")
+                ),
+                "ciclo": str(cuota.get("ciclo") or "—"),
+                "descripcion": str(cuota.get("descripcion") or "—"),
+                "nro_linea": str(cuota.get("nro_linea") or "—"),
+                "condicion": str(cuota.get("condicion") or "—"),
+                "bruto": _formatear_monto(cuota.get("bruto")),
+            }
+            for cuota in self.detalle_cuotas_ordenadas
+        ]
+
+    @rx.var
+    def detalle_filas_actuales(self) -> list[dict]:
+        """Filas formateadas de la vista activa (sin paginar)."""
+        if self.detalle_vista == DETALLE_VISTA_LINEAS:
+            return self.detalle_lineas_filas
+        if self.detalle_subvista == DETALLE_SUBVISTA_EQUIPOS:
+            return self.detalle_equipos_filas
+        return self.detalle_cuotas_filas
+
+    @rx.var
+    def detalle_total_paginas(self) -> int:
+        if self.detalle_por_pagina <= 0:
+            return 1
+        return max(1, -(-len(self.detalle_filas_actuales) // self.detalle_por_pagina))
+
+    @rx.var
+    def detalle_filas_pagina(self) -> list[dict]:
+        """Slice de la página actual sobre las filas de la vista activa."""
+        inicio = (self.detalle_pagina - 1) * self.detalle_por_pagina
+        return self.detalle_filas_actuales[inicio : inicio + self.detalle_por_pagina]
 
     @rx.event
     async def load(self):
@@ -861,7 +1066,32 @@ class CobranzasState(rx.State):
             return
         self.pagina += 1
 
+    @rx.event
+    def set_sort(self, columna: str):
+        """Ordena por ``columna``; repetir la misma columna alterna asc/desc."""
+        if self.sort_col == columna:
+            self.sort_dir = "desc" if self.sort_dir == "asc" else "asc"
+        else:
+            self.sort_col = columna
+            self.sort_dir = "asc"
+        self.pagina = 1
+
     # --- Edición -----------------------------------------------------------
+
+    def _reset_detalle(self):
+        """Helper (no event): limpia el detalle y vuelve a Líneas/Equipos."""
+        self.edit_cod_cobranza = ""
+        self.detalle_vista = DETALLE_VISTA_LINEAS
+        self.detalle_subvista = DETALLE_SUBVISTA_EQUIPOS
+        self.detalle_ciclos = []
+        self.detalle_periodo_id = 0
+        self.detalle_lineas = []
+        self.detalle_equipos = []
+        self.detalle_cuotas = []
+        self.detalle_error = ""
+        self.detalle_pagina = 1
+        self.detalle_sort_col = ""
+        self.detalle_sort_dir = "asc"
 
     def _reset_edicion(self):
         """Helper (no event): deja el formulario de edición vacío y cerrado."""
@@ -869,14 +1099,18 @@ class CobranzasState(rx.State):
         self.edit_id = 0
         self.edit_descripcion = ""
         self.guardando = False
+        self._reset_detalle()
 
     @rx.event
     def abrir_edicion(self, cobranza: dict):
-        """Prellena el diálogo con la fila clickeada."""
+        """Prellena el diálogo con la fila clickeada y carga su detalle."""
+        self._reset_detalle()
         self.edit_id = int(cobranza.get("id") or 0)
+        self.edit_cod_cobranza = str(cobranza.get("cod_cobranza") or "")
         self.edit_descripcion = str(cobranza.get("cobranza") or "")
         self.editando = True
         self.error = ""
+        return CobranzasState.cargar_detalle
 
     @rx.event
     def cerrar_edicion(self):
@@ -893,6 +1127,134 @@ class CobranzasState(rx.State):
     @rx.event
     def set_edit_descripcion(self, value: str):
         self.edit_descripcion = value
+
+    # --- Detalle (líneas / equipos / cuotas) -------------------------------
+
+    async def _cargar_ciclos_detalle(self, token: str):
+        """Helper (no event): trae los periodos ordenados y elige el más reciente."""
+        try:
+            data = await api.list_ciclos(token, 1, 100)
+        except api.ApiError as exc:
+            self.detalle_ciclos = []
+            self.detalle_periodo_id = 0
+            self.detalle_error = exc.detail
+            return
+        ciclos = data.get("items") or []
+        self.detalle_ciclos = ciclos
+        if ciclos:
+            mas_reciente = max(ciclos, key=lambda c: int(c.get("anio_mes") or 0))
+            self.detalle_periodo_id = int(mas_reciente.get("id") or 0)
+        else:
+            self.detalle_periodo_id = 0
+
+    async def _cargar_detalle(self, token: str):
+        """Helper (no event): carga la tabla de la vista (y sub-vista) actual."""
+        cod_cobranza = self.edit_cod_cobranza
+        vista = (
+            DETALLE_VISTA_LINEAS
+            if self.detalle_vista == DETALLE_VISTA_LINEAS
+            else self.detalle_subvista
+        )
+        self.detalle_lineas = []
+        self.detalle_equipos = []
+        self.detalle_cuotas = []
+        if not cod_cobranza:
+            return
+        try:
+            if vista == DETALLE_VISTA_LINEAS:
+                if self.detalle_periodo_id:
+                    self.detalle_lineas = await api.list_cobranza_lineas(
+                        token, cod_cobranza, self.detalle_periodo_id
+                    )
+            elif vista == DETALLE_SUBVISTA_EQUIPOS:
+                self.detalle_equipos = await api.list_cobranza_equipos(
+                    token, cod_cobranza
+                )
+            else:
+                self.detalle_cuotas = await api.list_cobranza_cuotas(
+                    token, cod_cobranza
+                )
+        except api.ApiError as exc:
+            self.detalle_lineas = []
+            self.detalle_equipos = []
+            self.detalle_cuotas = []
+            self.detalle_error = exc.detail
+
+    @rx.event
+    async def cargar_detalle(self):
+        """Carga los periodos (una vez) y la tabla de la vista actual."""
+        auth = await self.get_state(AuthState)
+        if not auth.token:
+            # Sin sesión no se llama a la API (check_auth ya redirige al login).
+            self.detalle_ciclos = []
+            self.detalle_periodo_id = 0
+            self.detalle_lineas = []
+            self.detalle_equipos = []
+            self.detalle_cuotas = []
+            self.detalle_error = ""
+            return
+        self.detalle_cargando = True
+        self.detalle_error = ""
+        yield  # muestra el spinner antes de las llamadas HTTP
+        try:
+            if not self.detalle_ciclos:
+                await self._cargar_ciclos_detalle(auth.token)
+            await self._cargar_detalle(auth.token)
+        finally:
+            self.detalle_cargando = False
+
+    @rx.event
+    def set_detalle_vista(self, value: str):
+        """Cambia Líneas/Equipos y recarga la tabla de esa vista."""
+        self.detalle_vista = value
+        self.detalle_pagina = 1
+        self.detalle_sort_col = ""
+        self.detalle_sort_dir = "asc"
+        return CobranzasState.cargar_detalle
+
+    @rx.event
+    def set_detalle_subvista(self, value: str):
+        """Cambia Equipos/Cuotas y recarga la tabla de esa sub-vista."""
+        self.detalle_subvista = value
+        self.detalle_pagina = 1
+        self.detalle_sort_col = ""
+        self.detalle_sort_dir = "asc"
+        return CobranzasState.cargar_detalle
+
+    @rx.event
+    def seleccionar_periodo(self, valor: str):
+        """Cambia el periodo de la tabla de líneas y la recarga."""
+        self.detalle_periodo_id = int(valor or 0)
+        self.detalle_pagina = 1
+        self.detalle_sort_col = ""
+        self.detalle_sort_dir = "asc"
+        return CobranzasState.cargar_detalle
+
+    # --- Orden del detalle -------------------------------------------------
+
+    @rx.event
+    def set_detalle_sort(self, columna: str):
+        """Ordena el detalle por ``columna``; repetir alterna asc/desc."""
+        if self.detalle_sort_col == columna:
+            self.detalle_sort_dir = "desc" if self.detalle_sort_dir == "asc" else "asc"
+        else:
+            self.detalle_sort_col = columna
+            self.detalle_sort_dir = "asc"
+        self.detalle_pagina = 1
+
+    @rx.event
+    def detalle_pagina_anterior(self):
+        """Va a la página anterior de la tabla de detalle."""
+        if self.detalle_pagina <= 1:
+            return
+        self.detalle_pagina -= 1
+
+    @rx.event
+    def detalle_pagina_siguiente(self):
+        """Va a la página siguiente de la tabla de detalle."""
+        if self.detalle_pagina >= self.detalle_total_paginas:
+            return
+        self.detalle_pagina += 1
 
     @rx.event
     async def guardar_edicion(self):
@@ -1020,6 +1382,10 @@ class LineasState(rx.State):
     cobranzas_filtro: list[str] = []
     cobranza_busqueda: str = ""
 
+    # Orden por columna (click en la cabecera de la tabla).
+    sort_col: str = ""
+    sort_dir: str = "asc"
+
     # Paginación.
     pagina: int = 1
     por_pagina: int = 10
@@ -1034,6 +1400,31 @@ class LineasState(rx.State):
     edit_obs: str = ""
     edit_active: bool = True
     guardando: bool = False
+
+    # Equipos de la línea en el diálogo de edición (tabla de detalle).
+    edit_nro_linea: str = ""
+    equipos: list[dict] = []
+    equipos_pagina: int = 1
+    equipos_por_pagina: int = 10
+    equipos_cargando: bool = False
+    equipos_error: str = ""
+    equipos_sort_col: str = ""
+    equipos_sort_dir: str = "asc"
+
+    # Detalle del diálogo de edición: vista equipos/consumos y, dentro de
+    # consumos, agrupación por línea (resumen) o por concepto (detalle).
+    detalle_vista: str = LINEA_DETALLE_EQUIPOS
+    consumos_subvista: str = CONSUMOS_SUBVISTA_POR_LINEA
+    consumos_ciclos: list[dict] = []
+    consumos_ciclo_id: int = 0
+    consumos_resumen: list[dict] = []
+    consumos_detalle: list[dict] = []
+    consumos_pagina: int = 1
+    consumos_por_pagina: int = 10
+    consumos_cargando: bool = False
+    consumos_error: str = ""
+    consumos_sort_col: str = ""
+    consumos_sort_dir: str = "asc"
 
     # Diálogo de alta.
     nuevo_abierto: bool = False
@@ -1091,6 +1482,11 @@ class LineasState(rx.State):
         ]
 
     @rx.var
+    def lineas_ordenadas(self) -> list[dict]:
+        """Líneas filtradas, ordenadas por la columna activa."""
+        return ordenar_filas(self.lineas_filtradas, self.sort_col, self.sort_dir)
+
+    @rx.var
     def cobranza_filtro_opciones(self) -> list[dict]:
         """Opciones del combo de cobranza, acotadas por la búsqueda interna."""
         termino = self.cobranza_busqueda.strip().lower()
@@ -1119,9 +1515,113 @@ class LineasState(rx.State):
 
     @rx.var
     def lineas_pagina(self) -> list[dict]:
-        """Slice de la página actual sobre las líneas ya filtradas."""
+        """Slice de la página actual sobre las líneas filtradas y ordenadas."""
         inicio = (self.pagina - 1) * self.por_pagina
-        return self.lineas_filtradas[inicio : inicio + self.por_pagina]
+        return self.lineas_ordenadas[inicio : inicio + self.por_pagina]
+
+    @rx.var
+    def equipos_ordenados(self) -> list[dict]:
+        """Equipos RAW (valor bruto numérico) ordenados antes de formatear."""
+        return ordenar_filas(self.equipos, self.equipos_sort_col, self.equipos_sort_dir)
+
+    @rx.var
+    def equipos_filas(self) -> list[dict]:
+        """Filas de la tabla de equipos con el valor bruto ya formateado."""
+        return [
+            {
+                "nro_linea": str(equipo.get("nro_linea") or "—"),
+                "descripcion": str(equipo.get("descripcion") or "—"),
+                "condicion": str(equipo.get("condicion") or "—"),
+                "cant_cuotas": (
+                    str(equipo.get("cant_cuotas")) if equipo.get("cant_cuotas") else "—"
+                ),
+                "primera_cuota": str(equipo.get("primera_cuota") or "—"),
+                "valor_bruto": _formatear_monto(equipo.get("valor_bruto")),
+            }
+            for equipo in self.equipos_ordenados
+        ]
+
+    @rx.var
+    def equipos_total_paginas(self) -> int:
+        if self.equipos_por_pagina <= 0:
+            return 1
+        return max(1, -(-len(self.equipos_filas) // self.equipos_por_pagina))
+
+    @rx.var
+    def equipos_filas_pagina(self) -> list[dict]:
+        """Slice de la página actual sobre las filas de equipos."""
+        inicio = (self.equipos_pagina - 1) * self.equipos_por_pagina
+        return self.equipos_filas[inicio : inicio + self.equipos_por_pagina]
+
+    @rx.var
+    def consumos_ciclo_opciones(self) -> list[dict]:
+        """Opciones del combo de ciclos: "Todos" + ciclos descendentes."""
+        return _opciones_ciclos(self.consumos_ciclos, con_todos=True)
+
+    @rx.var
+    def consumos_resumen_ordenados(self) -> list[dict]:
+        """Consumo consolidado RAW ordenado antes de formatear los montos."""
+        return ordenar_filas(
+            self.consumos_resumen, self.consumos_sort_col, self.consumos_sort_dir
+        )
+
+    @rx.var
+    def consumos_resumen_filas(self) -> list[dict]:
+        """Filas del consumo consolidado por línea, con montos formateados."""
+        return [
+            {
+                "ciclo": str(consumo.get("ciclo") or "—"),
+                "id_plan": str(consumo.get("id_plan") or "—"),
+                "plan": str(consumo.get("plan") or "—"),
+                "neto": _formatear_monto(consumo.get("neto")),
+                "impuestos": _formatear_monto(consumo.get("impuestos")),
+                "bruto": _formatear_monto(consumo.get("bruto")),
+            }
+            for consumo in self.consumos_resumen_ordenados
+        ]
+
+    @rx.var
+    def consumos_detalle_ordenados(self) -> list[dict]:
+        """Consumo por concepto RAW ordenado antes de formatear los montos."""
+        return ordenar_filas(
+            self.consumos_detalle, self.consumos_sort_col, self.consumos_sort_dir
+        )
+
+    @rx.var
+    def consumos_detalle_filas(self) -> list[dict]:
+        """Filas del consumo desglosado por concepto, con montos formateados."""
+        return [
+            {
+                "ciclo": str(consumo.get("ciclo") or "—"),
+                "id_plan": str(consumo.get("id_plan") or "—"),
+                "plan": str(consumo.get("plan") or "—"),
+                "id_concepto": str(consumo.get("id_concepto") or "—"),
+                "concepto": str(consumo.get("concepto") or "—"),
+                "neto": _formatear_monto(consumo.get("neto")),
+                "impuestos": _formatear_monto(consumo.get("impuestos")),
+                "bruto": _formatear_monto(consumo.get("bruto")),
+            }
+            for consumo in self.consumos_detalle_ordenados
+        ]
+
+    @rx.var
+    def consumos_filas_actuales(self) -> list[dict]:
+        """Filas formateadas de la sub-vista activa (sin paginar)."""
+        if self.consumos_subvista == CONSUMOS_SUBVISTA_POR_CONCEPTO:
+            return self.consumos_detalle_filas
+        return self.consumos_resumen_filas
+
+    @rx.var
+    def consumos_total_paginas(self) -> int:
+        if self.consumos_por_pagina <= 0:
+            return 1
+        return max(1, -(-len(self.consumos_filas_actuales) // self.consumos_por_pagina))
+
+    @rx.var
+    def consumos_filas_pagina(self) -> list[dict]:
+        """Slice de la página actual sobre las filas de la sub-vista activa."""
+        inicio = (self.consumos_pagina - 1) * self.consumos_por_pagina
+        return self.consumos_filas_actuales[inicio : inicio + self.consumos_por_pagina]
 
     @rx.var
     def cobranza_opciones_select(self) -> list[dict]:
@@ -1194,6 +1694,16 @@ class LineasState(rx.State):
         self.cobranza_busqueda = ""
         self.pagina = 1
 
+    @rx.event
+    def set_sort(self, columna: str):
+        """Ordena por ``columna``; repetir la misma columna alterna asc/desc."""
+        if self.sort_col == columna:
+            self.sort_dir = "desc" if self.sort_dir == "asc" else "asc"
+        else:
+            self.sort_col = columna
+            self.sort_dir = "asc"
+        self.pagina = 1
+
     # --- Paginación ---------------------------------------------------------
 
     @rx.event
@@ -1236,6 +1746,20 @@ class LineasState(rx.State):
 
     # --- Edición -----------------------------------------------------------
 
+    def _reset_consumos(self):
+        """Helper (no event): vuelve a Equipos y limpia el detalle de consumos."""
+        self.detalle_vista = LINEA_DETALLE_EQUIPOS
+        self.consumos_subvista = CONSUMOS_SUBVISTA_POR_LINEA
+        self.consumos_ciclos = []
+        self.consumos_ciclo_id = 0
+        self.consumos_resumen = []
+        self.consumos_detalle = []
+        self.consumos_pagina = 1
+        self.consumos_sort_col = ""
+        self.consumos_sort_dir = "asc"
+        self.consumos_cargando = False
+        self.consumos_error = ""
+
     def _reset_edicion(self):
         """Helper (no event): deja el formulario de edición vacío y cerrado."""
         self.editando = False
@@ -1247,10 +1771,19 @@ class LineasState(rx.State):
         self.edit_obs = ""
         self.edit_active = True
         self.guardando = False
+        self.edit_nro_linea = ""
+        self.equipos = []
+        self.equipos_pagina = 1
+        self.equipos_sort_col = ""
+        self.equipos_sort_dir = "asc"
+        self.equipos_cargando = False
+        self.equipos_error = ""
+        self._reset_consumos()
 
     @rx.event
     def abrir_edicion(self, linea: dict):
-        """Prellena el diálogo con la fila clickeada."""
+        """Prellena el diálogo con la fila clickeada y carga sus equipos."""
+        self._reset_consumos()
         self.edit_id = int(linea.get("id") or 0)
         cobranza = linea.get("cobranza") or {}
         self.edit_cobranza = (
@@ -1263,6 +1796,11 @@ class LineasState(rx.State):
         self.edit_active = bool(linea.get("active"))
         self.editando = True
         self.error = ""
+        self.edit_nro_linea = str(linea.get("nro_linea") or "")
+        self.equipos = []
+        self.equipos_pagina = 1
+        self.equipos_error = ""
+        return LineasState.cargar_equipos
 
     @rx.event
     def cerrar_edicion(self):
@@ -1299,6 +1837,165 @@ class LineasState(rx.State):
     @rx.event
     def set_edit_active(self, value: bool):
         self.edit_active = value
+
+    # --- Orden de la tabla de equipos --------------------------------------
+
+    @rx.event
+    def set_equipos_sort(self, columna: str):
+        """Ordena la tabla de equipos; repetir la columna alterna asc/desc."""
+        if self.equipos_sort_col == columna:
+            self.equipos_sort_dir = "desc" if self.equipos_sort_dir == "asc" else "asc"
+        else:
+            self.equipos_sort_col = columna
+            self.equipos_sort_dir = "asc"
+        self.equipos_pagina = 1
+
+    # --- Equipos de la línea (detalle del diálogo) -------------------------
+
+    @rx.event
+    async def cargar_equipos(self):
+        """Trae los equipos de la línea seleccionada para la tabla de detalle."""
+        auth = await self.get_state(AuthState)
+        if not auth.token:
+            # Sin sesión no se llama a la API (check_auth ya redirige al login).
+            self.equipos = []
+            self.equipos_error = ""
+            return
+        if not self.edit_nro_linea:
+            self.equipos = []
+            self.equipos_error = ""
+            return
+        self.equipos_cargando = True
+        self.equipos_error = ""
+        self.equipos_pagina = 1
+        yield  # muestra el spinner antes de la llamada HTTP
+        try:
+            self.equipos = await api.list_linea_equipos(auth.token, self.edit_nro_linea)
+        except api.ApiError as exc:
+            self.equipos = []
+            self.equipos_error = exc.detail
+        finally:
+            self.equipos_cargando = False
+
+    @rx.event
+    def equipos_pagina_anterior(self):
+        """Va a la página anterior de la tabla de equipos."""
+        if self.equipos_pagina <= 1:
+            return
+        self.equipos_pagina -= 1
+
+    @rx.event
+    def equipos_pagina_siguiente(self):
+        """Va a la página siguiente de la tabla de equipos."""
+        if self.equipos_pagina >= self.equipos_total_paginas:
+            return
+        self.equipos_pagina += 1
+
+    # --- Orden de la tabla de consumos -------------------------------------
+
+    @rx.event
+    def set_consumos_sort(self, columna: str):
+        """Ordena la tabla de consumos; repetir la columna alterna asc/desc."""
+        if self.consumos_sort_col == columna:
+            self.consumos_sort_dir = (
+                "desc" if self.consumos_sort_dir == "asc" else "asc"
+            )
+        else:
+            self.consumos_sort_col = columna
+            self.consumos_sort_dir = "asc"
+        self.consumos_pagina = 1
+
+    # --- Consumos de la línea (detalle del diálogo) ------------------------
+
+    async def _cargar_ciclos_consumos(self, token: str):
+        """Helper (no event): trae los ciclos (el combo los ordena)."""
+        data = await api.list_ciclos(token, 1, 100)
+        self.consumos_ciclos = data.get("items") or []
+
+    async def _cargar_consumos_tabla(self, token: str):
+        """Helper (no event): carga la tabla de la sub-vista de consumos."""
+        nro_linea = self.edit_nro_linea
+        self.consumos_resumen = []
+        self.consumos_detalle = []
+        if not nro_linea:
+            return
+        if self.consumos_subvista == CONSUMOS_SUBVISTA_POR_CONCEPTO:
+            self.consumos_detalle = await api.list_linea_consumos_detalle(
+                token, nro_linea, ciclo_id=(self.consumos_ciclo_id or None)
+            )
+        else:
+            self.consumos_resumen = await api.list_linea_consumos_resumen(
+                token, nro_linea
+            )
+
+    @rx.event
+    async def cargar_consumos(self):
+        """Carga los ciclos (una vez) y la tabla de consumos de la línea."""
+        auth = await self.get_state(AuthState)
+        if not auth.token:
+            # Sin sesión no se llama a la API (check_auth ya redirige al login).
+            self.consumos_ciclos = []
+            self.consumos_ciclo_id = 0
+            self.consumos_resumen = []
+            self.consumos_detalle = []
+            self.consumos_error = ""
+            return
+        self.consumos_cargando = True
+        self.consumos_error = ""
+        yield  # muestra el spinner antes de las llamadas HTTP
+        try:
+            if not self.consumos_ciclos:
+                await self._cargar_ciclos_consumos(auth.token)
+            await self._cargar_consumos_tabla(auth.token)
+        except api.ApiError as exc:
+            self.consumos_resumen = []
+            self.consumos_detalle = []
+            self.consumos_error = exc.detail
+        finally:
+            self.consumos_cargando = False
+
+    @rx.event
+    def set_detalle_vista(self, value: str):
+        """Cambia Equipos/Consumos; al entrar a consumos carga la tabla."""
+        self.detalle_vista = value
+        if value != LINEA_DETALLE_CONSUMOS:
+            return
+        self.consumos_pagina = 1
+        self.consumos_sort_col = ""
+        self.consumos_sort_dir = "asc"
+        return LineasState.cargar_consumos
+
+    @rx.event
+    def set_consumos_subvista(self, value: str):
+        """Cambia Por línea/Por concepto y recarga la tabla de consumos."""
+        self.consumos_subvista = value
+        self.consumos_pagina = 1
+        self.consumos_sort_col = ""
+        self.consumos_sort_dir = "asc"
+        return LineasState.cargar_consumos
+
+    @rx.event
+    def seleccionar_consumos_ciclo(self, value: str):
+        """Cambia el ciclo del detalle por concepto (0 = todos) y recarga."""
+        self.consumos_ciclo_id = int(value or 0)
+        self.consumos_pagina = 1
+        self.consumos_sort_col = ""
+        self.consumos_sort_dir = "asc"
+        return LineasState.cargar_consumos
+
+    @rx.event
+    def consumos_pagina_anterior(self):
+        """Va a la página anterior de la tabla de consumos."""
+        if self.consumos_pagina <= 1:
+            return
+        self.consumos_pagina -= 1
+
+    @rx.event
+    def consumos_pagina_siguiente(self):
+        """Va a la página siguiente de la tabla de consumos."""
+        if self.consumos_pagina >= self.consumos_total_paginas:
+            return
+        self.consumos_pagina += 1
 
     def _validar_textos(self, propietario: str, usuario: str, obs: str) -> str:
         """Helper (no event): valida los campos de texto libres."""
@@ -1562,6 +2259,10 @@ class ResumenState(rx.State):
     cargando: bool = False
     error: str = ""
 
+    # Orden por columna: la clave es el nombre de la columna clickeada.
+    sort_col: str = ""
+    sort_dir: str = "asc"
+
     @rx.var
     def ciclo_opciones(self) -> list[dict]:
         """Opciones del select de ciclo: value = id (str), label YYYY-MM."""
@@ -1590,12 +2291,30 @@ class ResumenState(rx.State):
         ]
 
     @rx.var
+    def filas_ordenadas(self) -> list[dict]:
+        """Filas del resumen ordenadas por la columna activa.
+
+        ``filas`` viene de la API con los tipos reales (int/float/str), así que
+        el orden es el correcto antes de convertirlas a texto.
+        """
+        return ordenar_filas(self.filas, self.sort_col, self.sort_dir)
+
+    @rx.var
     def resumen_celdas(self) -> list[list[str]]:
         """Filas del resumen ya convertidas a texto, en el orden de ``columnas``."""
         return [
             [_formatear_celda(fila.get(columna)) for columna in self.columnas]
-            for fila in self.filas
+            for fila in self.filas_ordenadas
         ]
+
+    @rx.event
+    def set_sort(self, columna: str):
+        """Ordena por ``columna``; repetir la misma columna alterna asc/desc."""
+        if self.sort_col == columna:
+            self.sort_dir = "desc" if self.sort_dir == "asc" else "asc"
+        else:
+            self.sort_col = columna
+            self.sort_dir = "asc"
 
     async def _cargar_cobranzas(self, token: str):
         """Helper (no event): trae las cobranzas del snapshot del ciclo."""
@@ -1724,6 +2443,10 @@ class CicloDetalleState(rx.State):
     error: str = ""
     descargando: bool = False
 
+    # Orden por columna: la clave es el nombre de la columna clickeada.
+    sort_col: str = ""
+    sort_dir: str = "asc"
+
     @rx.var
     def cobranzas_opciones(self) -> list[dict]:
         """Checkboxes de cobranza: código + etiqueta legible."""
@@ -1738,12 +2461,26 @@ class CicloDetalleState(rx.State):
         ]
 
     @rx.var
+    def filas_ordenadas(self) -> list[dict]:
+        """Filas del resumen ordenadas por la columna activa."""
+        return ordenar_filas(self.filas, self.sort_col, self.sort_dir)
+
+    @rx.var
     def resumen_celdas(self) -> list[list[str]]:
         """Filas del resumen ya convertidas a texto, en el orden de ``columnas``."""
         return [
             [_formatear_celda(fila.get(columna)) for columna in self.columnas]
-            for fila in self.filas
+            for fila in self.filas_ordenadas
         ]
+
+    @rx.event
+    def set_sort(self, columna: str):
+        """Ordena por ``columna``; repetir la misma columna alterna asc/desc."""
+        if self.sort_col == columna:
+            self.sort_dir = "desc" if self.sort_dir == "asc" else "asc"
+        else:
+            self.sort_col = columna
+            self.sort_dir = "asc"
 
     def _reset(self):
         """Helper (no event): limpia el detalle antes de cargar otro ciclo."""
@@ -1968,7 +2705,7 @@ class ImportarState(AuthState):
         yield  # spinner en el botón
         try:
             contenido = await archivo.read()
-        except Exception:  # noqa: BLE001 - archivo ilegible/borrado
+        except Exception:  # archivo ilegible/borrado
             self.error = "No se pudo leer el archivo."
             self.importando = False
             return
@@ -1998,6 +2735,10 @@ class UsuariosState(AuthState):
     usuarios: list[dict] = []
     cargando: bool = False
     error: str = ""
+
+    # Orden por columna (click en la cabecera de la tabla).
+    sort_col: str = ""
+    sort_dir: str = "asc"
 
     # Diálogo de alta.
     nuevo_abierto: bool = False
@@ -2036,6 +2777,22 @@ class UsuariosState(AuthState):
             self.error = exc.detail
         finally:
             self.cargando = False
+
+    # --- Orden por columna -------------------------------------------------
+
+    @rx.var
+    def usuarios_ordenados(self) -> list[dict]:
+        """Usuarios ordenados por la columna activa."""
+        return ordenar_filas(self.usuarios, self.sort_col, self.sort_dir)
+
+    @rx.event
+    def set_sort(self, columna: str):
+        """Ordena por ``columna``; repetir la misma columna alterna asc/desc."""
+        if self.sort_col == columna:
+            self.sort_dir = "desc" if self.sort_dir == "asc" else "asc"
+        else:
+            self.sort_col = columna
+            self.sort_dir = "asc"
 
     # --- Alta --------------------------------------------------------------
 
@@ -2200,6 +2957,10 @@ class EquiposState(rx.State):
     filtro_cobranzas: list[str] = []
     cobranza_busqueda: str = ""
 
+    # Orden por columna (click en la cabecera de la tabla).
+    sort_col: str = ""
+    sort_dir: str = "asc"
+
     # Paginación.
     pagina: int = 1
     por_pagina: int = 10
@@ -2235,8 +2996,8 @@ class EquiposState(rx.State):
     def lineas_opciones_select(self) -> list[dict]:
         """Opciones del select de línea (alta): value = id, label = nro_linea."""
         return [
-            {"value": str(l.get("id")), "label": str(l.get("nro_linea") or "")}
-            for l in self.lineas_opciones
+            {"value": str(linea.get("id")), "label": str(linea.get("nro_linea") or "")}
+            for linea in self.lineas_opciones
         ]
 
     @rx.var
@@ -2312,9 +3073,14 @@ class EquiposState(rx.State):
         return max(1, -(-self.total_filtrados // self.por_pagina))
 
     @rx.var
+    def equipos_ordenados(self) -> list[dict]:
+        """Equipos filtrados, ordenados por la columna activa."""
+        return ordenar_filas(self.equipos_filtrados, self.sort_col, self.sort_dir)
+
+    @rx.var
     def equipos_pagina(self) -> list[dict]:
         inicio = (self.pagina - 1) * self.por_pagina
-        return self.equipos_filtrados[inicio : inicio + self.por_pagina]
+        return self.equipos_ordenados[inicio : inicio + self.por_pagina]
 
     @rx.event
     async def load(self):
@@ -2373,6 +3139,16 @@ class EquiposState(rx.State):
     def limpiar_cobranzas_filtro(self):
         self.filtro_cobranzas = []
         self.cobranza_busqueda = ""
+        self.pagina = 1
+
+    @rx.event
+    def set_sort(self, columna: str):
+        """Ordena por ``columna``; repetir la misma columna alterna asc/desc."""
+        if self.sort_col == columna:
+            self.sort_dir = "desc" if self.sort_dir == "asc" else "asc"
+        else:
+            self.sort_col = columna
+            self.sort_dir = "asc"
         self.pagina = 1
 
     # --- Paginación ---------------------------------------------------------
@@ -2621,3 +3397,10 @@ class EquiposState(rx.State):
             return
         self._reset_edicion()
         yield EquiposState.load
+
+
+# Import al final a propósito: ``components/__init__`` importa ``layout``, que a
+# su vez importa este módulo (``AuthState``). Si se importara arriba, el ciclo
+# rompe la carga (``AuthState`` todavía no existe). ``ordenar_filas`` solo se
+# usa dentro de handlers y Vars, así que se resuelve recién en runtime.
+from .components.tablas import ordenar_filas  # noqa: E402

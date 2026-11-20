@@ -8,6 +8,7 @@ un aviso. El backend además exige rol admin en cada endpoint.
 import reflex as rx
 
 from ..components.layout import shell
+from ..components.tablas import cabecera_ordenable
 from ..state import UsuariosState
 
 
@@ -32,15 +33,33 @@ def usuarios_tabla() -> rx.Component:
     return rx.table.root(
         rx.table.header(
             rx.table.row(
-                rx.table.column_header_cell("Usuario"),
-                rx.table.column_header_cell("Rol"),
-                rx.table.column_header_cell("Estado"),
+                cabecera_ordenable(
+                    "Usuario",
+                    "username",
+                    UsuariosState.sort_col,
+                    UsuariosState.sort_dir,
+                    UsuariosState.set_sort,
+                ),
+                cabecera_ordenable(
+                    "Rol",
+                    "role",
+                    UsuariosState.sort_col,
+                    UsuariosState.sort_dir,
+                    UsuariosState.set_sort,
+                ),
+                cabecera_ordenable(
+                    "Estado",
+                    "active",
+                    UsuariosState.sort_col,
+                    UsuariosState.sort_dir,
+                    UsuariosState.set_sort,
+                ),
                 rx.table.column_header_cell("Acciones"),
             ),
         ),
         rx.table.body(
             rx.foreach(
-                UsuariosState.usuarios,
+                UsuariosState.usuarios_ordenados,
                 lambda usuario: rx.table.row(
                     rx.table.row_header_cell(usuario["username"]),
                     rx.table.cell(

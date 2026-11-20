@@ -14,7 +14,8 @@ from ..components.filtros import (
     paginacion,
 )
 from ..components.layout import shell
-from ..state import CONDICION_OPCIONES, TIPO_VACIO, EquiposState
+from ..components.tablas import cabecera_ordenable
+from ..state import CONDICION_OPCIONES, EquiposState
 
 
 def equipos_tabla() -> rx.Component:
@@ -22,13 +23,55 @@ def equipos_tabla() -> rx.Component:
     return rx.table.root(
         rx.table.header(
             rx.table.row(
-                rx.table.column_header_cell("Descripción"),
-                rx.table.column_header_cell("N° Serie"),
-                rx.table.column_header_cell("Línea"),
-                rx.table.column_header_cell("Cobranza"),
-                rx.table.column_header_cell("Condición"),
-                rx.table.column_header_cell("1ª cuota"),
-                rx.table.column_header_cell("Cuotas"),
+                cabecera_ordenable(
+                    "Descripción",
+                    "descripcion",
+                    EquiposState.sort_col,
+                    EquiposState.sort_dir,
+                    EquiposState.set_sort,
+                ),
+                cabecera_ordenable(
+                    "N° Serie",
+                    "nro_serie",
+                    EquiposState.sort_col,
+                    EquiposState.sort_dir,
+                    EquiposState.set_sort,
+                ),
+                cabecera_ordenable(
+                    "Línea",
+                    "linea_nro",
+                    EquiposState.sort_col,
+                    EquiposState.sort_dir,
+                    EquiposState.set_sort,
+                ),
+                cabecera_ordenable(
+                    "Cobranza",
+                    "cobranza_codigo",
+                    EquiposState.sort_col,
+                    EquiposState.sort_dir,
+                    EquiposState.set_sort,
+                ),
+                cabecera_ordenable(
+                    "Condición",
+                    "condicion",
+                    EquiposState.sort_col,
+                    EquiposState.sort_dir,
+                    EquiposState.set_sort,
+                ),
+                cabecera_ordenable(
+                    "1ª cuota",
+                    "aniomes_primera_cuota",
+                    EquiposState.sort_col,
+                    EquiposState.sort_dir,
+                    EquiposState.set_sort,
+                ),
+                cabecera_ordenable(
+                    "Cuotas",
+                    "cant_cuotas",
+                    EquiposState.sort_col,
+                    EquiposState.sort_dir,
+                    EquiposState.set_sort,
+                ),
                 rx.table.column_header_cell("Acciones"),
             ),
         ),

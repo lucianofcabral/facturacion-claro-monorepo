@@ -238,6 +238,117 @@ async def update_cobranza(token: str, id: int, data: dict) -> dict[str, Any]:
     return response.json()
 
 
+async def list_cobranza_lineas(
+    token: str, cod_cobranza: str, ciclo_id: int
+) -> list[dict[str, Any]]:
+    """Líneas de la cobranza con consumo en el ciclo (detalle del diálogo).
+
+    Cada ítem trae ``neto``/``impuestos``/``bruto`` (suma de consumos de la
+    línea en el ciclo) y ``ciclo`` con el ``anio_mes`` (ej. 202610).
+    """
+    try:
+        async with _new_client() as client:
+            response = await client.get(
+                f"/cobranzas/{cod_cobranza}/lineas",
+                params={"ciclo_id": ciclo_id},
+                headers=auth_headers(token),
+            )
+    except httpx.HTTPError as exc:
+        raise ApiError("No se pudo conectar con la API.") from exc
+    if response.status_code != httpx.codes.OK:
+        raise ApiError(_error_detail(response), response.status_code)
+    return response.json()
+
+
+async def list_cobranza_equipos(token: str, cod_cobranza: str) -> list[dict[str, Any]]:
+    """Equipos de la cobranza para la tabla de detalle (sin ``nro_serie``)."""
+    try:
+        async with _new_client() as client:
+            response = await client.get(
+                f"/cobranzas/{cod_cobranza}/equipos",
+                headers=auth_headers(token),
+            )
+    except httpx.HTTPError as exc:
+        raise ApiError("No se pudo conectar con la API.") from exc
+    if response.status_code != httpx.codes.OK:
+        raise ApiError(_error_detail(response), response.status_code)
+    return response.json()
+
+
+async def list_linea_equipos(token: str, nro_linea: str) -> list[dict[str, Any]]:
+    """Equipos de una línea (misma forma que el detalle de cobranzas)."""
+    try:
+        async with _new_client() as client:
+            response = await client.get(
+                f"/lineas/{nro_linea}/equipos",
+                headers=auth_headers(token),
+            )
+    except httpx.HTTPError as exc:
+        raise ApiError("No se pudo conectar con la API.") from exc
+    if response.status_code != httpx.codes.OK:
+        raise ApiError(_error_detail(response), response.status_code)
+    return response.json()
+
+
+async def list_linea_consumos_resumen(
+    token: str, nro_linea: str
+) -> list[dict[str, Any]]:
+    """Consumos de la línea consolidados por ciclo+plan (sin concepto)."""
+    try:
+        async with _new_client() as client:
+            response = await client.get(
+                f"/lineas/{nro_linea}/consumos/resumen",
+                headers=auth_headers(token),
+            )
+    except httpx.HTTPError as exc:
+        raise ApiError("No se pudo conectar con la API.") from exc
+    if response.status_code != httpx.codes.OK:
+        raise ApiError(_error_detail(response), response.status_code)
+    return response.json()
+
+
+async def list_linea_consumos_detalle(
+    token: str, nro_linea: str, ciclo_id: int | None = None
+) -> list[dict[str, Any]]:
+    """Consumos de la línea desglosados por concepto.
+
+    ``ciclo_id`` es opcional: si no se pasa (o es 0), la API devuelve todos
+    los ciclos. ``ciclo`` en cada ítem es el ``anio_mes`` (ej. 202610).
+    """
+    params = {"ciclo_id": ciclo_id} if ciclo_id else None
+    try:
+        async with _new_client() as client:
+            response = await client.get(
+                f"/lineas/{nro_linea}/consumos/detalle",
+                params=params,
+                headers=auth_headers(token),
+            )
+    except httpx.HTTPError as exc:
+        raise ApiError("No se pudo conectar con la API.") from exc
+    if response.status_code != httpx.codes.OK:
+        raise ApiError(_error_detail(response), response.status_code)
+    return response.json()
+
+
+async def list_cobranza_cuotas(token: str, cod_cobranza: str) -> list[dict[str, Any]]:
+    """Cuotas de los equipos de la cobranza (detalle del diálogo).
+
+    ``cant_cuotas`` es el total de cuotas del equipo y ``ciclo`` el
+    ``anio_mes`` de la cuota.
+    """
+    try:
+        async with _new_client() as client:
+            response = await client.get(
+                f"/cobranzas/{cod_cobranza}/cuotas",
+                headers=auth_headers(token),
+            )
+    except httpx.HTTPError as exc:
+        raise ApiError("No se pudo conectar con la API.") from exc
+    if response.status_code != httpx.codes.OK:
+        raise ApiError(_error_detail(response), response.status_code)
+    return response.json()
+
+
 async def list_lineas(token: str) -> list[dict[str, Any]]:
     """Llama a ``GET /lineas`` con el token y devuelve la lista.
 

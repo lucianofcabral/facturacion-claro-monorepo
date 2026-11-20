@@ -7,6 +7,7 @@ reusarlos en la página de detalle de un ciclo (``CicloDetalleState``).
 import reflex as rx
 
 from ..components.layout import shell
+from ..components.tablas import cabecera_ordenable
 from ..state import ResumenState
 
 
@@ -57,13 +58,23 @@ def resumen_checkboxes(state=ResumenState) -> rx.Component:
 
 
 def resumen_tabla(state=ResumenState) -> rx.Component:
-    """Tabla genérica: header desde ``columnas`` y filas ya formateadas."""
+    """Tabla genérica: header desde ``columnas`` y filas ya formateadas.
+
+    Cada cabecera es clicable y ordena por la columna clickeada (la clave es el
+    propio nombre de la columna, que es la clave del dict de cada fila).
+    """
     return rx.table.root(
         rx.table.header(
             rx.table.row(
                 rx.foreach(
                     state.columnas,
-                    lambda columna: rx.table.column_header_cell(columna),
+                    lambda columna: cabecera_ordenable(
+                        columna,
+                        columna,
+                        state.sort_col,
+                        state.sort_dir,
+                        state.set_sort,
+                    ),
                 ),
             ),
         ),
