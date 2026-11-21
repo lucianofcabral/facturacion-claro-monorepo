@@ -569,6 +569,24 @@ async def post_cierre(token: str, ciclo_id: int) -> dict[str, Any]:
     return response.json()
 
 
+async def delete_cierre(token: str, ciclo_id: int) -> None:
+    """Reabre el ciclo (``DELETE /ciclos/{id}/cierre``).
+
+    Desmarca el cierre vigente (``vigente=False``) para poder corregir cuotas.
+    """
+    try:
+        async with _new_client() as client:
+            response = await client.delete(
+                f"/ciclos/{ciclo_id}/cierre",
+                headers=auth_headers(token),
+            )
+    except httpx.HTTPError as exc:
+        raise ApiError("No se pudo conectar con la API.") from exc
+    if response.status_code != httpx.codes.NO_CONTENT:
+        raise ApiError(_error_detail(response), response.status_code)
+    return None
+
+
 async def post_asiento(token: str, ciclo_id: int) -> bytes:
     """Llama a ``POST /ciclos/{id}/asiento`` y devuelve los bytes del PDF.
 
@@ -806,3 +824,74 @@ async def update_equipo(token: str, id: int, data: dict) -> dict[str, Any]:
     if response.status_code != httpx.codes.OK:
         raise ApiError(_error_detail(response), response.status_code)
     return response.json()
+
+
+async def list_equipo_cuotas(token: str, id: int) -> list[dict[str, Any]]:
+    """Cuotas de un equipo (``GET /equipos/{id}/cuotas``).
+
+    Cada cuota trae ``pagada`` (True si su ciclo tiene cierre vigente),
+    ``ciclo`` (``anio_mes``), ``ciclo_id``, ``nro_cuota``, ``cant_cuotas``,
+    ``neto``, ``impuestos`` y ``bruto``.
+    """
+    try:
+        async with _new_client() as client:
+            response = await client.get(
+                f"/equipos/{id}/cuotas",
+                headers=auth_headers(token),
+            )
+    except httpx.HTTPError as exc:
+        raise ApiError("No se pudo conectar con la API.") from exc
+    if response.status_code != httpx.codes.OK:
+        raise ApiError(_error_detail(response), response.status_code)
+    return response.json()
+
+
+async def create_equipo_cuota(
+    token: str, equipo_id: int, data: dict
+) -> dict[str, Any]:
+    """Alta de cuota (``POST /equipos/{id}/cuotas``). Devuelve la entidad (201)."""
+    try:
+        async with _new_client() as client:
+            response = await client.post(
+                f"/equipos/{equipo_id}/cuotas",
+                json=data,
+                headers=auth_headers(token),
+            )
+    except httpx.HTTPError as exc:
+        raise ApiError("No se pudo conectar con la API.") from exc
+    if response.status_code != httpx.codes.CREATED:
+        raise ApiError(_error_detail(response), response.status_code)
+    return response.json()
+
+
+async def update_equipo_cuota(
+    token: str, equipo_id: int, ciclo_id: int, data: dict
+) -> dict[str, Any]:
+    """Edita montos de una cuota (``PUT /equipos/{id}/cuotas/{ciclo_id}``)."""
+    try:
+        async with _new_client() as client:
+            response = await client.put(
+                f"/equipos/{equipo_id}/cuotas/{ciclo_id}",
+                json=data,
+                headers=auth_headers(token),
+            )
+    except httpx.HTTPError as exc:
+        raise ApiError("No se pudo conectar con la API.") from exc
+    if response.status_code != httpx.codes.OK:
+        raise ApiError(_error_detail(response), response.status_code)
+    return response.json()
+
+
+async def delete_equipo_cuota(token: str, equipo_id: int, ciclo_id: int) -> None:
+    """Elimina una cuota (``DELETE /equipos/{id}/cuotas/{ciclo_id}``)."""
+    try:
+        async with _new_client() as client:
+            response = await client.delete(
+                f"/equipos/{equipo_id}/cuotas/{ciclo_id}",
+                headers=auth_headers(token),
+            )
+    except httpx.HTTPError as exc:
+        raise ApiError("No se pudo conectar con la API.") from exc
+    if response.status_code != httpx.codes.NO_CONTENT:
+        raise ApiError(_error_detail(response), response.status_code)
+    return None

@@ -355,6 +355,50 @@ def ciclo_detalle_boton_cerrar() -> rx.Component:
     )
 
 
+def ciclo_detalle_boton_reabrir() -> rx.Component:
+    """Botón "Reabrir ciclo" con confirmación (desmarca el cierre vigente)."""
+    return rx.alert_dialog.root(
+        rx.alert_dialog.trigger(
+            rx.button(
+                rx.icon("lock_open", size=16),
+                "Reabrir ciclo",
+                color_scheme="amber",
+                size="3",
+                disabled=rx.cond(
+                    CicloDetalleState.hay_cierre,
+                    CicloDetalleState.reabriendo,
+                    True,
+                ),
+            ),
+        ),
+        rx.alert_dialog.content(
+            rx.alert_dialog.title("Reabrir el ciclo"),
+            rx.alert_dialog.description(
+                "Se desmarca el cierre vigente para poder corregir cuotas. "
+                "El cierre anterior y sus snapshots quedan como historial. "
+                "¿Confirmás?",
+                size="2",
+            ),
+            rx.hstack(
+                rx.alert_dialog.cancel(
+                    rx.button("Cancelar", variant="soft", color_scheme="gray")
+                ),
+                rx.alert_dialog.action(
+                    rx.button(
+                        "Reabrir",
+                        color_scheme="amber",
+                        on_click=CicloDetalleState.reabrir_ciclo,
+                    ),
+                ),
+                spacing="3",
+                justify="end",
+                width="100%",
+                margin_top="1em",
+            ),
+        ),
+    )
+
+
 def ciclo_detalle_tab_cierre() -> rx.Component:
     """Pestaña Cierre: estado del cierre vigente y acción de cerrar."""
     return rx.card(
@@ -392,6 +436,7 @@ def ciclo_detalle_tab_cierre() -> rx.Component:
             ),
             rx.hstack(
                 ciclo_detalle_boton_cerrar(),
+                ciclo_detalle_boton_reabrir(),
                 rx.button(
                     rx.icon("refresh-cw", size=16),
                     "Actualizar estado",

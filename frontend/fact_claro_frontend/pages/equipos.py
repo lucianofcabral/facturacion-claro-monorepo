@@ -313,6 +313,208 @@ def equipos_dialogo_nuevo() -> rx.Component:
     )
 
 
+def _campos_montos_cuota(modo: str) -> rx.Component:
+    """Tres inputs de montos para alta/edición de cuota."""
+    if modo == "nuevo":
+        neto = EquiposState.cuota_nuevo_neto
+        impuestos = EquiposState.cuota_nuevo_impuestos
+        bruto = EquiposState.cuota_nuevo_bruto
+        on_neto = EquiposState.set_cuota_nuevo_neto
+        on_impuestos = EquiposState.set_cuota_nuevo_impuestos
+        on_bruto = EquiposState.set_cuota_nuevo_bruto
+    else:
+        neto = EquiposState.cuota_edit_neto
+        impuestos = EquiposState.cuota_edit_impuestos
+        bruto = EquiposState.cuota_edit_bruto
+        on_neto = EquiposState.set_cuota_edit_neto
+        on_impuestos = EquiposState.set_cuota_edit_impuestos
+        on_bruto = EquiposState.set_cuota_edit_bruto
+    return rx.hstack(
+        rx.vstack(
+            rx.text("Neto", size="1", weight="medium"),
+            rx.input(value=neto, on_change=on_neto, placeholder="0.00", size="1"),
+            spacing="1",
+            width="100%",
+        ),
+        rx.vstack(
+            rx.text("Impuestos", size="1", weight="medium"),
+            rx.input(value=impuestos, on_change=on_impuestos, placeholder="0.00", size="1"),
+            spacing="1",
+            width="100%",
+        ),
+        rx.vstack(
+            rx.text("Bruto", size="1", weight="medium"),
+            rx.input(value=bruto, on_change=on_bruto, placeholder="0.00", size="1"),
+            spacing="1",
+            width="100%",
+        ),
+        spacing="2",
+        width="100%",
+    )
+
+
+def _cuota_en_edicion() -> rx.Component:
+    """Form inline para editar los montos de la cuota activa."""
+    return rx.box(
+        rx.vstack(
+            _campos_montos_cuota("editar"),
+            rx.hstack(
+                rx.button(
+                    "Cancelar",
+                    variant="soft",
+                    color_scheme="gray",
+                    size="1",
+                    on_click=EquiposState.cancelar_cuota_edicion,
+                ),
+                rx.button(
+                    "Guardar",
+                    size="1",
+                    on_click=EquiposState.guardar_cuota_edicion,
+                    disabled=EquiposState.cuota_edit_guardando,
+                ),
+                spacing="2",
+                justify="end",
+                width="100%",
+            ),
+            spacing="2",
+            width="100%",
+        ),
+        bg=rx.color("gray", 2),
+        padding="8px",
+        border_radius="6px",
+        width="100%",
+    )
+
+
+def _cuotas_edicion() -> rx.Component:
+    """Cuotas del equipo en edición: ver/editar/agregar/eliminar cuotas.
+
+    Las pagadas (ciclo con cierre vigente) son de solo lectura.
+    """
+    return rx.vstack(
+        rx.hstack(
+            rx.text("Cuotas", size="2", weight="medium"),
+            rx.spacer(),
+            rx.button(
+                rx.icon("plus", size=14),
+                "Agregar cuota",
+                size="1",
+                variant="soft",
+                on_click=EquiposState.abrir_cuota_nuevo,
+            ),
+            width="100%",
+            align="center",
+        ),
+        rx.cond(
+            EquiposState.cuota_nuevo_abierto,
+            rx.box(
+                rx.vstack(
+                    rx.text("Nueva cuota", size="2", weight="medium"),
+                    opciones_select(
+                        EquiposState.cuota_ciclos_opciones_select,
+                        EquiposState.cuota_nuevo_ciclo_id,
+                        EquiposState.set_cuota_nuevo_ciclo_id,
+                    ),
+                    _campos_montos_cuota("nuevo"),
+                    rx.cond(
+                        EquiposState.cuota_nuevo_error != "",
+                        rx.text(
+                            EquiposState.cuota_nuevo_error,
+                            size="2",
+                            color=rx.color("red", 11),
+                        ),
+                        rx.fragment(),
+                    ),
+                    rx.hstack(
+                        rx.button(
+                            "Cancelar",
+                            variant="soft",
+                            color_scheme="gray",
+                            size="1",
+                            on_click=EquiposState.cerrar_cuota_nuevo,
+                        ),
+                        rx.button(
+                            "Guardar",
+                            size="1",
+                            on_click=EquiposState.guardar_cuota_nuevo,
+                            disabled=EquiposState.cuota_nuevo_guardando,
+                        ),
+                        spacing="2",
+                        justify="end",
+                        width="100%",
+                    ),
+                    spacing="2",
+                    width="100%",
+                ),
+                bg=rx.color("gray", 2),
+                padding="8px",
+                border_radius="6px",
+                width="100%",
+            ),
+            rx.fragment(),
+        ),
+        rx.cond(
+            EquiposState.edit_cuotas_filas.length() == 0,
+            rx.text("Sin cuotas cargadas.", size="2", color=rx.color("gray", 11)),
+            rx.vstack(
+                rx.foreach(
+                    EquiposState.edit_cuotas_filas,
+                    lambda cuota: rx.cond(
+                        EquiposState.cuota_edit_ciclo_id == cuota["ciclo_id"],
+                        _cuota_en_edicion(),
+                        rx.box(
+                            rx.hstack(
+                                rx.text(cuota["rotulo"], size="2", weight="medium"),
+                                rx.text(cuota["ciclo"], size="2"),
+                                rx.text(cuota["bruto"], size="2"),
+                                rx.spacer(),
+                                rx.cond(
+                                    cuota["pagada"],
+                                    rx.badge("Pagada", color_scheme="green", variant="soft"),
+                                    rx.hstack(
+                                        rx.badge("Pendiente", color_scheme="gray", variant="soft"),
+                                        rx.button(
+                                            rx.icon("pencil", size=12),
+                                            size="1",
+                                            variant="ghost",
+                                            on_click=EquiposState.abrir_cuota_edicion(cuota),
+                                        ),
+                                        rx.button(
+                                            rx.icon("trash", size=12),
+                                            size="1",
+                                            variant="ghost",
+                                            color_scheme="red",
+                                            on_click=EquiposState.eliminar_cuota(cuota),
+                                        ),
+                                        spacing="1",
+                                        align="center",
+                                    ),
+                                ),
+                                spacing="3",
+                                width="100%",
+                                align="center",
+                            ),
+                            bg=rx.cond(
+                                cuota["pagada"],
+                                rx.color("green", 3),
+                                rx.color("gray", 1),
+                            ),
+                            padding="8px",
+                            border_radius="6px",
+                            width="100%",
+                        ),
+                    ),
+                ),
+                spacing="2",
+                width="100%",
+            ),
+        ),
+        spacing="2",
+        width="100%",
+        align="start",
+    )
+
+
 def equipos_dialogo_edicion() -> rx.Component:
     """Diálogo de edición de equipo (PUT /equipos/{id})."""
     return rx.dialog.root(
@@ -375,6 +577,7 @@ def equipos_dialogo_edicion() -> rx.Component:
                     align="start",
                 ),
                 _campos_montos("editar"),
+                _cuotas_edicion(),
                 rx.cond(
                     EquiposState.error != "",
                     rx.text(

@@ -2477,6 +2477,7 @@ class CicloDetalleState(rx.State):
     # ``None`` cuando el ciclo todavía no fue cerrado.
     cierre_estado: dict | None = None
     cerrando: bool = False
+    reabriendo: bool = False
     descargando_asiento: bool = False
 
     # Archivos del ciclo (pestaña "Archivos"): metadatos, sin el contenido.
@@ -2739,6 +2740,7 @@ class CicloDetalleState(rx.State):
         self.descargando = False
         self.cierre_estado = None
         self.cerrando = False
+        self.reabriendo = False
         self.descargando_asiento = False
         self.documentos = []
         self.documentos_pagina = 1
@@ -2961,6 +2963,33 @@ class CicloDetalleState(rx.State):
         # El cierre genera la factura y el asiento: se persisten como
         # documentos del ciclo y la pestaña "Archivos" debe mostrarlos.
         await self._cargar_documentos(auth.token)
+
+    @rx.event
+    async def reabrir_ciclo(self):
+        """Reabre el ciclo (``DELETE /ciclos/{id}/cierre``) y refresca el hub.
+
+        Desmarca el cierre vigente para poder corregir cuotas; el cierre
+        anterior y sus snapshots quedan como historial.
+        """
+        auth = await self.get_state(AuthState)
+        if not auth.token:
+            self.error = "Sesión no iniciada."
+            return
+        if not self.id_ciclo:
+            self.error = "No hay ciclo seleccionado."
+            return
+        self.reabriendo = True
+        self.error = ""
+        yield
+        try:
+            await api.delete_cierre(auth.token, self.id_ciclo)
+        except api.ApiError as exc:
+            self.error = exc.detail
+            self.reabriendo = False
+            return
+        self.reabriendo = False
+        await self._cargar_cierre(auth.token)
+        await self._resolver_encabezado(auth.token)
 
     @rx.event
     async def descargar_asiento(self):
@@ -3684,7 +3713,23 @@ class EquiposState(rx.State):
     edit_valor_neto: str = ""
     edit_valor_impuestos: str = ""
     edit_valor_bruto: str = ""
+    edit_cuotas: list[dict] = []
     edit_guardando: bool = False
+
+    # Gestión de cuotas dentro del diálogo de edición.
+    cuota_ciclos_opciones: list[dict] = []
+    cuota_nuevo_abierto: bool = False
+    cuota_nuevo_ciclo_id: str = TIPO_VACIO
+    cuota_nuevo_neto: str = ""
+    cuota_nuevo_impuestos: str = ""
+    cuota_nuevo_bruto: str = ""
+    cuota_nuevo_guardando: bool = False
+    cuota_nuevo_error: str = ""
+    cuota_edit_ciclo_id: int = 0
+    cuota_edit_neto: str = ""
+    cuota_edit_impuestos: str = ""
+    cuota_edit_bruto: str = ""
+    cuota_edit_guardando: bool = False
 
     @rx.var
     def lineas_opciones_select(self) -> list[dict]:
@@ -3775,6 +3820,35 @@ class EquiposState(rx.State):
     def equipos_pagina(self) -> list[dict]:
         inicio = (self.pagina - 1) * self.por_pagina
         return self.equipos_ordenados[inicio : inicio + self.por_pagina]
+
+    @rx.var
+    def edit_cuotas_filas(self) -> list[dict]:
+        """Cuotas del equipo en edición, con rótulo/monto ya formateados."""
+        return [
+            {
+                "ciclo_id": int(cuota.get("ciclo_id") or 0),
+                "rotulo": (
+                    f"{cuota.get('nro_cuota')} de {cuota.get('cant_cuotas')}"
+                    if cuota.get("cant_cuotas")
+                    else str(cuota.get("nro_cuota") or "—")
+                ),
+                "ciclo": str(cuota.get("ciclo") or "—"),
+                "bruto": _formatear_monto(cuota.get("bruto")),
+                "neto": cuota.get("neto"),
+                "impuestos": cuota.get("impuestos"),
+                "bruto_raw": cuota.get("bruto"),
+                "pagada": bool(cuota.get("pagada")),
+            }
+            for cuota in self.edit_cuotas
+        ]
+
+    @rx.var
+    def cuota_ciclos_opciones_select(self) -> list[dict]:
+        """Opciones del select de ciclo para el alta de cuota."""
+        return [
+            {"value": str(c.get("id")), "label": str(c.get("anio_mes") or "")}
+            for c in self.cuota_ciclos_opciones
+        ]
 
     @rx.event
     async def load(self):
@@ -3989,10 +4063,24 @@ class EquiposState(rx.State):
         self.edit_valor_neto = ""
         self.edit_valor_impuestos = ""
         self.edit_valor_bruto = ""
+        self.edit_cuotas = []
         self.edit_guardando = False
+        self.cuota_ciclos_opciones = []
+        self.cuota_nuevo_abierto = False
+        self.cuota_nuevo_ciclo_id = TIPO_VACIO
+        self.cuota_nuevo_neto = ""
+        self.cuota_nuevo_impuestos = ""
+        self.cuota_nuevo_bruto = ""
+        self.cuota_nuevo_guardando = False
+        self.cuota_nuevo_error = ""
+        self.cuota_edit_ciclo_id = 0
+        self.cuota_edit_neto = ""
+        self.cuota_edit_impuestos = ""
+        self.cuota_edit_bruto = ""
+        self.cuota_edit_guardando = False
 
     @rx.event
-    def abrir_edicion(self, equipo: dict):
+    async def abrir_edicion(self, equipo: dict):
         self.edit_id = int(equipo.get("id") or 0)
         self.edit_descripcion = str(equipo.get("descripcion") or "")
         self.edit_nro_serie = str(equipo.get("nro_serie") or "")
@@ -4002,8 +4090,18 @@ class EquiposState(rx.State):
         self.edit_valor_neto = self._flotar(equipo.get("valor_equipo_neto"))
         self.edit_valor_impuestos = self._flotar(equipo.get("valor_equipo_impuestos"))
         self.edit_valor_bruto = self._flotar(equipo.get("valor_equipo_bruto"))
+        self.edit_cuotas = []
         self.editando = True
         self.error = ""
+        if not self.edit_id:
+            return
+        auth = await self.get_state(AuthState)
+        if not auth.token:
+            return
+        try:
+            self.edit_cuotas = await api.list_equipo_cuotas(auth.token, self.edit_id)
+        except api.ApiError:
+            self.edit_cuotas = []
 
     def _flotar(self, valor) -> str:
         if valor is None:
@@ -4091,6 +4189,166 @@ class EquiposState(rx.State):
             return
         self._reset_edicion()
         yield EquiposState.load
+
+    # --- Gestión de cuotas (dentro del diálogo de edición) ------------------
+
+    async def _recargar_cuotas(self, token: str) -> None:
+        try:
+            self.edit_cuotas = await api.list_equipo_cuotas(token, self.edit_id)
+        except api.ApiError:
+            self.edit_cuotas = []
+
+    @rx.event
+    async def abrir_cuota_nuevo(self):
+        self.cuota_nuevo_ciclo_id = TIPO_VACIO
+        self.cuota_nuevo_neto = ""
+        self.cuota_nuevo_impuestos = ""
+        self.cuota_nuevo_bruto = ""
+        self.cuota_nuevo_error = ""
+        self.cuota_nuevo_abierto = True
+        auth = await self.get_state(AuthState)
+        if not auth.token:
+            return
+        try:
+            data = await api.list_ciclos(auth.token, 1, 100)
+            self.cuota_ciclos_opciones = data.get("items", [])
+        except api.ApiError:
+            self.cuota_ciclos_opciones = []
+
+    @rx.event
+    def cerrar_cuota_nuevo(self):
+        self.cuota_nuevo_abierto = False
+        self.cuota_nuevo_ciclo_id = TIPO_VACIO
+        self.cuota_nuevo_neto = ""
+        self.cuota_nuevo_impuestos = ""
+        self.cuota_nuevo_bruto = ""
+        self.cuota_nuevo_error = ""
+
+    @rx.event
+    def set_cuota_nuevo_ciclo_id(self, value: str):
+        self.cuota_nuevo_ciclo_id = value
+
+    @rx.event
+    def set_cuota_nuevo_neto(self, value: str):
+        self.cuota_nuevo_neto = value
+
+    @rx.event
+    def set_cuota_nuevo_impuestos(self, value: str):
+        self.cuota_nuevo_impuestos = value
+
+    @rx.event
+    def set_cuota_nuevo_bruto(self, value: str):
+        self.cuota_nuevo_bruto = value
+
+    @rx.event
+    async def guardar_cuota_nuevo(self):
+        auth = await self.get_state(AuthState)
+        if not auth.token:
+            self.cuota_nuevo_error = "Sesión no iniciada."
+            return
+        if self.cuota_nuevo_ciclo_id == TIPO_VACIO:
+            self.cuota_nuevo_error = "Elegí el ciclo de la cuota."
+            return
+        neto = self._parsear_float(self.cuota_nuevo_neto)
+        impuestos = self._parsear_float(self.cuota_nuevo_impuestos)
+        bruto = self._parsear_float(self.cuota_nuevo_bruto)
+        if neto is None or impuestos is None or bruto is None:
+            self.cuota_nuevo_error = "Ingresá los tres montos de la cuota."
+            return
+        self.cuota_nuevo_guardando = True
+        self.cuota_nuevo_error = ""
+        yield
+        try:
+            await api.create_equipo_cuota(
+                auth.token,
+                self.edit_id,
+                {
+                    "ciclo_id": int(self.cuota_nuevo_ciclo_id),
+                    "monto_cuota_neto": neto,
+                    "monto_cuota_impuestos": impuestos,
+                    "monto_cuota_bruto": bruto,
+                },
+            )
+        except api.ApiError as exc:
+            self.cuota_nuevo_error = exc.detail
+            self.cuota_nuevo_guardando = False
+            return
+        self.cuota_nuevo_guardando = False
+        self.cerrar_cuota_nuevo()
+        await self._recargar_cuotas(auth.token)
+
+    @rx.event
+    def abrir_cuota_edicion(self, cuota: dict):
+        self.cuota_edit_ciclo_id = int(cuota.get("ciclo_id") or 0)
+        self.cuota_edit_neto = self._flotar(cuota.get("neto"))
+        self.cuota_edit_impuestos = self._flotar(cuota.get("impuestos"))
+        self.cuota_edit_bruto = self._flotar(cuota.get("bruto_raw"))
+
+    @rx.event
+    def cancelar_cuota_edicion(self):
+        self.cuota_edit_ciclo_id = 0
+        self.cuota_edit_neto = ""
+        self.cuota_edit_impuestos = ""
+        self.cuota_edit_bruto = ""
+
+    @rx.event
+    def set_cuota_edit_neto(self, value: str):
+        self.cuota_edit_neto = value
+
+    @rx.event
+    def set_cuota_edit_impuestos(self, value: str):
+        self.cuota_edit_impuestos = value
+
+    @rx.event
+    def set_cuota_edit_bruto(self, value: str):
+        self.cuota_edit_bruto = value
+
+    @rx.event
+    async def guardar_cuota_edicion(self):
+        auth = await self.get_state(AuthState)
+        if not auth.token or not self.cuota_edit_ciclo_id:
+            return
+        neto = self._parsear_float(self.cuota_edit_neto)
+        impuestos = self._parsear_float(self.cuota_edit_impuestos)
+        bruto = self._parsear_float(self.cuota_edit_bruto)
+        if neto is None or impuestos is None or bruto is None:
+            self.error = "Ingresá los tres montos de la cuota."
+            return
+        self.cuota_edit_guardando = True
+        self.error = ""
+        yield
+        try:
+            await api.update_equipo_cuota(
+                auth.token,
+                self.edit_id,
+                self.cuota_edit_ciclo_id,
+                {
+                    "monto_cuota_neto": neto,
+                    "monto_cuota_impuestos": impuestos,
+                    "monto_cuota_bruto": bruto,
+                },
+            )
+        except api.ApiError as exc:
+            self.error = exc.detail
+            self.cuota_edit_guardando = False
+            return
+        self.cuota_edit_guardando = False
+        self.cancelar_cuota_edicion()
+        await self._recargar_cuotas(auth.token)
+
+    @rx.event
+    async def eliminar_cuota(self, cuota: dict):
+        auth = await self.get_state(AuthState)
+        ciclo_id = int(cuota.get("ciclo_id") or 0)
+        if not auth.token or not ciclo_id:
+            return
+        try:
+            await api.delete_equipo_cuota(auth.token, self.edit_id, ciclo_id)
+        except api.ApiError as exc:
+            self.error = exc.detail
+            return
+        self.error = ""
+        await self._recargar_cuotas(auth.token)
 
 
 # Import al final a propósito: ``components/__init__`` importa ``layout``, que a
