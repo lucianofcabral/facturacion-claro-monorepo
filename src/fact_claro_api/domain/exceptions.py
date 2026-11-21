@@ -293,6 +293,21 @@ class CuotaEquipoCondicionInvalidaError(DomainError):
         super().__init__(f"{msg} (condición '{condicion}')" if condicion else msg)
 
 
+class CuotaEquipoCicloCerradoError(EntidadNoEditableError):
+    """No se pueden modificar cuotas cuyo ciclo tiene un cierre vigente.
+
+    Para corregir una cuota ya pagada hay que reabrir el ciclo primero.
+    """
+
+    def __init__(self, equipo_id: int, ciclo_id: int):
+        self.equipo_id = equipo_id
+        self.ciclo_id = ciclo_id
+        super().__init__(
+            f"La cuota del equipo id={equipo_id} en el ciclo id={ciclo_id} "
+            "tiene un cierre vigente: reabrí el ciclo para modificarla"
+        )
+
+
 class LineaCondicionInvalidaError(DomainError):
     def __init__(self, nro_linea: str = "", condicion: str = "", cobranza: str = ""):
         self.nro_linea = nro_linea

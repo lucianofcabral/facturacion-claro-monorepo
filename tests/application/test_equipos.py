@@ -27,6 +27,7 @@ from fact_claro_api.domain.entities import (
 )
 from fact_claro_api.domain.exceptions import (
     CicloNoEncontradoError,
+    CuotaEquipoCicloCerradoError,
     CuotaEquipoCondicionInvalidaError,
     CuotaEquipoNoEncontradaError,
     CuotaEquipoYaExistenError,
@@ -305,6 +306,22 @@ class TestEditarCuotaEquipo:
                 )
             )
 
+    def test_ciclo_cerrado_error(self, uow):
+        ciclo_id = self._equipo_con_cuota(uow)
+        uow.cierres.seed(uow.ciclos.get_x_id(ciclo_id), vigente=True)
+
+        with pytest.raises(CuotaEquipoCicloCerradoError):
+            EditarCuotaEquipoUseCase(uow).execute(
+                CuotaEquipoEdit(
+                    equipo_id=EQUIPO_ID,
+                    ciclo_id=ciclo_id,
+                    nro_cuota=2,
+                    monto_cuota_neto=150.0,
+                    monto_cuota_impuestos=31.5,
+                    monto_cuota_bruto=181.5,
+                )
+            )
+
 
 class TestAgregarCuotaEquipo:
     """CE-2: alta de una cuota con renumeración contigua."""
@@ -383,6 +400,14 @@ class TestAgregarCuotaEquipo:
         with pytest.raises(CuotaEquipoCondicionInvalidaError):
             self._agregar(uow, ciclos[202603].id)
 
+    def test_ciclo_cerrado_error(self, uow):
+        _seed_equipo(uow)
+        ciclos = _seed_ciclos(uow, [202603])
+        uow.cierres.seed(ciclos[202603], vigente=True)
+
+        with pytest.raises(CuotaEquipoCicloCerradoError):
+            self._agregar(uow, ciclos[202603].id)
+
 
 class TestEliminarCuotaEquipo:
     """CE-3: baja de una cuota con renumeración ascendente."""
@@ -421,3 +446,12 @@ class TestEliminarCuotaEquipo:
 
         with pytest.raises(CuotaEquipoNoEncontradaError):
             EliminarCuotaEquipoUseCase(uow).execute(EQUIPO_ID, 202699)
+
+    def test_ciclo_cerrado_error(self, uow):
+        _seed_equipo(uow)
+        ciclos = _seed_ciclos(uow, [202601])
+        _seed_cuota(uow, ciclos[202601].id, 1)
+        uow.cierres.seed(ciclos[202601], vigente=True)
+
+        with pytest.raises(CuotaEquipoCicloCerradoError):
+            EliminarCuotaEquipoUseCase(uow).execute(EQUIPO_ID, ciclos[202601].id)

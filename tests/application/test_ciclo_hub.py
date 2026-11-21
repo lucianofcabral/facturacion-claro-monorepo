@@ -26,6 +26,7 @@ from fact_claro_api.application.use_cases.datasets import (
     COLUMNAS_DATASET_SEGUROMETAL,
     EstadoCierreUseCase,
     ExportarDatasetExcelUseCase,
+    ReabrirCicloUseCase,
 )
 from fact_claro_api.application.use_cases.documentos import DocumentosCicloUseCase
 from fact_claro_api.domain.domain_enums import CondicionEnum, TipoFacturaEnum
@@ -45,7 +46,10 @@ from fact_claro_api.domain.entities import (
     LineaEntity,
     PlanEntity,
 )
-from fact_claro_api.domain.exceptions import EntidadNoEncontradaError
+from fact_claro_api.domain.exceptions import (
+    CierreVigenteNoEncontradoError,
+    EntidadNoEncontradaError,
+)
 from tests.application.fakes import FakeUnitOfWork
 
 
@@ -216,6 +220,31 @@ class TestEstadoCierre:
         EstadoCierreUseCase(uow).execute(ciclo.id)
 
         assert uow.commit_count == 0
+
+
+class TestReabrirCiclo:
+    def test_desmarca_el_cierre_vigente(self, uow):
+        ciclo = uow.ciclos.seed(2026, 10)
+        cierre = uow.cierres.seed(ciclo, vigente=True)
+
+        ReabrirCicloUseCase(uow).execute(ciclo.id)
+
+        assert uow.cierres.get_cierre_vigente(ciclo.id) is None
+        persistido = uow.cierres.get_cierre_x_id(cierre.id)
+        assert persistido is not None
+        assert persistido.vigente is False
+        assert uow.commit_count == 1
+
+    def test_sin_cierre_vigente_lanza_error(self, uow):
+        ciclo = uow.ciclos.seed(2026, 10)
+        uow.cierres.seed(ciclo, vigente=False)
+
+        with pytest.raises(CierreVigenteNoEncontradoError):
+            ReabrirCicloUseCase(uow).execute(ciclo.id)
+
+    def test_ciclo_inexistente_lanza_error(self, uow):
+        with pytest.raises(EntidadNoEncontradaError, match="No existe el ciclo 999"):
+            ReabrirCicloUseCase(uow).execute(999)
 
 
 class TestDocumentosCicloListar:

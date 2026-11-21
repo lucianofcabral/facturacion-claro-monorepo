@@ -233,6 +233,26 @@ def test_post_cierre_de_ciclo_inexistente_devuelve_404() -> None:
     assert resp.json() == {"detail": "No existe el ciclo 999"}
 
 
+def test_delete_cierre_reabre_el_ciclo() -> None:
+    uow = _uow()
+    cierre = uow.cierres.seed(uow.ciclos.get_x_id(CICLO_ID), vigente=True)
+
+    resp = _client(uow).delete(f"/ciclos/{CICLO_ID}/cierre")
+
+    assert resp.status_code == 204
+    assert uow.cierres.get_cierre_vigente(CICLO_ID) is None
+    assert uow.cierres.get_cierre_x_id(cierre.id).vigente is False
+
+
+def test_delete_cierre_sin_cierre_vigente_devuelve_400() -> None:
+    resp = _client(_uow()).delete(f"/ciclos/{CICLO_ID}/cierre")
+
+    assert resp.status_code == 400
+    assert resp.json() == {
+        "detail": f"El ciclo id={CICLO_ID} no tiene un cierre vigente"
+    }
+
+
 # --- POST /ciclos/{id}/asiento ----------------------------------------------
 
 

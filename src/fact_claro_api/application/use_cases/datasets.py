@@ -29,7 +29,10 @@ from fact_claro_api.domain.dto.consultas import (
 from fact_claro_api.domain.dto.create import CierreCreate, DatasetCreate, PlanillaCreate
 from fact_claro_api.domain.dto.edit import CierreEdit
 from fact_claro_api.domain.entities import CierreEntity, PlanillaEntity
-from fact_claro_api.domain.exceptions import EntidadNoEncontradaError
+from fact_claro_api.domain.exceptions import (
+    CierreVigenteNoEncontradoError,
+    EntidadNoEncontradaError,
+)
 from fact_claro_api.domain.ports.uow import UnitOfWorkPort
 
 COLUMNAS_DATASET_GENERAL: list[str] = [
@@ -363,6 +366,27 @@ class EstadoCierreUseCase:
             if uow.ciclos.get_x_id(ciclo_id) is None:
                 raise EntidadNoEncontradaError(f"No existe el ciclo {ciclo_id}")
             return uow.cierres.get_cierre_vigente(ciclo_id)
+
+
+class ReabrirCicloUseCase:
+    """Reabre un ciclo: desmarca su cierre vigente (``vigente=False``).
+
+    Tras reabrir, las cuotas del ciclo dejan de estar "pagadas" y se pueden
+    corregir. El cierre anterior y sus snapshots se conservan como historial.
+    """
+
+    def __init__(self, uow: UnitOfWorkPort):
+        self.uow = uow
+
+    def execute(self, ciclo_id: int) -> None:
+        with self.uow as uow:
+            if uow.ciclos.get_x_id(ciclo_id) is None:
+                raise EntidadNoEncontradaError(f"No existe el ciclo {ciclo_id}")
+            cierre = uow.cierres.get_cierre_vigente(ciclo_id)
+            if cierre is None:
+                raise CierreVigenteNoEncontradoError(ciclo_id)
+            uow.cierres.update(CierreEdit(id=cierre.id, vigente=False))
+            uow.commit()
 
 
 _EXPORTADORES = {

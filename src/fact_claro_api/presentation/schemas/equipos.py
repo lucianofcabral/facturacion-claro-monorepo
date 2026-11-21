@@ -21,3 +21,27 @@ class EquipoUpdateRequest(BaseModel):
     valor_equipo_neto: float | None = None
     valor_equipo_impuestos: float | None = None
     valor_equipo_bruto: float | None = None
+
+
+class CuotaEquipoUpdateRequest(BaseModel):
+    """Montos editables de una cuota (PUT /equipos/{id}/cuotas/{ciclo_id}).
+
+    Parcial: solo se actualizan los campos enviados. El ``nro_cuota`` lo pinea
+    del persistido el use case.
+    """
+
+    monto_cuota_neto: float | None = None
+    monto_cuota_impuestos: float | None = None
+    monto_cuota_bruto: float | None = None
+
+
+class CuotaEquipoCreateRequest(BaseModel):
+    """Alta de cuota (POST /equipos/{id}/cuotas).
+
+    La cobranza y la condición se derivan del equipo en el use case.
+    """
+
+    ciclo_id: int
+    monto_cuota_neto: float
+    monto_cuota_impuestos: float
+    monto_cuota_bruto: float

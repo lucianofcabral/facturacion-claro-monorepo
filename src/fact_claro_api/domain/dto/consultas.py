@@ -267,6 +267,24 @@ class CobranzaCuotaDetalle(BaseModel):
     bruto: float
 
 
+class EquipoCuotaDetalle(BaseModel):
+    """Cuota de un equipo para el formulario de edición.
+
+    `pagada` es True cuando el ciclo de la cuota tiene un cierre vigente.
+    `ciclo` es el `anio_mes` del ciclo; `ciclo_id` es el id de la PK (junto
+    con `equipo_id` y `nro_cuota`).
+    """
+
+    ciclo_id: int
+    nro_cuota: int
+    cant_cuotas: int | None
+    ciclo: int
+    neto: float
+    impuestos: float
+    bruto: float
+    pagada: bool
+
+
 class AsientoValores(BaseModel):
     """Valores calculados del asiento contable de un cierre.
 

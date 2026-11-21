@@ -15,6 +15,7 @@ from fact_claro_api.application.use_cases.datasets import (
     CerrarCicloUseCase,
     EstadoCierreUseCase,
     ExportarDatasetExcelUseCase,
+    ReabrirCicloUseCase,
 )
 from fact_claro_api.application.use_cases.documentos import DocumentosCicloUseCase
 from fact_claro_api.domain.dto.consultas import (
@@ -66,6 +67,16 @@ def cerrar_ciclo(
 ) -> CierreEntity:
     """Cierra el ciclo: snapshot de planillas + factura + asiento."""
     return CerrarCicloUseCase(uow).execute(ciclo_id)
+
+
+@router.delete("/cierre", status_code=204)
+def reabrir_ciclo(
+    ciclo_id: int,
+    uow: UnitOfWorkPort = Depends(get_uow),
+    _: object = Depends(get_current_user),
+) -> None:
+    """Reabre el ciclo: desmarca el cierre vigente para corregir cuotas."""
+    ReabrirCicloUseCase(uow).execute(ciclo_id)
 
 
 # --- Asiento ------------------------------------------------------------------

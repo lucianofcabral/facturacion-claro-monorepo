@@ -1,11 +1,13 @@
 from decimal import Decimal
 
 from fact_claro_api.domain.domain_enums import CondicionEnum
+from fact_claro_api.domain.dto.consultas import EquipoCuotaDetalle
 from fact_claro_api.domain.dto.create import CuotaEquipoCreate, EquipoCreate
 from fact_claro_api.domain.dto.edit import CuotaEquipoEdit, EquipoEdit
 from fact_claro_api.domain.entities import CicloEntity, CuotaEquipoEntity, EquipoEntity
 from fact_claro_api.domain.exceptions import (
     CicloNoEncontradoError,
+    CuotaEquipoCicloCerradoError,
     CuotaEquipoCondicionInvalidaError,
     CuotaEquipoNoEncontradaError,
     CuotaEquipoYaExistenError,
@@ -62,12 +64,37 @@ class EditarEquipoUseCase:
 
 
 class ListarCuotasEquipoUseCase:
+    """Cuotas de un equipo con su estado de pago para el formulario.
+
+    `pagada` es True cuando el ciclo de la cuota tiene un cierre vigente.
+    """
+
     def __init__(self, uow: UnitOfWorkPort):
         self.uow: UnitOfWorkPort = uow
 
-    def execute(self, equipo_id: int) -> list[CuotaEquipoEntity]:
+    def execute(self, equipo_id: int) -> list[EquipoCuotaDetalle]:
         with self.uow as uow:
-            return uow.cuota_equipos.get_cuotas(equipo_id=equipo_id)
+            if uow.equipos.get_x_id(equipo_id) is None:
+                raise EquipoNoEncontradoError(equipo_id)
+            ciclos_cerrados = {
+                cierre.ciclo.id for cierre in uow.cierres.get_cierres(vigente=True)
+            }
+            cuotas = uow.cuota_equipos.get_cuotas(equipo_id=equipo_id)
+            detalle = [
+                EquipoCuotaDetalle(
+                    ciclo_id=cuota.ciclo.id,
+                    nro_cuota=cuota.nro_cuota,
+                    cant_cuotas=cuota.equipo.cant_cuotas,
+                    ciclo=cuota.ciclo.anio_mes or 0,
+                    neto=float(cuota.monto_cuota_neto),
+                    impuestos=float(cuota.monto_cuota_impuestos),
+                    bruto=float(cuota.monto_cuota_bruto),
+                    pagada=cuota.ciclo.id in ciclos_cerrados,
+                )
+                for cuota in cuotas
+            ]
+            detalle.sort(key=lambda c: (c.ciclo, c.nro_cuota))
+            return detalle
 
 
 class CrearCuotasUseCase:
@@ -166,6 +193,16 @@ def _sincronizar_agregados(uow: UnitOfWorkPort, equipo_id: int) -> None:
     )
 
 
+def _exigir_ciclo_abierto(uow: UnitOfWorkPort, ciclo_id: int, equipo_id: int) -> None:
+    """Bloquea la modificación de cuotas de un ciclo con cierre vigente.
+
+    Regla de negocio: solo se tocan cuotas sin cierre oficial; para corregir
+    una pagada hay que reabrir el ciclo.
+    """
+    if uow.cierres.get_cierre_vigente(ciclo_id) is not None:
+        raise CuotaEquipoCicloCerradoError(equipo_id, ciclo_id)
+
+
 class EditarCuotaEquipoUseCase:
     """CE-1: actualiza los montos de una cuota sin mover su PK."""
 
@@ -181,6 +218,7 @@ class EditarCuotaEquipoUseCase:
                 raise CuotaEquipoNoEncontradaError(
                     cuota_edit.equipo_id, cuota_edit.ciclo_id
                 )
+            _exigir_ciclo_abierto(uow, cuota_edit.ciclo_id, cuota_edit.equipo_id)
             # El nro_cuota persistido manda: el formulario de edición no lo toca.
             cuota_edit = cuota_edit.model_copy(update={"nro_cuota": actual.nro_cuota})
             resultado = uow.cuota_equipos.update(cuota_edit)
@@ -218,6 +256,8 @@ class AgregarCuotaEquipoUseCase:
                 # Sólo se conoce el ciclo_id: sentinela documentado (mismo
                 # criterio que sql_ciclo_repo.update).
                 raise CicloNoEncontradoError(0, 0)
+
+            _exigir_ciclo_abierto(uow, ciclo_id, equipo_id)
 
             if uow.cuota_equipos.exists(equipo_id, ciclo_id):
                 raise CuotaEquipoYaExistenError(equipo_id)
@@ -278,6 +318,8 @@ class EliminarCuotaEquipoUseCase:
             cuota = uow.cuota_equipos.get_x_id(equipo_id, ciclo_id)
             if cuota is None:
                 raise CuotaEquipoNoEncontradaError(equipo_id, ciclo_id)
+
+            _exigir_ciclo_abierto(uow, ciclo_id, equipo_id)
 
             nro_eliminado = cuota.nro_cuota
             uow.cuota_equipos.delete_x_id(equipo_id, ciclo_id)
