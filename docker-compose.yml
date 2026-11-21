@@ -21,4 +21,8 @@ services:
       retries: 10
 
 volumes:
+  # Volumen externo: reusa la data real del stack deploy (144 ciclos, 611
+  # líneas, etc.). Así dev.sh corre contra la base productiva en lugar del seed.
   fact_claro_pgdata:
+    external: true
+    name: fact-claro_fact_claro_pgdata
