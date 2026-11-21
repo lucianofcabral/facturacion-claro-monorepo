@@ -8,7 +8,7 @@ import reflex as rx
 
 from ..components.filtros import enum_select, multiselect_combo, opciones_select
 from ..components.layout import shell
-from ..components.tablas import cabecera_ordenable
+from ..components.tablas import cabecera_ordenable, celda_texto_largo, tabla_lineas
 from ..state import (
     CONDICION_OPCIONES,
     CONSUMOS_SUBVISTA_POR_CONCEPTO,
@@ -916,89 +916,46 @@ def cobranzas_detalle_combo_subvista() -> rx.Component:
     )
 
 
-def cobranzas_detalle_tabla_lineas() -> rx.Component:
-    """Tabla de líneas de la cobranza en el periodo elegido."""
-    return rx.table.root(
-        rx.table.header(
-            rx.table.row(
-                cabecera_ordenable(
-                    "nro_linea",
-                    "nro_linea",
-                    CobranzasState.detalle_sort_col,
-                    CobranzasState.detalle_sort_dir,
-                    CobranzasState.set_detalle_sort,
-                ),
-                cabecera_ordenable(
-                    "Condición",
-                    "condicion",
-                    CobranzasState.detalle_sort_col,
-                    CobranzasState.detalle_sort_dir,
-                    CobranzasState.set_detalle_sort,
-                ),
-                cabecera_ordenable(
-                    "Propietario",
-                    "propietario",
-                    CobranzasState.detalle_sort_col,
-                    CobranzasState.detalle_sort_dir,
-                    CobranzasState.set_detalle_sort,
-                ),
-                cabecera_ordenable(
-                    "Usuario",
-                    "usuario",
-                    CobranzasState.detalle_sort_col,
-                    CobranzasState.detalle_sort_dir,
-                    CobranzasState.set_detalle_sort,
-                ),
-                cabecera_ordenable(
-                    "Ciclo",
-                    "ciclo",
-                    CobranzasState.detalle_sort_col,
-                    CobranzasState.detalle_sort_dir,
-                    CobranzasState.set_detalle_sort,
-                ),
-                cabecera_ordenable(
-                    "Neto",
-                    "neto",
-                    CobranzasState.detalle_sort_col,
-                    CobranzasState.detalle_sort_dir,
-                    CobranzasState.set_detalle_sort,
-                ),
-                cabecera_ordenable(
-                    "Impuestos",
-                    "impuestos",
-                    CobranzasState.detalle_sort_col,
-                    CobranzasState.detalle_sort_dir,
-                    CobranzasState.set_detalle_sort,
-                ),
-                cabecera_ordenable(
-                    "Bruto",
-                    "bruto",
-                    CobranzasState.detalle_sort_col,
-                    CobranzasState.detalle_sort_dir,
-                    CobranzasState.set_detalle_sort,
-                ),
-            ),
-        ),
-        rx.table.body(
-            rx.foreach(
-                CobranzasState.detalle_filas_pagina,
-                lambda linea: rx.table.row(
-                    rx.table.row_header_cell(linea["nro_linea"]),
-                    rx.table.cell(linea["condicion"]),
-                    rx.table.cell(linea["propietario"]),
-                    rx.table.cell(linea["usuario"]),
-                    rx.table.cell(linea["ciclo"]),
-                    rx.table.cell(linea["neto"]),
-                    rx.table.cell(linea["impuestos"]),
-                    rx.table.cell(linea["bruto"]),
-                ),
-            ),
-        ),
-        width="100%",
+def _href_linea(linea) -> rx.Var:
+    """URL de la línea en su página (form→form) para el ancla de cada fila.
+
+    Convención genérica de apertura: ``?<clave>=<valor>``. La página destino
+    lee ``?nro_linea=`` en su ``on_load``. ``use_json=False`` evita las comillas
+    que ``to_string()`` agrega a los strings.
+    """
+    return "/catalogos/lineas?nro_linea=" + linea["nro_linea"].to_string(
+        use_json=False
     )
 
 
-def tabla_equipos(filas, sort_col, sort_dir, on_sort) -> rx.Component:
+def cobranzas_detalle_tabla_lineas() -> rx.Component:
+    """Tabla de líneas del detalle de cobranza, con acción para abrir cada
+    línea en su formulario (form→form)."""
+    return tabla_lineas(
+        CobranzasState.detalle_filas_pagina,
+        CobranzasState.detalle_sort_col,
+        CobranzasState.detalle_sort_dir,
+        CobranzasState.set_detalle_sort,
+        variante="detalle",
+        href_abrir=_href_linea,
+    )
+
+
+def _href_equipo(equipo) -> rx.Var:
+    """URL del equipo en su página (form→form) para el ancla de cada fila.
+
+    Misma convención que ``_href_linea``: ``?<clave>=<valor>``, leída por la
+    página destino en su ``on_load``. La clave es ``equipo_id`` y no
+    ``nro_serie`` porque el nro. de serie es opcional (viene vacío en la mayor
+    parte de la data). ``use_json=False`` evita las comillas que ``to_string()``
+    agrega.
+    """
+    return "/equipos?equipo_id=" + equipo["equipo_id"].to_string(use_json=False)
+
+
+def tabla_equipos(
+    filas, sort_col, sort_dir, on_sort, *, href_abrir=None
+) -> rx.Component:
     """Tabla de equipos (sin nro_serie), reutilizable por cualquier formulario.
 
     ``filas`` es una lista de dicts ya formateada con las claves
@@ -1006,41 +963,66 @@ def tabla_equipos(filas, sort_col, sort_dir, on_sort) -> rx.Component:
     valor_bruto``: la usan el detalle de cobranza y el de línea. El orden es
     responsabilidad del State que la invoca: recibe ``sort_col``/``sort_dir`` y
     el handler ``on_sort`` para que las cabeceras sean clicables.
+
+    Con ``href_abrir`` (callable ``fila -> href``) agrega una columna de acción
+    con un ancla nativa que abre el equipo en su formulario (form→form). La
+    fila debe traer ``equipo_id``; si no lo trae, la celda muestra "—" en lugar
+    de un link a una URL inválida.
     """
-    return rx.table.root(
-        rx.table.header(
-            rx.table.row(
-                cabecera_ordenable(
-                    "nro_linea", "nro_linea", sort_col, sort_dir, on_sort
-                ),
-                cabecera_ordenable(
-                    "Descripción", "descripcion", sort_col, sort_dir, on_sort
-                ),
-                cabecera_ordenable(
-                    "Condición", "condicion", sort_col, sort_dir, on_sort
-                ),
-                cabecera_ordenable(
-                    "Cant. cuotas", "cant_cuotas", sort_col, sort_dir, on_sort
-                ),
-                cabecera_ordenable(
-                    "Primera cuota", "primera_cuota", sort_col, sort_dir, on_sort
-                ),
-                cabecera_ordenable(
-                    "Valor bruto", "valor_bruto", sort_col, sort_dir, on_sort
+    columnas = [
+        cabecera_ordenable("nro_linea", "nro_linea", sort_col, sort_dir, on_sort),
+        cabecera_ordenable("Descripción", "descripcion", sort_col, sort_dir, on_sort),
+        cabecera_ordenable("Condición", "condicion", sort_col, sort_dir, on_sort),
+        cabecera_ordenable("Cant. cuotas", "cant_cuotas", sort_col, sort_dir, on_sort),
+        cabecera_ordenable(
+            "Primera cuota", "primera_cuota", sort_col, sort_dir, on_sort
+        ),
+        cabecera_ordenable("Valor bruto", "valor_bruto", sort_col, sort_dir, on_sort),
+    ]
+    if href_abrir is not None:
+        columnas.append(rx.table.column_header_cell(""))
+
+    def _celdas(equipo) -> list:
+        """Celdas comunes a las dos variantes (sin la de acción)."""
+        return [
+            rx.table.row_header_cell(equipo["nro_linea"]),
+            celda_texto_largo(equipo["descripcion"], max_width="18em"),
+            rx.table.cell(equipo["condicion"]),
+            rx.table.cell(equipo["cant_cuotas"]),
+            rx.table.cell(equipo["primera_cuota"]),
+            rx.table.cell(equipo["valor_bruto"]),
+        ]
+
+    def _fila_con_accion(equipo):
+        return rx.table.row(
+            *_celdas(equipo),
+            rx.table.cell(
+                rx.cond(
+                    equipo["equipo_id"],
+                    rx.link(
+                        rx.button(
+                            rx.icon("external-link", size=14),
+                            "Abrir",
+                            size="1",
+                            variant="soft",
+                        ),
+                        href=href_abrir(equipo),
+                        underline="none",
+                    ),
+                    rx.text("—", size="2", color=rx.color("gray", 11)),
                 ),
             ),
-        ),
+        )
+
+    def _fila_sin_accion(equipo):
+        return rx.table.row(*_celdas(equipo))
+
+    return rx.table.root(
+        rx.table.header(rx.table.row(*columnas)),
         rx.table.body(
             rx.foreach(
                 filas,
-                lambda equipo: rx.table.row(
-                    rx.table.row_header_cell(equipo["nro_linea"]),
-                    rx.table.cell(equipo["descripcion"]),
-                    rx.table.cell(equipo["condicion"]),
-                    rx.table.cell(equipo["cant_cuotas"]),
-                    rx.table.cell(equipo["primera_cuota"]),
-                    rx.table.cell(equipo["valor_bruto"]),
-                ),
+                _fila_sin_accion if href_abrir is None else _fila_con_accion,
             ),
         ),
         width="100%",
@@ -1214,6 +1196,7 @@ def cobranzas_dialogo_detalle() -> rx.Component:
                         CobranzasState.detalle_sort_col,
                         CobranzasState.detalle_sort_dir,
                         CobranzasState.set_detalle_sort,
+                        href_abrir=_href_equipo,
                     ),
                     cobranzas_detalle_tabla_cuotas(),
                 ),
@@ -1282,7 +1265,8 @@ def cobranzas_dialogo_edicion() -> rx.Component:
                 spacing="4",
                 width="100%",
             ),
-            max_width="56em",
+            # Más ancho que el resto: tabla de detalle de 8 columnas + acción.
+            max_width="76em",
         ),
         open=CobranzasState.editando,
         on_open_change=CobranzasState.set_editando,
@@ -1418,126 +1402,15 @@ def cobranzas_page() -> rx.Component:
 
 
 def lineas_tabla() -> rx.Component:
-    """Tabla de líneas con estado (suspendida/activa) y acciones por fila."""
-    return rx.table.root(
-        rx.table.header(
-            rx.table.row(
-                cabecera_ordenable(
-                    "nro_linea",
-                    "nro_linea",
-                    LineasState.sort_col,
-                    LineasState.sort_dir,
-                    LineasState.set_sort,
-                ),
-                cabecera_ordenable(
-                    "Cobranza",
-                    "cobranza_codigo",
-                    LineasState.sort_col,
-                    LineasState.sort_dir,
-                    LineasState.set_sort,
-                ),
-                cabecera_ordenable(
-                    "Condición",
-                    "condicion",
-                    LineasState.sort_col,
-                    LineasState.sort_dir,
-                    LineasState.set_sort,
-                ),
-                cabecera_ordenable(
-                    "Propietario",
-                    "propietario",
-                    LineasState.sort_col,
-                    LineasState.sort_dir,
-                    LineasState.set_sort,
-                ),
-                cabecera_ordenable(
-                    "Usuario",
-                    "usuario",
-                    LineasState.sort_col,
-                    LineasState.sort_dir,
-                    LineasState.set_sort,
-                ),
-                cabecera_ordenable(
-                    "Estado",
-                    "active",
-                    LineasState.sort_col,
-                    LineasState.sort_dir,
-                    LineasState.set_sort,
-                ),
-                rx.table.column_header_cell("Acciones"),
-            ),
-        ),
-        rx.table.body(
-            rx.foreach(
-                LineasState.lineas_pagina,
-                lambda linea: rx.table.row(
-                    rx.table.row_header_cell(linea["nro_linea"]),
-                    rx.table.cell(
-                        rx.cond(
-                            linea["cobranza_codigo"],
-                            linea["cobranza_codigo"],
-                            "—",
-                        )
-                    ),
-                    rx.table.cell(
-                        rx.cond(linea["condicion"], linea["condicion"], "—")
-                    ),
-                    rx.table.cell(
-                        rx.cond(linea["propietario"], linea["propietario"], "—")
-                    ),
-                    rx.table.cell(
-                        rx.cond(linea["usuario"], linea["usuario"], "—")
-                    ),
-                    rx.table.cell(
-                        rx.hstack(
-                            rx.cond(
-                                linea["suspendida"],
-                                rx.badge(
-                                    "Suspendida",
-                                    color_scheme="amber",
-                                    variant="soft",
-                                ),
-                                rx.fragment(),
-                            ),
-                            rx.cond(
-                                linea["active"],
-                                rx.badge(
-                                    "Activo", color_scheme="green", variant="soft"
-                                ),
-                                rx.badge(
-                                    "Inactivo", color_scheme="gray", variant="soft"
-                                ),
-                            ),
-                            spacing="1",
-                            wrap="wrap",
-                        )
-                    ),
-                    rx.table.cell(
-                        rx.hstack(
-                            rx.button(
-                                rx.icon("pencil", size=14),
-                                "Editar",
-                                size="1",
-                                variant="soft",
-                                on_click=LineasState.abrir_edicion(linea),
-                            ),
-                            rx.button(
-                                rx.icon("power", size=14),
-                                rx.cond(linea["active"], "Inactivar", "Activar"),
-                                size="1",
-                                variant="soft",
-                                color_scheme=rx.cond(
-                                    linea["active"], "red", "green"
-                                ),
-                                on_click=LineasState.toggle_activo(linea),
-                            ),
-                            spacing="2",
-                        )
-                    ),
-                ),
-            ),
-        ),
-        width="100%",
+    """Tabla de líneas de la página: columnas de catálogo + acciones por fila."""
+    return tabla_lineas(
+        LineasState.lineas_pagina,
+        LineasState.sort_col,
+        LineasState.sort_dir,
+        LineasState.set_sort,
+        variante="pagina",
+        on_editar=LineasState.abrir_edicion,
+        on_toggle=LineasState.toggle_activo,
     )
 
 
@@ -1762,7 +1635,7 @@ def lineas_consumos_tabla_por_linea() -> rx.Component:
                 lambda consumo: rx.table.row(
                     rx.table.row_header_cell(consumo["ciclo"]),
                     rx.table.cell(consumo["id_plan"]),
-                    rx.table.cell(consumo["plan"]),
+                    celda_texto_largo(consumo["plan"]),
                     rx.table.cell(consumo["neto"]),
                     rx.table.cell(consumo["impuestos"]),
                     rx.table.cell(consumo["bruto"]),
@@ -1842,9 +1715,9 @@ def lineas_consumos_tabla_por_concepto() -> rx.Component:
                 lambda consumo: rx.table.row(
                     rx.table.row_header_cell(consumo["ciclo"]),
                     rx.table.cell(consumo["id_plan"]),
-                    rx.table.cell(consumo["plan"]),
+                    celda_texto_largo(consumo["plan"]),
                     rx.table.cell(consumo["id_concepto"]),
-                    rx.table.cell(consumo["concepto"]),
+                    celda_texto_largo(consumo["concepto"]),
                     rx.table.cell(consumo["neto"]),
                     rx.table.cell(consumo["impuestos"]),
                     rx.table.cell(consumo["bruto"]),
@@ -2050,7 +1923,7 @@ def lineas_dialogo_edicion() -> rx.Component:
                 spacing="4",
                 width="100%",
             ),
-            max_width="56em",
+            max_width="72em",
             max_height="85vh",
             overflow_y="auto",
         ),

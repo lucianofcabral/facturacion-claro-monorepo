@@ -1,9 +1,10 @@
 """Componentes reutilizables de filtrado.
 
 Centralizan los patrones repetidos entre las pantallas de catálogos y equipos:
-select de enum (con opción vacía "—"), select de opciones ``{value, label}`` y
-combo multi-selección con buscador interno. Cada pantalla pasa sus Vars de
-estado y sus handlers, así el componente no queda acoplado a un State concreto.
+select de enum (con opción vacía "—"), select de opciones ``{value, label}``,
+buscador de selección única y combo multi-selección, estos dos últimos con
+buscador interno. Cada pantalla pasa sus Vars de estado y sus handlers, así el
+componente no queda acoplado a un State concreto.
 """
 
 import reflex as rx
@@ -45,6 +46,117 @@ def opciones_select(opciones, value, on_change) -> rx.Component:
         ),
         value=value,
         on_change=on_change,
+    )
+
+
+def buscador_select(
+    opciones,
+    value,
+    etiqueta,
+    busqueda,
+    abierto,
+    on_busqueda,
+    on_elegir,
+    on_abierto,
+    icon: str = "list",
+    placeholder: str = "Buscar…",
+    texto_vacio: str = "Seleccionar…",
+    unidad: str = "opciones",
+) -> rx.Component:
+    """Buscador de selección ÚNICA: popover con input que filtra las opciones.
+
+    Mismo patrón que ``multiselect_combo`` (el State expone la lista ya filtrada
+    en ``opciones`` y la búsqueda en ``busqueda``), pero sin checkboxes: cada
+    fila es un botón que elige su ``value`` (``on_elegir(value)``) y cierra el
+    popover. El popover va controlado (``abierto`` + ``on_abierto``) para que el
+    handler pueda cerrarlo al elegir; al cerrarse, el State limpia la búsqueda.
+
+    ``etiqueta`` es el texto del trigger: el label de la opción elegida, o
+    vacío para mostrar ``texto_vacio``. ``value`` solo resalta la fila vigente.
+    """
+    return rx.popover.root(
+        rx.popover.trigger(
+            rx.button(
+                rx.icon(icon, size=14),
+                rx.cond(
+                    etiqueta != "",
+                    rx.text(
+                        etiqueta,
+                        white_space="nowrap",
+                        overflow="hidden",
+                        text_overflow="ellipsis",
+                    ),
+                    rx.text(texto_vacio, color=rx.color("gray", 11)),
+                ),
+                rx.icon("chevrons-up-down", size=14),
+                variant="soft",
+                color_scheme="gray",
+                size="2",
+                width="100%",
+                justify="start",
+            )
+        ),
+        rx.popover.content(
+            rx.vstack(
+                rx.input(
+                    rx.input.slot(rx.icon("search", size=14)),
+                    placeholder=placeholder,
+                    value=busqueda,
+                    on_change=on_busqueda,
+                    size="1",
+                    width="100%",
+                ),
+                rx.text(
+                    opciones.length(),
+                    f" {unidad}",
+                    size="1",
+                    color=rx.color("gray", 11),
+                ),
+                rx.vstack(
+                    rx.cond(
+                        opciones.length() == 0,
+                        rx.text(
+                            "Sin resultados.",
+                            size="1",
+                            color=rx.color("gray", 11),
+                        ),
+                        rx.foreach(
+                            opciones,
+                            lambda opcion: rx.button(
+                                rx.cond(
+                                    value == opcion["value"],
+                                    rx.icon("check", size=14),
+                                    rx.fragment(),
+                                ),
+                                rx.text(
+                                    opcion["label"],
+                                    white_space="nowrap",
+                                    overflow="hidden",
+                                    text_overflow="ellipsis",
+                                ),
+                                title=opcion["label"],
+                                on_click=on_elegir(opcion["value"]),
+                                variant="ghost",
+                                color_scheme="gray",
+                                size="1",
+                                width="100%",
+                                justify="start",
+                            ),
+                        ),
+                    ),
+                    spacing="1",
+                    align="start",
+                    max_height="240px",
+                    overflow_y="auto",
+                    width="100%",
+                ),
+                spacing="2",
+                align="start",
+                width="380px",
+            ),
+        ),
+        open=abierto,
+        on_open_change=on_abierto,
     )
 
 

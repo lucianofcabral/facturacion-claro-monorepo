@@ -8,6 +8,7 @@ edición editan los campos base del equipo; las cuotas se gestionan aparte.
 import reflex as rx
 
 from ..components.filtros import (
+    buscador_select,
     enum_select,
     multiselect_combo,
     opciones_select,
@@ -206,10 +207,22 @@ def equipos_dialogo_nuevo() -> rx.Component:
             rx.vstack(
                 rx.vstack(
                     rx.text("Línea", size="2", weight="medium"),
-                    opciones_select(
-                        EquiposState.lineas_opciones_select,
-                        EquiposState.nuevo_linea,
-                        EquiposState.set_nuevo_linea,
+                    # Buscador con filtro mientras se tipea: muestra nro,
+                    # propietario y cod cobranza de cada línea, y al elegir
+                    # autocompleta la cobranza del equipo (editable abajo).
+                    buscador_select(
+                        opciones=EquiposState.lineas_buscador_opciones,
+                        value=EquiposState.nuevo_linea,
+                        etiqueta=EquiposState.nuevo_linea_etiqueta,
+                        busqueda=EquiposState.nuevo_linea_busqueda,
+                        abierto=EquiposState.nuevo_linea_combo_abierto,
+                        on_busqueda=EquiposState.set_nuevo_linea_busqueda,
+                        on_elegir=EquiposState.elegir_linea_nueva,
+                        on_abierto=EquiposState.set_nuevo_linea_combo_abierto,
+                        icon="phone",
+                        placeholder="Buscar por nro, propietario o cobranza…",
+                        texto_vacio="Elegir línea…",
+                        unidad="líneas",
                     ),
                     spacing="1",
                     width="100%",
@@ -515,12 +528,91 @@ def _cuotas_edicion() -> rx.Component:
     )
 
 
+def _dato_linea(etiqueta: str, valor) -> rx.Component:
+    """Fila etiqueta/valor del panel read-only "Línea" de la edición."""
+    return rx.hstack(
+        rx.text(etiqueta, size="2", color=rx.color("gray", 11), min_width="7em"),
+        rx.text(valor, size="2", weight="medium"),
+        spacing="3",
+        align="center",
+        width="100%",
+    )
+
+
+def _panel_linea_edicion() -> rx.Component:
+    """Panel read-only con los datos de la línea del equipo (S9).
+
+    La línea no se cambia desde la edición, así que solo se muestra: nro,
+    propietario, cobranza (cod + nombre) y condición. Si no se encontró en las
+    líneas cargadas, queda el nro y un aviso, sin romper el diálogo.
+    """
+    return rx.box(
+        rx.vstack(
+            rx.text("Línea", size="2", weight="medium"),
+            rx.cond(
+                EquiposState.edit_linea_encontrada,
+                rx.vstack(
+                    _dato_linea("N° de línea", EquiposState.edit_linea_nro),
+                    _dato_linea(
+                        "Propietario",
+                        rx.cond(
+                            EquiposState.edit_linea_propietario != "",
+                            EquiposState.edit_linea_propietario,
+                            "—",
+                        ),
+                    ),
+                    _dato_linea(
+                        "Cobranza", EquiposState.edit_linea_cobranza_etiqueta
+                    ),
+                    _dato_linea(
+                        "Condición",
+                        rx.cond(
+                            EquiposState.edit_linea_condicion != "",
+                            EquiposState.edit_linea_condicion,
+                            "—",
+                        ),
+                    ),
+                    spacing="1",
+                    align="start",
+                    width="100%",
+                ),
+                rx.vstack(
+                    _dato_linea(
+                        "N° de línea",
+                        rx.cond(
+                            EquiposState.edit_linea_nro != "",
+                            EquiposState.edit_linea_nro,
+                            "—",
+                        ),
+                    ),
+                    rx.text(
+                        "Línea no encontrada.",
+                        size="2",
+                        color=rx.color("red", 11),
+                    ),
+                    spacing="1",
+                    align="start",
+                    width="100%",
+                ),
+            ),
+            spacing="2",
+            align="start",
+            width="100%",
+        ),
+        bg=rx.color("gray", 2),
+        padding="8px",
+        border_radius="6px",
+        width="100%",
+    )
+
+
 def equipos_dialogo_edicion() -> rx.Component:
     """Diálogo de edición de equipo (PUT /equipos/{id})."""
     return rx.dialog.root(
         rx.dialog.content(
             rx.dialog.title("Editar equipo"),
             rx.vstack(
+                _panel_linea_edicion(),
                 rx.vstack(
                     rx.text("Descripción", size="2", weight="medium"),
                     rx.input(
@@ -608,7 +700,9 @@ def equipos_dialogo_edicion() -> rx.Component:
                 spacing="4",
                 width="100%",
             ),
-            max_width="34em",
+            # Bastante más ancho que el de alta: las filas de cuotas llevan
+            # ciclo, monto y las acciones de editar/eliminar.
+            max_width="48em",
             max_height="85vh",
             overflow_y="auto",
         ),

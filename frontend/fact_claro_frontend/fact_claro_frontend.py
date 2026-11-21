@@ -60,13 +60,17 @@ app.add_page(
     catalogos.lineas_page,
     route="/catalogos/lineas",
     title="Líneas · Fact Claro",
-    on_load=[AuthState.check_auth, LineasState.load],
+    # Primero el guard, después la carga, y al final la apertura form→form
+    # (lee ?nro_linea= y abre el diálogo de esa línea).
+    on_load=[AuthState.check_auth, LineasState.load, LineasState.abrir_desde_url],
 )
 app.add_page(
     equipos.equipos_page,
     route="/equipos",
     title="Equipos · Fact Claro",
-    on_load=[AuthState.check_auth, EquiposState.load],
+    # Mismo orden que en Líneas: guard, carga, y al final la apertura form→form
+    # (lee ?equipo_id= y abre el diálogo de ese equipo).
+    on_load=[AuthState.check_auth, EquiposState.load, EquiposState.abrir_desde_url],
 )
 # Ruta dinámica primero (doc de Reflex: las rutas dinámicas van antes que
 # las estáticas que comparten prefijo).

@@ -28,6 +28,22 @@ def _formatear_monto(valor) -> str:
     return texto.replace(",", "\x00").replace(".", ",").replace("\x00", ".")
 
 
+def _etiqueta_linea(linea: dict) -> str:
+    """Etiqueta legible de una línea: ``nro · propietario · cod cobranza``.
+
+    La usan las opciones del buscador de línea del alta de equipo: mostrar los
+    tres datos permite buscar por cualquiera de ellos (el filtro del combo
+    busca sobre la etiqueta). Los campos que faltan se omiten.
+    """
+    cobranza = linea.get("cobranza") or {}
+    partes = [
+        str(linea.get("nro_linea") or ""),
+        str(linea.get("propietario") or ""),
+        str(cobranza.get("cod_cobranza") or ""),
+    ]
+    return " · ".join(parte for parte in partes if parte)
+
+
 def _opciones_ciclos(ciclos: list[dict], *, con_todos: bool = False) -> list[dict]:
     """Opciones de un combo de ciclos, ordenadas DESCENDENTE por anio_mes.
 
@@ -988,9 +1004,14 @@ class CobranzasState(rx.State):
 
     @rx.var
     def detalle_equipos_filas(self) -> list[dict]:
-        """Filas de la tabla de equipos con el valor bruto ya formateado."""
+        """Filas de la tabla de equipos con el valor bruto ya formateado.
+
+        ``equipo_id`` va crudo (no se muestra como columna): es la clave del
+        link form→form que abre el equipo en su página.
+        """
         return [
             {
+                "equipo_id": int(equipo.get("equipo_id") or 0),
                 "nro_linea": str(equipo.get("nro_linea") or "—"),
                 "descripcion": str(equipo.get("descripcion") or "—"),
                 "condicion": str(equipo.get("condicion") or "—"),
@@ -1662,6 +1683,55 @@ class LineasState(rx.State):
             }
             for c in self.cobranzas_opciones
         ]
+
+    def _nro_linea_de_url(self) -> str:
+        """Helper (no event): nro_linea pedido por query param de la URL.
+
+        Igual que ``CicloDetalleState._ciclo_id_de_url``: el cliente manda los
+        params en ``router_data.query``, que Reflex deja en
+        ``rx_router_page.params``. Devuelve ``""`` si no viene el param.
+        """
+        params = getattr(self.rx_router_page, "params", None) or {}
+        return str(params.get("nro_linea", "")).strip()
+
+    def _reset_filtros(self):
+        """Helper (no event): deja los filtros de la tabla en sus valores
+        iniciales para que la línea pedida por URL quede visible."""
+        self.solo_inactivas = False
+        self.busqueda = ""
+        self.filtro_condicion = TIPO_VACIO
+        self.cobranzas_filtro = []
+        self.cobranza_busqueda = ""
+
+    @rx.event
+    def abrir_desde_url(self):
+        """Apertura form→form: lee ``?nro_linea=`` de la URL, deja la tabla
+        filtrada a esa línea y abre su diálogo de edición.
+
+        Va registrado como ``on_load`` (después de ``load``), así corre una
+        sola vez por navegación y no se re-dispara cuando ``load`` se
+        re-invoca desde otros handlers (p. ej. ``toggle_activo``).
+        """
+        nro_linea = self._nro_linea_de_url()
+        if not nro_linea:
+            return
+        fila = next(
+            (
+                linea
+                for linea in self.lineas
+                if str(linea.get("nro_linea") or "") == nro_linea
+            ),
+            None,
+        )
+        if fila is None:
+            # Sin error si no hay datos: pudo ser un load sin sesión.
+            if self.lineas:
+                self.error = f"No se encontró la línea {nro_linea}."
+            return
+        self._reset_filtros()
+        self.busqueda = nro_linea
+        self.pagina = 1
+        yield self.abrir_edicion(fila)
 
     @rx.event
     async def load(self):
@@ -3679,6 +3749,10 @@ class EquiposState(rx.State):
     filtro_condicion: str = TIPO_VACIO
     filtro_cobranzas: list[str] = []
     cobranza_busqueda: str = ""
+    # Filtro técnico por id, para la apertura form→form (``?equipo_id=``): deja
+    # la tabla en el equipo pedido. No tiene control visible, así que cualquier
+    # cambio de filtro lo limpia (ver ``_limpiar_filtro_id``).
+    filtro_equipo_id: int = 0
 
     # Orden por columna (click en la cabecera de la tabla).
     sort_col: str = ""
@@ -3691,6 +3765,11 @@ class EquiposState(rx.State):
     # Diálogo de alta.
     nuevo_abierto: bool = False
     nuevo_linea: str = TIPO_VACIO
+    # Buscador de línea del alta (popover + filtro mientras se tipea):
+    # ``nuevo_linea_busqueda`` es el término y ``nuevo_linea_combo_abierto`` el
+    # estado controlado del popover, que se cierra al elegir.
+    nuevo_linea_busqueda: str = ""
+    nuevo_linea_combo_abierto: bool = False
     nuevo_descripcion: str = ""
     nuevo_nro_serie: str = ""
     nuevo_cobranza: str = TIPO_VACIO
@@ -3715,6 +3794,14 @@ class EquiposState(rx.State):
     edit_valor_bruto: str = ""
     edit_cuotas: list[dict] = []
     edit_guardando: bool = False
+    # Panel read-only "Línea" del diálogo de edición: datos de la línea del
+    # equipo resueltos contra las líneas ya cargadas (no se editan acá).
+    edit_linea_nro: str = ""
+    edit_linea_encontrada: bool = False
+    edit_linea_propietario: str = ""
+    edit_linea_cobranza_cod: str = ""
+    edit_linea_cobranza_nombre: str = ""
+    edit_linea_condicion: str = ""
 
     # Gestión de cuotas dentro del diálogo de edición.
     cuota_ciclos_opciones: list[dict] = []
@@ -3733,11 +3820,49 @@ class EquiposState(rx.State):
 
     @rx.var
     def lineas_opciones_select(self) -> list[dict]:
-        """Opciones del select de línea (alta): value = id, label = nro_linea."""
+        """Opciones del buscador de línea (alta).
+
+        ``value`` = id de la línea; ``label`` = "nro · propietario · cod
+        cobranza" para poder tipear cualquiera de los tres; ``cobranza_id``
+        queda a mano para autocompletar la cobranza del equipo al elegir.
+        """
         return [
-            {"value": str(linea.get("id")), "label": str(linea.get("nro_linea") or "")}
+            {
+                "value": str(linea.get("id")),
+                "label": _etiqueta_linea(linea),
+                "cobranza_id": str((linea.get("cobranza") or {}).get("id") or ""),
+            }
             for linea in self.lineas_opciones
         ]
+
+    @rx.var
+    def lineas_buscador_opciones(self) -> list[dict]:
+        """Opciones del buscador de línea, acotadas por lo que se tipea."""
+        termino = self.nuevo_linea_busqueda.strip().lower()
+        if not termino:
+            return self.lineas_opciones_select
+        return [
+            opcion
+            for opcion in self.lineas_opciones_select
+            if termino in opcion["label"].lower()
+        ]
+
+    @rx.var
+    def nuevo_linea_etiqueta(self) -> str:
+        """Label de la línea elegida en el alta (texto del trigger)."""
+        if self.nuevo_linea == TIPO_VACIO:
+            return ""
+        for opcion in self.lineas_opciones_select:
+            if opcion["value"] == self.nuevo_linea:
+                return opcion["label"]
+        return ""
+
+    @rx.var
+    def edit_linea_cobranza_etiqueta(self) -> str:
+        """"cod — nombre" de la cobranza de la línea, o "—" si no tiene."""
+        if self.edit_linea_cobranza_cod and self.edit_linea_cobranza_nombre:
+            return f"{self.edit_linea_cobranza_cod} — {self.edit_linea_cobranza_nombre}"
+        return self.edit_linea_cobranza_cod or self.edit_linea_cobranza_nombre or "—"
 
     @rx.var
     def cobranza_opciones_select(self) -> list[dict]:
@@ -3770,6 +3895,10 @@ class EquiposState(rx.State):
     def equipos_filtrados(self) -> list[dict]:
         """Aplica los filtros y aplana línea/cobranza para la tabla."""
         filas = self.equipos
+        if self.filtro_equipo_id:
+            filas = [
+                e for e in filas if int(e.get("id") or 0) == self.filtro_equipo_id
+            ]
         if self.filtro_condicion != TIPO_VACIO:
             filas = [e for e in filas if e.get("condicion") == self.filtro_condicion]
         if self.filtro_cobranzas:
@@ -3878,15 +4007,73 @@ class EquiposState(rx.State):
             self.cobranzas_opciones = []
         self.cargando = False
 
+    # --- Apertura form→form desde otra página -------------------------------
+
+    def _equipo_id_de_url(self) -> int:
+        """Helper (no event): equipo pedido por query param de la URL.
+
+        Mismo criterio que ``LineasState._nro_linea_de_url``: el cliente manda
+        los params en ``router_data.query``, que Reflex deja en
+        ``rx_router_page.params``. Devuelve ``0`` si no viene el param.
+        """
+        params = getattr(self.rx_router_page, "params", None) or {}
+        try:
+            return int(str(params.get("equipo_id", "")).strip())
+        except ValueError:
+            return 0
+
+    def _reset_filtros(self):
+        """Helper (no event): deja los filtros de la tabla en sus valores
+        iniciales para que el equipo pedido por URL quede visible."""
+        self.busqueda = ""
+        self.filtro_condicion = TIPO_VACIO
+        self.filtro_cobranzas = []
+        self.cobranza_busqueda = ""
+        self.filtro_equipo_id = 0
+
+    def _limpiar_filtro_id(self):
+        """Helper (no event): suelta el filtro por id en cuanto el usuario toca
+        un filtro visible, para no dejarle la tabla acotada sin control."""
+        self.filtro_equipo_id = 0
+
+    @rx.event
+    async def abrir_desde_url(self):
+        """Apertura form→form: lee ``?equipo_id=`` de la URL, deja la tabla en
+        ese equipo y abre su diálogo de edición.
+
+        Va registrado como ``on_load`` (después de ``load``), así corre una sola
+        vez por navegación y no se re-dispara cuando ``load`` se reinvoca desde
+        otros handlers (p. ej. ``guardar_edicion``). Es ``async`` porque
+        ``abrir_edicion`` lo es: se espera en vez de devolverla como evento.
+        """
+        equipo_id = self._equipo_id_de_url()
+        if not equipo_id:
+            return
+        fila = next(
+            (e for e in self.equipos if int(e.get("id") or 0) == equipo_id),
+            None,
+        )
+        if fila is None:
+            # Sin error si no hay datos: pudo ser un load sin sesión.
+            if self.equipos:
+                self.error = f"No se encontró el equipo {equipo_id}."
+            return
+        self._reset_filtros()
+        self.filtro_equipo_id = equipo_id
+        self.pagina = 1
+        await self.abrir_edicion(fila)
+
     # --- Filtros ------------------------------------------------------------
 
     @rx.event
     def set_busqueda(self, value: str):
+        self._limpiar_filtro_id()
         self.busqueda = value
         self.pagina = 1
 
     @rx.event
     def set_filtro_condicion(self, value: str):
+        self._limpiar_filtro_id()
         self.filtro_condicion = value
         self.pagina = 1
 
@@ -3896,6 +4083,7 @@ class EquiposState(rx.State):
 
     @rx.event
     def toggle_cobranza_filtro(self, value: str, checked: bool):
+        self._limpiar_filtro_id()
         if checked:
             if value not in self.filtro_cobranzas:
                 self.filtro_cobranzas = [*self.filtro_cobranzas, value]
@@ -3905,6 +4093,7 @@ class EquiposState(rx.State):
 
     @rx.event
     def limpiar_cobranzas_filtro(self):
+        self._limpiar_filtro_id()
         self.filtro_cobranzas = []
         self.cobranza_busqueda = ""
         self.pagina = 1
@@ -3938,6 +4127,8 @@ class EquiposState(rx.State):
     def _reset_nuevo(self):
         self.nuevo_abierto = False
         self.nuevo_linea = TIPO_VACIO
+        self.nuevo_linea_busqueda = ""
+        self.nuevo_linea_combo_abierto = False
         self.nuevo_descripcion = ""
         self.nuevo_nro_serie = ""
         self.nuevo_cobranza = TIPO_VACIO
@@ -3964,6 +4155,33 @@ class EquiposState(rx.State):
     @rx.event
     def set_nuevo_linea(self, value: str):
         self.nuevo_linea = value
+
+    @rx.event
+    def set_nuevo_linea_busqueda(self, value: str):
+        self.nuevo_linea_busqueda = value
+
+    @rx.event
+    def set_nuevo_linea_combo_abierto(self, value: bool):
+        """Abre/cierra el buscador de línea; al cerrar limpia la búsqueda."""
+        self.nuevo_linea_combo_abierto = value
+        if not value:
+            self.nuevo_linea_busqueda = ""
+
+    @rx.event
+    def elegir_linea_nueva(self, value: str):
+        """Elige la línea del alta y autocompleta la cobranza del equipo.
+
+        La cobranza queda editable: es solo el valor inicial, tomado de la
+        línea. Si la línea no tiene cobranza, el combo queda sin selección.
+        Elegir cierra el buscador y limpia su término.
+        """
+        self.nuevo_linea = value
+        opcion = next(
+            (o for o in self.lineas_opciones_select if o["value"] == value), None
+        )
+        self.nuevo_cobranza = (opcion or {}).get("cobranza_id") or TIPO_VACIO
+        self.nuevo_linea_busqueda = ""
+        self.nuevo_linea_combo_abierto = False
 
     @rx.event
     def set_nuevo_descripcion(self, value: str):
@@ -4063,8 +4281,12 @@ class EquiposState(rx.State):
         self.edit_valor_neto = ""
         self.edit_valor_impuestos = ""
         self.edit_valor_bruto = ""
-        self.edit_cuotas = []
-        self.edit_guardando = False
+        self.edit_linea_nro = ""
+        self.edit_linea_encontrada = False
+        self.edit_linea_propietario = ""
+        self.edit_linea_cobranza_cod = ""
+        self.edit_linea_cobranza_nombre = ""
+        self.edit_linea_condicion = ""
         self.cuota_ciclos_opciones = []
         self.cuota_nuevo_abierto = False
         self.cuota_nuevo_ciclo_id = TIPO_VACIO
@@ -4079,6 +4301,53 @@ class EquiposState(rx.State):
         self.cuota_edit_bruto = ""
         self.cuota_edit_guardando = False
 
+    def _set_linea_edicion(self, linea: dict | None, nro_linea: str):
+        """Helper (no event): vuelca la línea del equipo al panel read-only.
+
+        Sin línea solo queda el nro_linea y ``edit_linea_encontrada`` en
+        ``False``: el diálogo avisa "Línea no encontrada" en vez de romperse.
+        """
+        self.edit_linea_nro = nro_linea
+        self.edit_linea_encontrada = linea is not None
+        if linea is None:
+            self.edit_linea_propietario = ""
+            self.edit_linea_cobranza_cod = ""
+            self.edit_linea_cobranza_nombre = ""
+            self.edit_linea_condicion = ""
+            return
+        cobranza = linea.get("cobranza") or {}
+        self.edit_linea_propietario = str(linea.get("propietario") or "")
+        self.edit_linea_cobranza_cod = str(cobranza.get("cod_cobranza") or "")
+        self.edit_linea_cobranza_nombre = str(cobranza.get("cobranza") or "")
+        self.edit_linea_condicion = str(linea.get("condicion") or "")
+
+    async def _resolver_linea_edicion(self, token: str, nro_linea: str):
+        """Helper (no event): busca la línea del equipo entre las cargadas.
+
+        Reusa ``lineas_opciones`` (las mismas del buscador del alta); si está
+        vacía las pide, porque el diálogo también se abre por deep-link antes de
+        que el listado tenga datos. Es un pedido de más dentro de
+        ``abrir_edicion``, que ya es async por las cuotas: no se agrega uno
+        propio para no encadenar round-trips en la apertura normal.
+        """
+        if not nro_linea:
+            self._set_linea_edicion(None, "")
+            return
+        if not self.lineas_opciones and token:
+            try:
+                self.lineas_opciones = await api.list_lineas(token)
+            except api.ApiError:
+                self.lineas_opciones = []
+        linea = next(
+            (
+                fila
+                for fila in self.lineas_opciones
+                if str(fila.get("nro_linea") or "") == nro_linea
+            ),
+            None,
+        )
+        self._set_linea_edicion(linea, nro_linea)
+
     @rx.event
     async def abrir_edicion(self, equipo: dict):
         self.edit_id = int(equipo.get("id") or 0)
@@ -4090,6 +4359,10 @@ class EquiposState(rx.State):
         self.edit_valor_neto = self._flotar(equipo.get("valor_equipo_neto"))
         self.edit_valor_impuestos = self._flotar(equipo.get("valor_equipo_impuestos"))
         self.edit_valor_bruto = self._flotar(equipo.get("valor_equipo_bruto"))
+        # El nro_linea se muestra siempre (también si después no se encuentra la
+        # línea en el listado o no hay sesión); el resto lo completa el resolver.
+        nro_linea = str((equipo.get("linea") or {}).get("nro_linea") or "")
+        self.edit_linea_nro = nro_linea
         self.edit_cuotas = []
         self.editando = True
         self.error = ""
@@ -4098,6 +4371,7 @@ class EquiposState(rx.State):
         auth = await self.get_state(AuthState)
         if not auth.token:
             return
+        await self._resolver_linea_edicion(auth.token, nro_linea)
         try:
             self.edit_cuotas = await api.list_equipo_cuotas(auth.token, self.edit_id)
         except api.ApiError:
