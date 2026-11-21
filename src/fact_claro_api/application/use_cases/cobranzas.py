@@ -131,6 +131,7 @@ class CobranzaDetalleUseCase:
     @staticmethod
     def _mapear_equipo(equipo) -> EquipoDetalle:
         return EquipoDetalle(
+            equipo_id=equipo.id,
             nro_linea=equipo.linea.nro_linea,
             descripcion=equipo.descripcion,
             condicion=equipo.condicion.value if equipo.condicion else None,

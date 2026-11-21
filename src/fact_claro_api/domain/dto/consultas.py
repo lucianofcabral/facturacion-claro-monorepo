@@ -217,8 +217,13 @@ class CobranzaLineaDetalle(BaseModel):
 
 
 class EquipoDetalle(BaseModel):
-    """Equipo para la tabla de detalle (sin nro_serie)."""
+    """Equipo para la tabla de detalle (sin nro_serie).
 
+    ``equipo_id`` identifica la fila para el link form→form (abrir el equipo en
+    su formulario): ``nro_serie`` no sirve como clave porque es opcional.
+    """
+
+    equipo_id: int
     nro_linea: str
     descripcion: str | None
     condicion: str | None

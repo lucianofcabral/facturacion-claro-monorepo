@@ -9,8 +9,9 @@ operación (201/200/204) y el mapeo de errores de dominio (409/404/422).
 
 from fastapi.testclient import TestClient
 
+from fact_claro_api.domain.domain_enums import CondicionEnum
 from fact_claro_api.domain.dto.create import ConceptoCreate, PlanCreate
-from fact_claro_api.domain.entities import UsuarioEntity
+from fact_claro_api.domain.entities import EquipoEntity, UsuarioEntity
 from fact_claro_api.presentation.deps import get_uow
 from fact_claro_api.presentation.main import create_app
 from fact_claro_api.presentation.security import get_current_user
@@ -379,6 +380,52 @@ def test_delete_cobranza_no_esta_expuesto() -> None:
 
     assert resp.status_code == 405
     assert uow.cobranzas.get_x_keys(cod_cobranza="COB_05") is not None
+
+
+# --- detalle de cobranza: equipos (form→form) -----------------------------
+
+
+def _uow_con_equipo() -> tuple[FakeUnitOfWork, EquipoEntity]:
+    uow = FakeUnitOfWork()
+    uow.cobranzas.seed("COB_05", descripcion="Segurometal")
+    equipo = uow.cobranzas.seed_equipo(
+        "COB_05",
+        nro_linea="3416534986",
+        descripcion="Motorola E13 64GB",
+        condicion=CondicionEnum.SM,
+        cant_cuotas=6,
+        aniomes_primera_cuota=202406,
+        valor_bruto=199999.3,
+    )
+    return uow, equipo
+
+
+def test_detalle_cobranza_equipos_expone_equipo_id() -> None:
+    """S6/T8: el detalle expone el id del equipo, clave del link form→form.
+
+    ``nro_serie`` no sirve como clave: es opcional (y está vacío en la data
+    real) mientras que ``equipo_id`` identifica de forma unívoca la fila.
+    """
+    uow, equipo = _uow_con_equipo()
+
+    resp = _client_con_uow(uow).get("/cobranzas/COB_05/equipos")
+
+    assert resp.status_code == 200
+    assert resp.json()[0]["equipo_id"] == equipo.id
+
+
+def test_detalle_cobranza_equipos_conserva_sus_campos() -> None:
+    """El campo agregado no altera los que el detalle ya devolvía."""
+    uow, _ = _uow_con_equipo()
+
+    fila = _client_con_uow(uow).get("/cobranzas/COB_05/equipos").json()[0]
+
+    assert fila["nro_linea"] == "3416534986"
+    assert fila["descripcion"] == "Motorola E13 64GB"
+    assert fila["condicion"] == "SM"
+    assert fila["cant_cuotas"] == 6
+    assert fila["primera_cuota"] == 202406
+    assert fila["valor_bruto"] == 199999.3
 
 
 # --- gate de autenticación en escritura -----------------------------------
