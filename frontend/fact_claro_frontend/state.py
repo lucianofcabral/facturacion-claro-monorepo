@@ -108,10 +108,12 @@ TOKEN_STORAGE_KEY = "fact_claro_token"
 # la API (alta y edición).
 TIPO_VACIO = "__vacio__"
 
-# Factor de auto-sugerencia de montos del equipo (S2): bruto = neto * 1.375, es
-# decir impuestos = 37,5% del neto. Al tipear neto, impuestos o bruto, el alta y
-# la edición derivan los otros dos para que neto + impuestos == bruto.
-FACTOR_BRUTO_NETO = 1.375
+# Porcentaje de impuestos por defecto de la auto-sugerencia de montos del
+# equipo (S2): 37,5% del neto, es decir bruto = neto * 1.375. Es un string
+# porque es lo que se muestra en el input editable; al tipear neto, impuestos,
+# bruto o el porcentaje, el alta y la edición derivan los otros montos para que
+# neto + impuestos == bruto.
+IMPUESTOS_PCT_DEFAULT = "37.5"
 
 TIPO_CONCEPTO_OPCIONES = [
     "Abonos y Servicios Mensuales",
@@ -3788,6 +3790,9 @@ class EquiposState(rx.State):
     nuevo_valor_neto: str = ""
     nuevo_valor_impuestos: str = ""
     nuevo_valor_bruto: str = ""
+    # Porcentaje de impuestos editable (S2): con esto se derivan los otros dos
+    # montos al tipear cualquiera de los tres (o el propio porcentaje).
+    nuevo_impuestos_pct: str = IMPUESTOS_PCT_DEFAULT
     # Cuotas uniformes a generar en el alta (S3): vacío = no generar.
     nuevo_cant_cuotas: str = ""
     # Previsualización editable de esas cuotas (S6): una fila por cuota con
@@ -3809,6 +3814,9 @@ class EquiposState(rx.State):
     edit_valor_neto: str = ""
     edit_valor_impuestos: str = ""
     edit_valor_bruto: str = ""
+    # Porcentaje de impuestos editable de la edición (S2). El equipo no guarda
+    # el porcentaje: siempre arranca en el default.
+    edit_impuestos_pct: str = IMPUESTOS_PCT_DEFAULT
     edit_cuotas: list[dict] = []
     edit_guardando: bool = False
     # Panel read-only "Línea" del diálogo de edición: datos de la línea del
@@ -3843,14 +3851,16 @@ class EquiposState(rx.State):
         """Opciones del buscador de línea (alta).
 
         ``value`` = id de la línea; ``label`` = "nro · propietario · cod
-        cobranza" para poder tipear cualquiera de los tres; ``cobranza_id``
-        queda a mano para autocompletar la cobranza del equipo al elegir.
+        cobranza" para poder tipear cualquiera de los tres; ``cobranza_id`` y
+        ``condicion`` quedan a mano para autocompletar la cobranza y la
+        condición del equipo al elegir (S7).
         """
         return [
             {
                 "value": str(linea.get("id")),
                 "label": _etiqueta_linea(linea),
                 "cobranza_id": str((linea.get("cobranza") or {}).get("id") or ""),
+                "condicion": str(linea.get("condicion") or ""),
             }
             for linea in self.lineas_opciones
         ]
@@ -4212,6 +4222,7 @@ class EquiposState(rx.State):
         self.nuevo_valor_neto = ""
         self.nuevo_valor_impuestos = ""
         self.nuevo_valor_bruto = ""
+        self.nuevo_impuestos_pct = IMPUESTOS_PCT_DEFAULT
         self.nuevo_cant_cuotas = ""
         self.nuevo_cuotas = []
         self.nuevo_guardando = False
@@ -4252,10 +4263,11 @@ class EquiposState(rx.State):
 
     @rx.event
     def elegir_linea_nueva(self, value: str):
-        """Elige la línea del alta y autocompleta la cobranza del equipo.
+        """Elige la línea del alta y autocompleta cobranza y condición (S7).
 
-        La cobranza queda editable: es solo el valor inicial, tomado de la
-        línea. Si la línea no tiene cobranza, el combo queda sin selección.
+        La cobranza y la condición quedan editables: son solo los valores
+        iniciales, tomados de la línea. Si la línea no tiene cobranza o
+        condición, el combo correspondiente queda sin selección.
         Elegir cierra el buscador y limpia su término.
         """
         self.nuevo_linea = value
@@ -4263,6 +4275,7 @@ class EquiposState(rx.State):
             (o for o in self.lineas_opciones_select if o["value"] == value), None
         )
         self.nuevo_cobranza = (opcion or {}).get("cobranza_id") or TIPO_VACIO
+        self.nuevo_condicion = (opcion or {}).get("condicion") or TIPO_VACIO
         self.nuevo_linea_busqueda = ""
         self.nuevo_linea_combo_abierto = False
 
@@ -4293,10 +4306,37 @@ class EquiposState(rx.State):
         self._recalcular_cuotas()
 
     @rx.event
+    def set_nuevo_impuestos_pct(self, value: str):
+        """Cambia el % de impuestos del alta y recalcula los tres montos (S2).
+
+        Ancla en el primer monto cargado (neto → bruto → impuestos) y deriva
+        los otros dos con el porcentaje nuevo; después regenera la
+        previsualización de cuotas.
+        """
+        self.nuevo_impuestos_pct = value
+        pct = self._pct_impuestos(value)
+        for origen, texto in (
+            ("neto", self.nuevo_valor_neto),
+            ("bruto", self.nuevo_valor_bruto),
+            ("impuestos", self.nuevo_valor_impuestos),
+        ):
+            sugerencia = self._sugerir_montos(origen, texto, pct)
+            if sugerencia is None:
+                continue
+            neto, impuestos, bruto = sugerencia
+            self.nuevo_valor_neto = neto
+            self.nuevo_valor_impuestos = impuestos
+            self.nuevo_valor_bruto = bruto
+            break
+        self._recalcular_cuotas()
+
+    @rx.event
     def set_nuevo_valor_neto(self, value: str):
-        """Guarda el neto y sugiere impuestos/bruto (bruto = neto * 1.375)."""
+        """Guarda el neto y sugiere impuestos/bruto con el % de impuestos."""
         self.nuevo_valor_neto = value
-        sugerencia = self._sugerir_montos("neto", value)
+        sugerencia = self._sugerir_montos(
+            "neto", value, self._pct_impuestos(self.nuevo_impuestos_pct)
+        )
         if sugerencia is not None:
             _, impuestos, bruto = sugerencia
             self.nuevo_valor_impuestos = impuestos
@@ -4305,9 +4345,11 @@ class EquiposState(rx.State):
 
     @rx.event
     def set_nuevo_valor_impuestos(self, value: str):
-        """Guarda los impuestos y sugiere neto/bruto desde ellos."""
+        """Guarda los impuestos y sugiere neto/bruto con el % de impuestos."""
         self.nuevo_valor_impuestos = value
-        sugerencia = self._sugerir_montos("impuestos", value)
+        sugerencia = self._sugerir_montos(
+            "impuestos", value, self._pct_impuestos(self.nuevo_impuestos_pct)
+        )
         if sugerencia is not None:
             neto, _, bruto = sugerencia
             self.nuevo_valor_neto = neto
@@ -4316,9 +4358,11 @@ class EquiposState(rx.State):
 
     @rx.event
     def set_nuevo_valor_bruto(self, value: str):
-        """Guarda el bruto y sugiere neto/impuestos (neto = bruto / 1.375)."""
+        """Guarda el bruto y sugiere neto/impuestos con el % de impuestos."""
         self.nuevo_valor_bruto = value
-        sugerencia = self._sugerir_montos("bruto", value)
+        sugerencia = self._sugerir_montos(
+            "bruto", value, self._pct_impuestos(self.nuevo_impuestos_pct)
+        )
         if sugerencia is not None:
             neto, impuestos, _ = sugerencia
             self.nuevo_valor_neto = neto
@@ -4451,30 +4495,48 @@ class EquiposState(rx.State):
             cuotas.append(montos)
         return cuotas
 
-    def _sugerir_montos(self, origen: str, texto: str) -> tuple[str, str, str] | None:
+    def _pct_impuestos(self, texto: str) -> float:
+        """Porcentaje de impuestos a usar en la auto-sugerencia (S2).
+
+        Parsea el campo "Impuestos %" con ``_parsear_float``; vacío, no
+        numérico o ``<= 0`` cae al 37,5% por defecto.
+        """
+        pct = self._parsear_float(texto)
+        if pct is None or pct <= 0:
+            return 37.5
+        return pct
+
+    def _sugerir_montos(
+        self, origen: str, texto: str, pct: float
+    ) -> tuple[str, str, str] | None:
         """Helper (no event): deriva los tres montos desde el campo tipeado.
 
-        ``origen`` es ``"neto"``, ``"impuestos"`` o ``"bruto"``. Devuelve
-        ``(neto, impuestos, bruto)`` formateados con 2 decimales, o ``None`` si
-        el texto no es numérico (ahí no se tocan los otros dos campos). El
-        contrato mantiene ``neto + impuestos == bruto`` con bruto = neto *
-        ``FACTOR_BRUTO_NETO``. El campo tipeado se deja tal cual lo escribió el
-        usuario, para no pelear con el cursor mientras escribe.
+        ``origen`` es ``"neto"``, ``"impuestos"`` o ``"bruto"``; ``pct`` es el
+        porcentaje de impuestos (``impuestos = neto * pct/100``, ``bruto =
+        neto + impuestos``). Devuelve ``(neto, impuestos, bruto)`` formateados
+        con 2 decimales, o ``None`` si el texto no es numérico o el porcentaje
+        no es positivo (ahí no se tocan los otros dos campos). El contrato
+        mantiene ``neto + impuestos == bruto``. El campo tipeado se deja tal
+        cual lo escribió el usuario, para no pelear con el cursor mientras
+        escribe.
         """
         valor = self._parsear_float(texto)
         if valor is None:
             return None
+        p = pct / 100
+        if p <= 0:
+            return None
         if origen == "neto":
             neto = valor
-            bruto = round(neto * FACTOR_BRUTO_NETO, 2)
-            impuestos = round(bruto - neto, 2)
+            impuestos = round(neto * p, 2)
+            bruto = round(neto + impuestos, 2)
         elif origen == "bruto":
             bruto = valor
-            neto = round(bruto / FACTOR_BRUTO_NETO, 2)
+            neto = round(bruto / (1 + p), 2)
             impuestos = round(bruto - neto, 2)
         else:
             impuestos = valor
-            neto = round(impuestos / (FACTOR_BRUTO_NETO - 1), 2)
+            neto = round(impuestos / p, 2)
             bruto = round(neto + impuestos, 2)
         return f"{neto:.2f}", f"{impuestos:.2f}", f"{bruto:.2f}"
 
@@ -4553,6 +4615,7 @@ class EquiposState(rx.State):
         self.edit_valor_neto = ""
         self.edit_valor_impuestos = ""
         self.edit_valor_bruto = ""
+        self.edit_impuestos_pct = IMPUESTOS_PCT_DEFAULT
         self.edit_linea_nro = ""
         self.edit_linea_encontrada = False
         self.edit_linea_propietario = ""
@@ -4631,6 +4694,8 @@ class EquiposState(rx.State):
         self.edit_valor_neto = self._flotar(equipo.get("valor_equipo_neto"))
         self.edit_valor_impuestos = self._flotar(equipo.get("valor_equipo_impuestos"))
         self.edit_valor_bruto = self._flotar(equipo.get("valor_equipo_bruto"))
+        # El equipo no guarda el porcentaje de impuestos (S2): siempre default.
+        self.edit_impuestos_pct = IMPUESTOS_PCT_DEFAULT
         # El nro_linea se muestra siempre (también si después no se encuentra la
         # línea en el listado o no hay sesión); el resto lo completa el resolver.
         nro_linea = str((equipo.get("linea") or {}).get("nro_linea") or "")
@@ -4683,10 +4748,36 @@ class EquiposState(rx.State):
         self.edit_aniomes = value
 
     @rx.event
+    def set_edit_impuestos_pct(self, value: str):
+        """Cambia el % de impuestos de la edición y recalcula los montos (S2).
+
+        Ancla en el primer monto cargado (neto → bruto → impuestos) y deriva
+        los otros dos con el porcentaje nuevo. La edición no regenera cuotas
+        (S5).
+        """
+        self.edit_impuestos_pct = value
+        pct = self._pct_impuestos(value)
+        for origen, texto in (
+            ("neto", self.edit_valor_neto),
+            ("bruto", self.edit_valor_bruto),
+            ("impuestos", self.edit_valor_impuestos),
+        ):
+            sugerencia = self._sugerir_montos(origen, texto, pct)
+            if sugerencia is None:
+                continue
+            neto, impuestos, bruto = sugerencia
+            self.edit_valor_neto = neto
+            self.edit_valor_impuestos = impuestos
+            self.edit_valor_bruto = bruto
+            break
+
+    @rx.event
     def set_edit_valor_neto(self, value: str):
-        """Guarda el neto y sugiere impuestos/bruto (bruto = neto * 1.375)."""
+        """Guarda el neto y sugiere impuestos/bruto con el % de impuestos."""
         self.edit_valor_neto = value
-        sugerencia = self._sugerir_montos("neto", value)
+        sugerencia = self._sugerir_montos(
+            "neto", value, self._pct_impuestos(self.edit_impuestos_pct)
+        )
         if sugerencia is None:
             return
         _, impuestos, bruto = sugerencia
@@ -4695,9 +4786,11 @@ class EquiposState(rx.State):
 
     @rx.event
     def set_edit_valor_impuestos(self, value: str):
-        """Guarda los impuestos y sugiere neto/bruto desde ellos."""
+        """Guarda los impuestos y sugiere neto/bruto con el % de impuestos."""
         self.edit_valor_impuestos = value
-        sugerencia = self._sugerir_montos("impuestos", value)
+        sugerencia = self._sugerir_montos(
+            "impuestos", value, self._pct_impuestos(self.edit_impuestos_pct)
+        )
         if sugerencia is None:
             return
         neto, _, bruto = sugerencia
@@ -4706,9 +4799,11 @@ class EquiposState(rx.State):
 
     @rx.event
     def set_edit_valor_bruto(self, value: str):
-        """Guarda el bruto y sugiere neto/impuestos (neto = bruto / 1.375)."""
+        """Guarda el bruto y sugiere neto/impuestos con el % de impuestos."""
         self.edit_valor_bruto = value
-        sugerencia = self._sugerir_montos("bruto", value)
+        sugerencia = self._sugerir_montos(
+            "bruto", value, self._pct_impuestos(self.edit_impuestos_pct)
+        )
         if sugerencia is None:
             return
         neto, impuestos, _ = sugerencia

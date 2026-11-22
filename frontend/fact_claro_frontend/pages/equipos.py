@@ -160,22 +160,30 @@ def equipos_filtro() -> rx.Component:
 
 
 def _campos_montos(prefixo: str) -> rx.Component:
-    """Tres inputs de montos (neto/impuestos/bruto) para alta y edición."""
+    """Inputs de montos (neto/impuestos/bruto) y del % de impuestos (S2).
+
+    El porcentaje es editable (default 37.5%) y con él se derivan los otros
+    montos: impuestos = neto * pct/100, bruto = neto + impuestos.
+    """
     estado = EquiposState
     if prefixo == "nuevo":
         neto = estado.nuevo_valor_neto
         impuestos = estado.nuevo_valor_impuestos
         bruto = estado.nuevo_valor_bruto
+        pct = estado.nuevo_impuestos_pct
         on_neto = estado.set_nuevo_valor_neto
         on_impuestos = estado.set_nuevo_valor_impuestos
         on_bruto = estado.set_nuevo_valor_bruto
+        on_pct = estado.set_nuevo_impuestos_pct
     else:
         neto = estado.edit_valor_neto
         impuestos = estado.edit_valor_impuestos
         bruto = estado.edit_valor_bruto
+        pct = estado.edit_impuestos_pct
         on_neto = estado.set_edit_valor_neto
         on_impuestos = estado.set_edit_valor_impuestos
         on_bruto = estado.set_edit_valor_bruto
+        on_pct = estado.set_edit_impuestos_pct
 
     return rx.hstack(
         rx.vstack(
@@ -183,6 +191,19 @@ def _campos_montos(prefixo: str) -> rx.Component:
             rx.input(value=neto, on_change=on_neto, placeholder="0.00", size="2"),
             spacing="1",
             width="100%",
+        ),
+        rx.vstack(
+            rx.text("Impuestos %", size="2", weight="medium"),
+            rx.input(
+                value=pct,
+                on_change=on_pct,
+                placeholder="37.5",
+                size="2",
+                width="100%",
+            ),
+            spacing="1",
+            # Más angosto que los montos: es un porcentaje, no un importe.
+            width="7em",
         ),
         rx.vstack(
             rx.text("Impuestos", size="2", weight="medium"),
