@@ -15,12 +15,12 @@ montos (bruto = neto × 1.375) y generación de cuotas uniformes en el alta.
   cobranza (la de la linea) y que permanezcan editables": en el alta, al elegir
   la línea se autocompletan condición y cobranza desde la línea, ambas editables.
 - **S8** — "para edición, debemos poder recalcular las cuotas, pero sólo
-  aquellas que no están pagadas": en edición, un botón "Recalcular cuotas"
-  redistribuye el total del equipo (neto/impuestos/bruto) entre las cuotas NO
-  pagadas; las pagadas quedan intactas. Reglas: `restante = total −
-  suma(pagadas)` (en centavos); la primera no-pagada absorbe el resto (floor);
-  sin no-pagadas el botón se deshabilita; `restante < 0` → 422. Usa los totales
-  ya guardados del equipo (flujo: editás totales → Guardar → Recalcular).
+  aquellas que no están pagadas": ver arriba (definición completa en la lista).
+- **S9** — "si yo le doy cancelar al formulario, por qué se guardan los cambios
+  de las cuotas?" → las cuotas se stagean: agregar/editar/eliminar/recalcular
+  solo modifican una copia local; "Guardar" persiste equipo + cuotas juntas
+  (nuevo `PUT /equipos/{id}/cuotas` que reemplaza las no-pagadas atómicamente,
+  pagadas intactas); "Cancelar" descarta todo.
 - **S3** — "Se necesita crear las cuotas uniformes, para los siguientes periodos
   con sus importes, y se deben poder editar in situ". Alta: campo nuevo
   "Cantidad de cuotas"; al guardar se crean N cuotas de monto igual para los
@@ -52,6 +52,8 @@ montos (bruto = neto × 1.375) y generación de cuotas uniformes en el alta.
   campo "Impuestos %" editable (S2). Route: frontend.
 - **T7** (backend+frontend) — recalcular cuotas no pagadas en edición (S8).
   Route: backend + frontend.
+- **T8** (backend+frontend) — stagear cuotas: Guardar/Cancelar consistentes
+  (S9). Route: backend + frontend.
 
 ## Contrato entre backend y frontend
 
@@ -93,3 +95,4 @@ centavos:
 - **L6** — "Ok pro no tengo la opcion de ca,biar estos valores sin que cambien los otros, y ensancha un poco el formulario"
 - **L7** — "Ahora para edición, debemos poder recalcular las cuotas, pero sólo aquellas que no están pagadas. Planea"
 - **L8** — "dale" (confirma D1–D4 del plan).
+- **L9** — "Hay una cosa, si yo le doy cancelar añ formuñarpo, por qué se guardan los cambios de las cuotas?" → decisión: "Guardar/Cancelar consistentes" (stage).
