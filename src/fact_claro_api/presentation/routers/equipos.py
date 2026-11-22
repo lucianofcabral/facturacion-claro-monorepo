@@ -13,13 +13,17 @@ from fact_claro_api.application.use_cases.equipos import (
     EditarCuotaEquipoUseCase,
     EditarEquipoUseCase,
     EliminarCuotaEquipoUseCase,
+    GuardarCuotasEquipoUseCase,
     ListarCuotasEquipoUseCase,
     ListarEquiposUseCase,
     NuevoEquipoUseCase,
     RecalcularCuotasEquipoUseCase,
 )
 from fact_claro_api.domain.dto.consultas import EquipoCuotaDetalle
-from fact_claro_api.domain.dto.create import EquipoCreate
+from fact_claro_api.domain.dto.create import (
+    CuotaEquipoGuardarItemCreate,
+    EquipoCreate,
+)
 from fact_claro_api.domain.dto.edit import CuotaEquipoEdit, EquipoEdit
 from fact_claro_api.domain.entities import (
     CuotaEquipoEntity,
@@ -30,6 +34,7 @@ from fact_claro_api.domain.ports.uow import UnitOfWorkPort
 from fact_claro_api.presentation.deps import get_uow
 from fact_claro_api.presentation.schemas.equipos import (
     CuotaEquipoCreateRequest,
+    CuotaEquipoGuardarItem,
     CuotaEquipoUpdateRequest,
     EquipoUpdateRequest,
 )
@@ -95,6 +100,32 @@ def crear_cuota_equipo(
         monto_cuota_neto=cuota.monto_cuota_neto,
         monto_cuota_impuestos=cuota.monto_cuota_impuestos,
         monto_cuota_bruto=cuota.monto_cuota_bruto,
+    )
+
+
+@router.put("/{id}/cuotas", response_model=list[EquipoCuotaDetalle])
+def guardar_cuotas_equipo(
+    id: int,
+    cuotas: list[CuotaEquipoGuardarItem],
+    uow: UnitOfWorkPort = Depends(get_uow),
+    _: UsuarioEntity = Depends(get_current_user),
+) -> list[EquipoCuotaDetalle]:
+    """S9: reemplaza TODAS las cuotas no pagadas del equipo ("Guardar").
+
+    Las pagadas quedan intactas y la lista se renumera 1..N por periodo, en
+    una sola transacción.
+    """
+    return GuardarCuotasEquipoUseCase(uow).execute(
+        id,
+        [
+            CuotaEquipoGuardarItemCreate(
+                ciclo_id=cuota.ciclo_id,
+                monto_cuota_neto=cuota.monto_cuota_neto,
+                monto_cuota_impuestos=cuota.monto_cuota_impuestos,
+                monto_cuota_bruto=cuota.monto_cuota_bruto,
+            )
+            for cuota in cuotas
+        ],
     )
 
 

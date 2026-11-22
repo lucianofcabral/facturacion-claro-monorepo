@@ -45,3 +45,18 @@ class CuotaEquipoCreateRequest(BaseModel):
     monto_cuota_neto: float
     monto_cuota_impuestos: float
     monto_cuota_bruto: float
+
+
+class CuotaEquipoGuardarItem(BaseModel):
+    """Una cuota NO pagada del "Guardar" del formulario (S9).
+
+    ``PUT /equipos/{id}/cuotas`` reemplaza TODAS las cuotas no pagadas del
+    equipo por la lista de estos items; las pagadas quedan intactas. Los
+    montos se persisten tal cual vienen (no se recalculan) y el ``nro_cuota``
+    no viaja: lo renumera el use case por orden de periodo.
+    """
+
+    ciclo_id: int
+    monto_cuota_neto: float
+    monto_cuota_impuestos: float
+    monto_cuota_bruto: float

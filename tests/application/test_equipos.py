@@ -10,6 +10,7 @@ from fact_claro_api.application.use_cases.equipos import (
     CrearCuotasUseCase,
     EditarCuotaEquipoUseCase,
     EliminarCuotaEquipoUseCase,
+    GuardarCuotasEquipoUseCase,
     ListarCuotasEquipoUseCase,
     NuevoEquipoUseCase,
     RecalcularCuotasEquipoUseCase,
@@ -17,6 +18,7 @@ from fact_claro_api.application.use_cases.equipos import (
 from fact_claro_api.domain.domain_enums import CondicionEnum
 from fact_claro_api.domain.dto.create import (
     CuotaEquipoCreate,
+    CuotaEquipoGuardarItemCreate,
     CuotaEquipoMontoCreate,
     EquipoCreate,
     LineaCreate,
@@ -841,3 +843,240 @@ class TestEliminarCuotaEquipo:
 
         with pytest.raises(CuotaEquipoCicloCerradoError):
             EliminarCuotaEquipoUseCase(uow).execute(EQUIPO_ID, ciclos[202601].id)
+
+
+def _item_guardar(
+    ciclo_id: int,
+    *,
+    neto: str = "100.00",
+    impuestos: str = "21.00",
+    bruto: str = "121.00",
+) -> CuotaEquipoGuardarItemCreate:
+    """Item del "Guardar" del formulario de cuotas (S9)."""
+    return CuotaEquipoGuardarItemCreate(
+        ciclo_id=ciclo_id,
+        monto_cuota_neto=Decimal(neto),
+        monto_cuota_impuestos=Decimal(impuestos),
+        monto_cuota_bruto=Decimal(bruto),
+    )
+
+
+class TestGuardarCuotasEquipo:
+    """S9: el "Guardar" del form reemplaza TODAS las cuotas no pagadas.
+
+    Las pagadas (ciclo con cierre vigente) quedan intactas y la numeración
+    final es 1..N por orden de periodo, en una sola transacción.
+    """
+
+    AMS = (202601, 202602, 202603, 202604, 202605, 202607)
+
+    def _equipo_con_dos_pagadas_y_dos_no(
+        self, uow: FakeUnitOfWork
+    ) -> dict[int, CicloEntity]:
+        _seed_equipo(uow)
+        ciclos = _seed_ciclos(uow, list(self.AMS))
+        for am, nro in ((202601, 1), (202602, 2), (202603, 3), (202604, 4)):
+            _seed_cuota(uow, ciclos[am].id, nro)
+        # Pagadas: 202601 y 202602.
+        uow.cierres.seed(ciclos[202601], vigente=True)
+        uow.cierres.seed(ciclos[202602], vigente=True)
+        return ciclos
+
+    def _estado_cuotas(self, uow: FakeUnitOfWork) -> list[tuple]:
+        return [
+            (
+                c.ciclo.id,
+                c.nro_cuota,
+                _monto(c.monto_cuota_neto),
+                _monto(c.monto_cuota_impuestos),
+                _monto(c.monto_cuota_bruto),
+            )
+            for c in _cuotas_ordenadas(uow, EQUIPO_ID)
+        ]
+
+    def test_reemplaza_no_pagadas_y_renumera_todo_por_periodo(self, uow):
+        ciclos = self._equipo_con_dos_pagadas_y_dos_no(uow)
+
+        detalle = GuardarCuotasEquipoUseCase(uow).execute(
+            EQUIPO_ID,
+            [
+                _item_guardar(ciclos[202607].id),
+                _item_guardar(ciclos[202603].id),
+                _item_guardar(ciclos[202605].id),
+            ],
+        )
+
+        cuotas = _cuotas_ordenadas(uow, EQUIPO_ID)
+        assert [c.ciclo.anio * 100 + c.ciclo.mes for c in cuotas] == [
+            202601,
+            202602,
+            202603,
+            202605,
+            202607,
+        ]
+        assert [c.nro_cuota for c in cuotas] == [1, 2, 3, 4, 5]
+        # La 202604 (no pagada) se fue: sólo quedan las dos pagadas + las nuevas.
+        assert [c.ciclo.id for c in cuotas[:2]] == [
+            ciclos[202601].id,
+            ciclos[202602].id,
+        ]
+        assert uow.cuota_equipos.get_x_id(EQUIPO_ID, ciclos[202604].id) is None
+        # Detalle devuelto: misma forma que ListarCuotasEquipoUseCase.
+        assert [c.ciclo for c in detalle] == [202601, 202602, 202603, 202605, 202607]
+        assert [c.nro_cuota for c in detalle] == [1, 2, 3, 4, 5]
+        assert [c.pagada for c in detalle] == [True, True, False, False, False]
+        assert [c.cant_cuotas for c in detalle] == [5] * 5
+        # Agregados sincronizados y una sola transacción.
+        equipo = uow.equipos.get_x_id(EQUIPO_ID)
+        assert equipo.cant_cuotas == 5
+        assert equipo.aniomes_ultima_cuota == 202607
+        assert uow.commit_count == 1
+
+    def test_pagadas_quedan_intactas_y_montos_exactos_sin_recalcular(self, uow):
+        ciclos = self._equipo_con_dos_pagadas_y_dos_no(uow)
+
+        GuardarCuotasEquipoUseCase(uow).execute(
+            EQUIPO_ID,
+            [
+                _item_guardar(
+                    ciclos[202603].id, neto="90.01", impuestos="18.9", bruto="108.91"
+                ),
+                _item_guardar(
+                    ciclos[202605].id, neto="111.11", impuestos="2.22", bruto="113.33"
+                ),
+                _item_guardar(
+                    ciclos[202607].id, neto="0.00", impuestos="0.00", bruto="0.00"
+                ),
+            ],
+        )
+
+        por_am = {
+            c.ciclo.anio * 100 + c.ciclo.mes: c
+            for c in _cuotas_ordenadas(uow, EQUIPO_ID)
+        }
+        # Pagadas: montos originales, sin recalcular nada.
+        for am in (202601, 202602):
+            assert (
+                _monto(por_am[am].monto_cuota_neto),
+                _monto(por_am[am].monto_cuota_impuestos),
+                _monto(por_am[am].monto_cuota_bruto),
+            ) == (Decimal("100.00"), Decimal("21.00"), Decimal("121.00"))
+        # Nuevas: montos tal cual vinieron (no son uniformes).
+        assert (
+            _monto(por_am[202603].monto_cuota_neto),
+            _monto(por_am[202603].monto_cuota_impuestos),
+            _monto(por_am[202603].monto_cuota_bruto),
+        ) == (Decimal("90.01"), Decimal("18.90"), Decimal("108.91"))
+        assert (
+            _monto(por_am[202605].monto_cuota_neto),
+            _monto(por_am[202605].monto_cuota_impuestos),
+            _monto(por_am[202605].monto_cuota_bruto),
+        ) == (Decimal("111.11"), Decimal("2.22"), Decimal("113.33"))
+        assert (
+            _monto(por_am[202607].monto_cuota_neto),
+            _monto(por_am[202607].monto_cuota_bruto),
+        ) == (Decimal("0.00"), Decimal("0.00"))
+
+    def test_lista_vacia_borra_las_no_pagadas(self, uow):
+        ciclos = self._equipo_con_dos_pagadas_y_dos_no(uow)
+
+        detalle = GuardarCuotasEquipoUseCase(uow).execute(EQUIPO_ID, [])
+
+        assert [c.ciclo for c in detalle] == [202601, 202602]
+        assert [c.nro_cuota for c in detalle] == [1, 2]
+        assert [c.pagada for c in detalle] == [True, True]
+        equipo = uow.equipos.get_x_id(EQUIPO_ID)
+        assert equipo.cant_cuotas == 2
+        assert equipo.aniomes_ultima_cuota == 202602
+        assert uow.cuota_equipos.get_x_id(EQUIPO_ID, ciclos[202603].id) is None
+        assert uow.commit_count == 1
+
+    def test_ciclo_cerrado_en_el_body_error_sin_tocar_nada(self, uow):
+        ciclos = self._equipo_con_dos_pagadas_y_dos_no(uow)
+        antes = self._estado_cuotas(uow)
+
+        with pytest.raises(CuotaEquipoCicloCerradoError):
+            GuardarCuotasEquipoUseCase(uow).execute(
+                EQUIPO_ID, [_item_guardar(ciclos[202601].id)]
+            )
+
+        assert self._estado_cuotas(uow) == antes
+        assert uow.committed is False
+
+    def test_ciclo_duplicado_error_sin_tocar_nada(self, uow):
+        ciclos = self._equipo_con_dos_pagadas_y_dos_no(uow)
+        antes = self._estado_cuotas(uow)
+
+        with pytest.raises(ValueError) as exc:
+            GuardarCuotasEquipoUseCase(uow).execute(
+                EQUIPO_ID,
+                [
+                    _item_guardar(ciclos[202603].id),
+                    _item_guardar(ciclos[202603].id),
+                ],
+            )
+
+        assert str(exc.value) == (
+            f"El ciclo id={ciclos[202603].id} está repetido en la lista de cuotas"
+        )
+        assert self._estado_cuotas(uow) == antes
+        assert uow.committed is False
+
+    def test_monto_negativo_error_sin_tocar_nada(self, uow):
+        ciclos = self._equipo_con_dos_pagadas_y_dos_no(uow)
+        antes = self._estado_cuotas(uow)
+
+        with pytest.raises(ValueError) as exc:
+            GuardarCuotasEquipoUseCase(uow).execute(
+                EQUIPO_ID, [_item_guardar(ciclos[202603].id, neto="-0.01")]
+            )
+
+        assert str(exc.value) == "Los montos de la cuota no pueden ser negativos"
+        assert self._estado_cuotas(uow) == antes
+        assert uow.committed is False
+
+    def test_ciclo_inexistente_error_sin_tocar_nada(self, uow):
+        self._equipo_con_dos_pagadas_y_dos_no(uow)
+        antes = self._estado_cuotas(uow)
+
+        with pytest.raises(CicloNoEncontradoError):
+            GuardarCuotasEquipoUseCase(uow).execute(EQUIPO_ID, [_item_guardar(209999)])
+
+        assert self._estado_cuotas(uow) == antes
+        assert uow.committed is False
+
+    def test_equipo_inexistente_error(self, uow):
+        with pytest.raises(EquipoNoEncontradoError):
+            GuardarCuotasEquipoUseCase(uow).execute(999, [])
+
+    def test_equipo_sin_cobranza_error(self, uow):
+        uow.equipos.set_directo(
+            EquipoEntity(
+                id=EQUIPO_ID,
+                linea=LineaEntity(id=1, nro_linea="1122334455"),
+                descripcion="iPhone 15",
+                condicion=CondicionEnum.NO_EXISTE,
+                aniomes_primera_cuota=202601,
+            )
+        )
+        ciclos = _seed_ciclos(uow, [202601])
+
+        with pytest.raises(EquipoIncompletoParaCuotasError):
+            GuardarCuotasEquipoUseCase(uow).execute(
+                EQUIPO_ID, [_item_guardar(ciclos[202601].id)]
+            )
+
+        assert uow.cuota_equipos.get_cuotas(equipo_id=EQUIPO_ID) == []
+        assert uow.committed is False
+
+    def test_condicion_ese_error(self, uow):
+        _seed_equipo(uow, condicion=CondicionEnum.EMPLEADOS_SOLO_EXCEDENTES)
+        ciclos = _seed_ciclos(uow, [202601])
+
+        with pytest.raises(CuotaEquipoCondicionInvalidaError):
+            GuardarCuotasEquipoUseCase(uow).execute(
+                EQUIPO_ID, [_item_guardar(ciclos[202601].id)]
+            )
+
+        assert uow.cuota_equipos.get_cuotas(equipo_id=EQUIPO_ID) == []
+        assert uow.committed is False

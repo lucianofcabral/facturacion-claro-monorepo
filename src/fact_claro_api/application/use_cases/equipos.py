@@ -4,6 +4,7 @@ from fact_claro_api.domain.domain_enums import CondicionEnum
 from fact_claro_api.domain.dto.consultas import EquipoCuotaDetalle
 from fact_claro_api.domain.dto.create import (
     CuotaEquipoCreate,
+    CuotaEquipoGuardarItemCreate,
     CuotaEquipoMontoCreate,
     EquipoCreate,
 )
@@ -310,6 +311,123 @@ class RecalcularCuotasEquipoUseCase:
                 )
 
             uow.commit()
+            return _detalles_cuotas(
+                equipo=equipo,
+                cuotas=uow.cuota_equipos.get_cuotas(equipo_id=equipo_id),
+                ciclos_cerrados=ciclos_cerrados,
+            )
+
+
+class GuardarCuotasEquipoUseCase:
+    """S9: el "Guardar" del formulario reemplaza TODAS las cuotas no pagadas.
+
+    Las pagadas (ciclo con cierre vigente) quedan intactas. Todo se valida
+    antes de escribir y se persiste en una sola transacción: borrar las no
+    pagadas, insertar la lista enviada con sus montos tal cual, renumerar
+    todas (pagadas + nuevas) 1..N por orden de periodo y sincronizar los
+    agregados del equipo.
+    """
+
+    def __init__(self, uow: UnitOfWorkPort):
+        self.uow: UnitOfWorkPort = uow
+
+    def execute(
+        self, equipo_id: int, cuotas: list[CuotaEquipoGuardarItemCreate]
+    ) -> list[EquipoCuotaDetalle]:
+        with self.uow as uow:
+            equipo = uow.equipos.get_x_id(equipo_id)
+            if equipo is None:
+                raise EquipoNoEncontradoError(equipo_id)
+
+            ciclos_cerrados = _ciclos_cerrados(uow)
+            existentes = uow.cuota_equipos.get_cuotas(equipo_id=equipo_id)
+
+            # --- Validación completa ANTES de escribir nada ---
+            if any(
+                monto < 0
+                for item in cuotas
+                for monto in (
+                    item.monto_cuota_neto,
+                    item.monto_cuota_impuestos,
+                    item.monto_cuota_bruto,
+                )
+            ):
+                raise ValueError("Los montos de la cuota no pueden ser negativos")
+
+            nuevas: list[tuple[CicloEntity, CuotaEquipoGuardarItemCreate]] = []
+            vistos: set[int] = set()
+            for item in cuotas:
+                if item.ciclo_id in vistos:
+                    raise ValueError(
+                        f"El ciclo id={item.ciclo_id} está repetido "
+                        "en la lista de cuotas"
+                    )
+                vistos.add(item.ciclo_id)
+
+                ciclo = uow.ciclos.get_x_id(item.ciclo_id)
+                if ciclo is None:
+                    # Sólo se conoce el ciclo_id: sentinela documentado (mismo
+                    # criterio que AgregarCuotaEquipoUseCase).
+                    raise CicloNoEncontradoError(0, 0)
+                # Una cuota pagada no se puede reemplazar: hay que reabrir el
+                # ciclo primero (mismo criterio que CE-1/CE-2/CE-3).
+                if item.ciclo_id in ciclos_cerrados:
+                    raise CuotaEquipoCicloCerradoError(equipo_id, item.ciclo_id)
+                nuevas.append((ciclo, item))
+
+            if nuevas:
+                if equipo.cobranza is None or equipo.condicion is None:
+                    raise EquipoIncompletoParaCuotasError(
+                        equipo_id, "falta cobranza o condición"
+                    )
+                if equipo.condicion == CondicionEnum.EMPLEADOS_SOLO_EXCEDENTES:
+                    raise CuotaEquipoCondicionInvalidaError(
+                        equipo_id=equipo_id, condicion=equipo.condicion.value
+                    )
+
+            # --- Escritura: reemplazo atómico de las no pagadas ---
+            for cuota in existentes:
+                if cuota.ciclo.id not in ciclos_cerrados:
+                    uow.cuota_equipos.delete_x_id(equipo_id, cuota.ciclo.id)
+
+            # `nro_cuota=0` es provisorio: la renumeración de abajo lo pisa en
+            # la misma transacción y no colisiona, porque la PK de la cuota es
+            # (equipo_id, ciclo_id, nro_cuota) y cada fila nueva tiene su ciclo.
+            for _ciclo, item in nuevas:
+                uow.cuota_equipos.add(
+                    CuotaEquipoCreate(
+                        equipo_id=equipo_id,
+                        ciclo_id=item.ciclo_id,
+                        cobranza_id=equipo.cobranza.id,
+                        condicion=equipo.condicion,
+                        nro_cuota=0,
+                        monto_cuota_neto=item.monto_cuota_neto,
+                        monto_cuota_impuestos=item.monto_cuota_impuestos,
+                        monto_cuota_bruto=item.monto_cuota_bruto,
+                    )
+                )
+
+            # Renumerar TODAS (pagadas + nuevas) 1..N por orden de periodo.
+            todas = uow.cuota_equipos.get_cuotas(equipo_id=equipo_id)
+            for nro_cuota, cuota in enumerate(
+                sorted(todas, key=lambda c: _aniomes(c.ciclo)), start=1
+            ):
+                if cuota.nro_cuota != nro_cuota:
+                    uow.cuota_equipos.update(
+                        CuotaEquipoEdit(
+                            equipo_id=equipo_id,
+                            ciclo_id=cuota.ciclo.id,
+                            nro_cuota=nro_cuota,
+                        )
+                    )
+
+            _sincronizar_agregados(uow, equipo_id)
+            uow.commit()
+
+            # `cant_cuotas` cambió: se relee el equipo además de las cuotas.
+            equipo = uow.equipos.get_x_id(equipo_id)
+            if equipo is None:  # pragma: no cover - _sincronizar_agregados
+                raise EquipoNoEncontradoError(equipo_id)
             return _detalles_cuotas(
                 equipo=equipo,
                 cuotas=uow.cuota_equipos.get_cuotas(equipo_id=equipo_id),

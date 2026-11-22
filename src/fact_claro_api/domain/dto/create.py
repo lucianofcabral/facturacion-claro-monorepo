@@ -98,6 +98,19 @@ class CuotaEquipoMontoCreate(BaseModel):
     monto_cuota_bruto: Decimal
 
 
+class CuotaEquipoGuardarItemCreate(BaseModel):
+    """Una cuota NO pagada tal como la manda el "Guardar" del formulario (S9).
+
+    Los montos se persisten tal cual vienen (no se recalculan) y no llevan
+    `nro_cuota`: el número se renumera 1..N por orden de periodo.
+    """
+
+    ciclo_id: int
+    monto_cuota_neto: Decimal
+    monto_cuota_impuestos: Decimal
+    monto_cuota_bruto: Decimal
+
+
 class EquipoCreate(BaseModel):
     linea_id: int
     descripcion: str = Field(max_length=120)

@@ -503,3 +503,132 @@ def test_delete_equipo_cuota_204() -> None:
 
     assert resp.status_code == 204
     assert uow.cuota_equipos.get_x_id(equipo.id, ciclo.id) is None
+
+
+def _seed_equipo_para_guardar(
+    uow: FakeUnitOfWork, ams: tuple[int, ...] = (202601, 202602, 202603, 202604)
+) -> tuple[int, dict[int, object]]:
+    """Equipo completo con una cuota por ciclo y 202601/202602 pagadas."""
+    equipo = _seed_equipo_completo(uow)
+    ciclos = {am: uow.ciclos.seed(am // 100, am % 100) for am in ams}
+    for nro_cuota, am in enumerate(ams, start=1):
+        uow.cuota_equipos.add(
+            CuotaEquipoCreate(
+                equipo_id=equipo.id,
+                ciclo_id=ciclos[am].id,
+                cobranza_id=1,
+                condicion=CondicionEnum.NO_EXISTE,
+                nro_cuota=nro_cuota,
+                monto_cuota_neto=Decimal("100.00"),
+                monto_cuota_impuestos=Decimal("21.00"),
+                monto_cuota_bruto=Decimal("121.00"),
+            )
+        )
+    for am in (202601, 202602):
+        if am in ciclos:
+            uow.cierres.seed(ciclos[am], vigente=True)
+    return equipo.id, ciclos
+
+
+def _item_guardar(ciclo_id: int, **montos) -> dict:
+    item = {
+        "ciclo_id": ciclo_id,
+        "monto_cuota_neto": 100.0,
+        "monto_cuota_impuestos": 21.0,
+        "monto_cuota_bruto": 121.0,
+    }
+    item.update(montos)
+    return item
+
+
+def test_put_guardar_cuotas_reemplaza_no_pagadas_200_ordenado() -> None:
+    uow = FakeUnitOfWork()
+    _, ciclos = _seed_equipo_para_guardar(
+        uow, ams=(202601, 202602, 202603, 202604, 202605, 202607)
+    )
+    client = _client_con_uow(uow)
+
+    resp = client.put(
+        "/equipos/1/cuotas",
+        json=[
+            _item_guardar(
+                ciclos[202607].id,
+                monto_cuota_neto=111.11,
+                monto_cuota_impuestos=2.22,
+                monto_cuota_bruto=113.33,
+            ),
+            _item_guardar(ciclos[202603].id),
+            _item_guardar(
+                ciclos[202605].id,
+                monto_cuota_neto=90.0,
+                monto_cuota_impuestos=18.9,
+                monto_cuota_bruto=108.9,
+            ),
+        ],
+    )
+
+    assert resp.status_code == 200
+    body = resp.json()
+    assert [c["ciclo"] for c in body] == [202601, 202602, 202603, 202605, 202607]
+    assert [c["nro_cuota"] for c in body] == [1, 2, 3, 4, 5]
+    assert [c["pagada"] for c in body] == [True, True, False, False, False]
+    assert [c["cant_cuotas"] for c in body] == [5] * 5
+    assert [c["neto"] for c in body] == [100.0, 100.0, 100.0, 90.0, 111.11]
+    assert [c["impuestos"] for c in body] == [21.0, 21.0, 21.0, 18.9, 2.22]
+    assert [c["bruto"] for c in body] == [121.0, 121.0, 121.0, 108.9, 113.33]
+    # El detalle del GET coincide con lo devuelto por el PUT.
+    assert client.get("/equipos/1/cuotas").json() == body
+
+
+def test_put_guardar_cuotas_ciclo_cerrado_422_y_nada_cambia() -> None:
+    uow = FakeUnitOfWork()
+    _, ciclos = _seed_equipo_para_guardar(uow)
+    client = _client_con_uow(uow)
+
+    resp = client.put("/equipos/1/cuotas", json=[_item_guardar(ciclos[202601].id)])
+
+    assert resp.status_code == 422
+    assert "cierre vigente" in resp.json()["detail"]
+    cuotas = client.get("/equipos/1/cuotas").json()
+    assert [c["ciclo"] for c in cuotas] == [202601, 202602, 202603, 202604]
+    assert [c["nro_cuota"] for c in cuotas] == [1, 2, 3, 4]
+    assert [c["neto"] for c in cuotas] == [100.0] * 4
+
+
+def test_put_guardar_cuotas_ciclo_duplicado_422() -> None:
+    uow = FakeUnitOfWork()
+    _, ciclos = _seed_equipo_para_guardar(uow)
+    client = _client_con_uow(uow)
+
+    resp = client.put(
+        "/equipos/1/cuotas",
+        json=[_item_guardar(ciclos[202603].id), _item_guardar(ciclos[202603].id)],
+    )
+
+    assert resp.status_code == 422
+    assert "repetido" in resp.json()["detail"]
+    assert len(client.get("/equipos/1/cuotas").json()) == 4
+
+
+def test_put_guardar_cuotas_monto_negativo_422() -> None:
+    uow = FakeUnitOfWork()
+    _, ciclos = _seed_equipo_para_guardar(uow)
+    client = _client_con_uow(uow)
+
+    resp = client.put(
+        "/equipos/1/cuotas",
+        json=[_item_guardar(ciclos[202603].id, monto_cuota_bruto=-1.0)],
+    )
+
+    assert resp.status_code == 422
+    assert resp.json()["detail"] == "Los montos de la cuota no pueden ser negativos"
+    cuotas = client.get("/equipos/1/cuotas").json()
+    assert [c["bruto"] for c in cuotas] == [121.0] * 4
+
+
+def test_put_guardar_cuotas_equipo_inexistente_404() -> None:
+    uow = FakeUnitOfWork()
+
+    resp = _client_con_uow(uow).put("/equipos/999/cuotas", json=[])
+
+    assert resp.status_code == 404
