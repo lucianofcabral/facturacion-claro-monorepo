@@ -3745,6 +3745,11 @@ class EquiposState(rx.State):
     "Cantidad de cuotas" (el backend las crea); la edición NO genera cuotas. Los
     campos derivados (``aniomes_ultima_cuota``, ``cant_cuotas``) no se editan
     desde este formulario.
+
+    En la edición las cuotas se stagean (S9): agregar/editar/eliminar/recalcular
+    solo mutan la copia local ``edit_cuotas`` (nunca llaman a la API de cuotas);
+    "Guardar" persiste equipo + cuotas no pagadas con ``PUT /equipos/{id}/cuotas``
+    y "Cancelar" descarta todo.
     """
 
     equipos: list[dict] = []
@@ -3987,15 +3992,25 @@ class EquiposState(rx.State):
 
     @rx.var
     def edit_cuotas_filas(self) -> list[dict]:
-        """Cuotas del equipo en edición, con rótulo/monto ya formateados."""
+        """Cuotas del equipo en edición, con rótulo/monto ya formateados.
+
+        El rótulo ``nro de cant`` se recalcula desde el orden LOCAL (``ciclo``
+        ascendente) y no desde ``nro_cuota``/``cant_cuotas`` del backend: como
+        las altas y bajas se stagean (S9), esos valores quedan viejos hasta que
+        "Guardar" devuelve la lista canónica.
+        """
+        ordenadas = sorted(
+            self.edit_cuotas,
+            key=lambda cuota: (
+                int(cuota.get("ciclo") or 0),
+                int(cuota.get("ciclo_id") or 0),
+            ),
+        )
+        cant = len(ordenadas)
         return [
             {
                 "ciclo_id": int(cuota.get("ciclo_id") or 0),
-                "rotulo": (
-                    f"{cuota.get('nro_cuota')} de {cuota.get('cant_cuotas')}"
-                    if cuota.get("cant_cuotas")
-                    else str(cuota.get("nro_cuota") or "—")
-                ),
+                "rotulo": f"{indice + 1} de {cant}" if cant else "—",
                 "ciclo": str(cuota.get("ciclo") or "—"),
                 "bruto": _formatear_monto(cuota.get("bruto")),
                 "neto": cuota.get("neto"),
@@ -4003,7 +4018,7 @@ class EquiposState(rx.State):
                 "bruto_raw": cuota.get("bruto"),
                 "pagada": bool(cuota.get("pagada")),
             }
-            for cuota in self.edit_cuotas
+            for indice, cuota in enumerate(ordenadas)
         ]
 
     @rx.var
@@ -4639,6 +4654,8 @@ class EquiposState(rx.State):
         self.edit_valor_impuestos = ""
         self.edit_valor_bruto = ""
         self.edit_impuestos_pct = IMPUESTOS_PCT_DEFAULT
+        # Las cuotas staged se descartan al cerrar/cancelar el diálogo (S9).
+        self.edit_cuotas = []
         self.edit_linea_nro = ""
         self.edit_linea_encontrada = False
         self.edit_linea_propietario = ""
@@ -4838,6 +4855,16 @@ class EquiposState(rx.State):
         }
         self.edit_guardando = True
         self.error = ""
+        # Cuotas staged (S9): se mandan solo las NO pagadas, con los montos que
+        # quedaron en la copia local. Un monto no numérico frena el guardado
+        # antes de tocar nada.
+        cuotas = self._cuotas_no_pagadas_payload()
+        if cuotas is None:
+            self.error = (
+                "Revisá los montos de las cuotas: hay un valor que no es numérico."
+            )
+            self.edit_guardando = False
+            return
         yield
         try:
             await api.update_equipo(auth.token, self.edit_id, data)
@@ -4845,8 +4872,56 @@ class EquiposState(rx.State):
             self.error = exc.detail
             self.edit_guardando = False
             return
+        try:
+            respuesta = await api.guardar_equipo_cuotas(
+                auth.token, self.edit_id, cuotas
+            )
+        except api.ApiError as exc:
+            # El diálogo queda abierto para reintentar: el equipo ya se guardó
+            # y las cuotas siguen staged.
+            self.error = exc.detail
+            self.edit_guardando = False
+            return
+        self.edit_guardando = False
+        if isinstance(respuesta, list):
+            self.edit_cuotas = respuesta
         self._reset_edicion()
         yield EquiposState.load
+
+    def _cuotas_no_pagadas_payload(self) -> list[dict] | None:
+        """Helper (no event): body de ``PUT /equipos/{id}/cuotas`` (S9).
+
+        Una entrada por cuota NO pagada de ``edit_cuotas``, con ``ciclo_id`` y
+        los tres montos, en el orden local (``ciclo`` ascendente). Las pagadas
+        no se mandan: la API las deja intactas. Devuelve ``None`` si algún monto
+        no es numérico (``guardar_edicion`` avisa y no guarda).
+        """
+        ordenadas = sorted(
+            (cuota for cuota in self.edit_cuotas if not cuota.get("pagada")),
+            key=lambda cuota: (
+                int(cuota.get("ciclo") or 0),
+                int(cuota.get("ciclo_id") or 0),
+            ),
+        )
+        cuotas: list[dict] = []
+        for cuota in ordenadas:
+            montos: dict[str, float] = {}
+            for campo, clave in (
+                ("neto", "monto_cuota_neto"),
+                ("impuestos", "monto_cuota_impuestos"),
+                ("bruto", "monto_cuota_bruto"),
+            ):
+                valor = cuota.get(campo)
+                numero = (
+                    float(valor)
+                    if isinstance(valor, (int, float))
+                    else self._parsear_float(str(valor or ""))
+                )
+                if numero is None:
+                    return None
+                montos[clave] = numero
+            cuotas.append({"ciclo_id": int(cuota.get("ciclo_id") or 0), **montos})
+        return cuotas
 
     async def _cargar_ciclos(self, token: str) -> None:
         """Helper (no event): trae los ciclos de los combos de periodo.
@@ -4861,12 +4936,10 @@ class EquiposState(rx.State):
             self.cuota_ciclos_opciones = []
 
     # --- Gestión de cuotas (dentro del diálogo de edición) ------------------
-
-    async def _recargar_cuotas(self, token: str) -> None:
-        try:
-            self.edit_cuotas = await api.list_equipo_cuotas(token, self.edit_id)
-        except api.ApiError:
-            self.edit_cuotas = []
+    #
+    # Todas las acciones mutan SOLO la copia local ``edit_cuotas`` (S9): nada se
+    # persiste hasta "Guardar" (``guardar_edicion``) y "Cancelar" las descarta
+    # con el resto del formulario.
 
     @rx.event
     async def abrir_cuota_nuevo(self):
@@ -4907,11 +4980,8 @@ class EquiposState(rx.State):
         self.cuota_nuevo_bruto = value
 
     @rx.event
-    async def guardar_cuota_nuevo(self):
-        auth = await self.get_state(AuthState)
-        if not auth.token:
-            self.cuota_nuevo_error = "Sesión no iniciada."
-            return
+    def guardar_cuota_nuevo(self):
+        """Agrega la cuota nueva a la copia local (S9), sin llamar a la API."""
         if self.cuota_nuevo_ciclo_id == TIPO_VACIO:
             self.cuota_nuevo_error = "Elegí el ciclo de la cuota."
             return
@@ -4921,27 +4991,39 @@ class EquiposState(rx.State):
         if neto is None or impuestos is None or bruto is None:
             self.cuota_nuevo_error = "Ingresá los tres montos de la cuota."
             return
-        self.cuota_nuevo_guardando = True
-        self.cuota_nuevo_error = ""
-        yield
-        try:
-            await api.create_equipo_cuota(
-                auth.token,
-                self.edit_id,
-                {
-                    "ciclo_id": int(self.cuota_nuevo_ciclo_id),
-                    "monto_cuota_neto": neto,
-                    "monto_cuota_impuestos": impuestos,
-                    "monto_cuota_bruto": bruto,
-                },
-            )
-        except api.ApiError as exc:
-            self.cuota_nuevo_error = exc.detail
-            self.cuota_nuevo_guardando = False
+        ciclo_id = int(self.cuota_nuevo_ciclo_id)
+        anio_mes = next(
+            (
+                ciclo.get("anio_mes")
+                for ciclo in self.cuota_ciclos_opciones
+                if str(ciclo.get("id")) == self.cuota_nuevo_ciclo_id
+            ),
+            None,
+        )
+        if anio_mes is None:
+            self.cuota_nuevo_error = "Elegí el ciclo de la cuota."
             return
+        # Un ciclo tiene una sola cuota por equipo: repetirlo rompería el
+        # guardado (choca con la clave equipo+ciclo del backend).
+        if any(
+            int(cuota.get("ciclo_id") or 0) == ciclo_id
+            for cuota in self.edit_cuotas
+        ):
+            self.cuota_nuevo_error = "Ese ciclo ya tiene una cuota."
+            return
+        self.edit_cuotas = [
+            *self.edit_cuotas,
+            {
+                "ciclo_id": ciclo_id,
+                "ciclo": int(anio_mes),
+                "neto": neto,
+                "impuestos": impuestos,
+                "bruto": bruto,
+                "pagada": False,
+            },
+        ]
         self.cuota_nuevo_guardando = False
         self.cerrar_cuota_nuevo()
-        await self._recargar_cuotas(auth.token)
 
     @rx.event
     def abrir_cuota_edicion(self, cuota: dict):
@@ -4970,9 +5052,9 @@ class EquiposState(rx.State):
         self.cuota_edit_bruto = value
 
     @rx.event
-    async def guardar_cuota_edicion(self):
-        auth = await self.get_state(AuthState)
-        if not auth.token or not self.cuota_edit_ciclo_id:
+    def guardar_cuota_edicion(self):
+        """Actualiza los montos de la cuota en la copia local (S9)."""
+        if not self.cuota_edit_ciclo_id:
             return
         neto = self._parsear_float(self.cuota_edit_neto)
         impuestos = self._parsear_float(self.cuota_edit_impuestos)
@@ -4980,47 +5062,45 @@ class EquiposState(rx.State):
         if neto is None or impuestos is None or bruto is None:
             self.error = "Ingresá los tres montos de la cuota."
             return
-        self.cuota_edit_guardando = True
-        self.error = ""
-        yield
-        try:
-            await api.update_equipo_cuota(
-                auth.token,
-                self.edit_id,
-                self.cuota_edit_ciclo_id,
-                {
-                    "monto_cuota_neto": neto,
-                    "monto_cuota_impuestos": impuestos,
-                    "monto_cuota_bruto": bruto,
-                },
+        filas: list[dict] = []
+        encontrada = False
+        for cuota in self.edit_cuotas:
+            if int(cuota.get("ciclo_id") or 0) != self.cuota_edit_ciclo_id:
+                filas.append(dict(cuota))
+                continue
+            filas.append(
+                {**cuota, "neto": neto, "impuestos": impuestos, "bruto": bruto}
             )
-        except api.ApiError as exc:
-            self.error = exc.detail
-            self.cuota_edit_guardando = False
+            encontrada = True
+        if not encontrada:
+            self.error = "La cuota ya no está en la lista."
+            self.cancelar_cuota_edicion()
             return
+        self.edit_cuotas = filas
         self.cuota_edit_guardando = False
+        self.error = ""
         self.cancelar_cuota_edicion()
-        await self._recargar_cuotas(auth.token)
 
     @rx.event
-    async def eliminar_cuota(self, cuota: dict):
-        auth = await self.get_state(AuthState)
+    def eliminar_cuota(self, cuota: dict):
+        """Quita la cuota de la copia local (S9), sin llamar a la API."""
         ciclo_id = int(cuota.get("ciclo_id") or 0)
-        if not auth.token or not ciclo_id:
+        if not ciclo_id:
             return
-        try:
-            await api.delete_equipo_cuota(auth.token, self.edit_id, ciclo_id)
-        except api.ApiError as exc:
-            self.error = exc.detail
-            return
+        self.edit_cuotas = [
+            fila
+            for fila in self.edit_cuotas
+            if int(fila.get("ciclo_id") or 0) != ciclo_id
+        ]
+        if self.cuota_edit_ciclo_id == ciclo_id:
+            self.cancelar_cuota_edicion()
         self.error = ""
-        await self._recargar_cuotas(auth.token)
 
     # --- Recálculo de las cuotas no pagadas (S8) ----------------------------
 
     @rx.event
     def pedir_confirmacion_recalculo(self):
-        """Muestra la confirmación inline antes de llamar a la API (S8)."""
+        """Muestra la confirmación inline antes de repartir (S8)."""
         if not self.hay_cuotas_no_pagadas:
             return
         self.error = ""
@@ -5031,32 +5111,51 @@ class EquiposState(rx.State):
         self.recalcular_confirmando = False
 
     @rx.event
-    async def recalcular_cuotas(self):
-        """Recalcula las cuotas no pagadas con los totales guardados (S8).
+    def recalcular_cuotas(self):
+        """Reparte el total del formulario entre las cuotas no pagadas (S8).
 
-        El reparto lo decide la API (primera no pagada absorbe el resto); acá
-        solo se reemplaza ``edit_cuotas`` con la lista resultante, que trae la
-        misma forma que el listado. Un fallo de la API (por ejemplo 422 porque
-        las pagadas ya superan el total) se muestra en el ``error`` del diálogo.
+        Es una mutación LOCAL de ``edit_cuotas`` (S9): no llama a la API, así
+        "Cancelar" descarta también el recálculo. Por cada concepto, el
+        restante es el total del formulario (``edit_valor_*``) menos lo que ya
+        cubren las pagadas; se reparte entre las no pagadas con
+        ``_partir_centavos`` (la primera, por ``ciclo`` ascendente, absorbe el
+        resto) y se guarda en centavos convertido a monto de 2 decimales. Las
+        pagadas no se tocan.
         """
-        auth = await self.get_state(AuthState)
-        if not auth.token or not self.edit_id:
-            self.error = "Sesión no iniciada."
-            return
         if not self.hay_cuotas_no_pagadas:
             self.recalcular_confirmando = False
-            return
-        self.recalcular_guardando = True
-        self.error = ""
-        yield
-        try:
-            self.edit_cuotas = await api.recalcular_equipo_cuotas(
-                auth.token, self.edit_id
-            )
-        except api.ApiError as exc:
-            self.error = exc.detail
             self.recalcular_guardando = False
             return
+        self.error = ""
+        orden = sorted(
+            range(len(self.edit_cuotas)),
+            key=lambda i: (
+                int(self.edit_cuotas[i].get("ciclo") or 0),
+                int(self.edit_cuotas[i].get("ciclo_id") or 0),
+            ),
+        )
+        no_pagadas = [i for i in orden if not self.edit_cuotas[i].get("pagada")]
+        cant = len(no_pagadas)
+        filas = [dict(cuota) for cuota in self.edit_cuotas]
+        for campo, texto in (
+            ("neto", self.edit_valor_neto),
+            ("impuestos", self.edit_valor_impuestos),
+            ("bruto", self.edit_valor_bruto),
+        ):
+            total = self._parsear_float(texto)
+            if total is None:
+                continue
+            pagado = sum(
+                self._centavos(float(fila.get(campo) or 0))
+                for fila in filas
+                if fila.get("pagada")
+            )
+            restante = (self._centavos(total) - pagado) / 100
+            base, cuota_1 = self._partir_centavos(restante, cant)
+            for posicion, indice in enumerate(no_pagadas):
+                centavos = cuota_1 if posicion == 0 else base
+                filas[indice][campo] = float(f"{centavos / 100:.2f}")
+        self.edit_cuotas = filas
         self.recalcular_guardando = False
         self.recalcular_confirmando = False
 

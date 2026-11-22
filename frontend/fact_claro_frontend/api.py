@@ -846,6 +846,32 @@ async def list_equipo_cuotas(token: str, id: int) -> list[dict[str, Any]]:
     return response.json()
 
 
+async def guardar_equipo_cuotas(
+    token: str, equipo_id: int, cuotas: list[dict]
+) -> list[dict[str, Any]]:
+    """Reemplaza las cuotas no pagadas (``PUT /equipos/{id}/cuotas``).
+
+    El body es la lista de cuotas no pagadas staged en el diálogo de edición
+    (``ciclo_id`` + ``monto_cuota_neto``/``monto_cuota_impuestos``/
+    ``monto_cuota_bruto``): la API reemplaza esas cuotas de forma atómica y
+    deja las pagadas intactas (S9). Devuelve la lista completa con la misma
+    forma que ``list_equipo_cuotas`` (``pagada``, ``nro_cuota``,
+    ``cant_cuotas`` canónicos).
+    """
+    try:
+        async with _new_client() as client:
+            response = await client.put(
+                f"/equipos/{equipo_id}/cuotas",
+                json=cuotas,
+                headers=auth_headers(token),
+            )
+    except httpx.HTTPError as exc:
+        raise ApiError("No se pudo conectar con la API.") from exc
+    if response.status_code != httpx.codes.OK:
+        raise ApiError(_error_detail(response), response.status_code)
+    return response.json()
+
+
 async def recalcular_equipo_cuotas(
     token: str, equipo_id: int
 ) -> list[dict[str, Any]]:

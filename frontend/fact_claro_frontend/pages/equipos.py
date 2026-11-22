@@ -598,15 +598,17 @@ def _confirmacion_recalculo() -> rx.Component:
     """Confirmación inline del recálculo de cuotas no pagadas (S8).
 
     Se muestra al apretar "Recalcular" y dice cuántas cuotas se van a
-    recalcular; las pagadas quedan intactas.
+    recalcular; las pagadas quedan intactas. El reparto es local (S9): recién
+    se persiste con "Guardar".
     """
     return rx.box(
         rx.vstack(
             rx.text("Recalcular cuotas", size="2", weight="medium"),
             rx.text(EquiposState.recalcular_confirmacion, size="2"),
             rx.text(
-                "Se reparte el total guardado del equipo entre las cuotas no "
-                "pagadas; la primera absorbe el resto.",
+                "Se reparte el total del formulario entre las cuotas no "
+                "pagadas; la primera absorbe el resto. Las pagadas quedan "
+                "igual y el cambio se aplica al guardar.",
                 size="1",
                 color=rx.color("gray", 11),
             ),
@@ -645,9 +647,11 @@ def _confirmacion_recalculo() -> rx.Component:
 def _cuotas_edicion() -> rx.Component:
     """Cuotas del equipo en edición: ver/editar/agregar/eliminar cuotas.
 
-    Las pagadas (ciclo con cierre vigente) son de solo lectura. El botón
-    "Recalcular" redistribuye el total del equipo entre las no pagadas (S8) y
-    queda deshabilitado si no hay ninguna.
+    Las pagadas (ciclo con cierre vigente) son de solo lectura. Los cambios son
+    locales (S9): agregar/editar/eliminar/recalcular se aplican recién con
+    "Guardar" y "Cancelar" los descarta. El botón "Recalcular" redistribuye el
+    total del formulario entre las no pagadas (S8) y queda deshabilitado si no
+    hay ninguna.
     """
     return rx.vstack(
         rx.hstack(
@@ -673,6 +677,11 @@ def _cuotas_edicion() -> rx.Component:
             ),
             width="100%",
             align="center",
+        ),
+        rx.text(
+            "Los cambios de cuotas se aplican recién al guardar el equipo.",
+            size="1",
+            color=rx.color("gray", 11),
         ),
         rx.cond(
             EquiposState.recalcular_confirmando,
@@ -868,7 +877,11 @@ def _panel_linea_edicion() -> rx.Component:
 
 
 def equipos_dialogo_edicion() -> rx.Component:
-    """Diálogo de edición de equipo (PUT /equipos/{id})."""
+    """Diálogo de edición de equipo.
+
+    "Guardar" hace ``PUT /equipos/{id}`` y, con las cuotas no pagadas staged
+    (S9), ``PUT /equipos/{id}/cuotas``; "Cancelar" descarta ambos.
+    """
     return rx.dialog.root(
         rx.dialog.content(
             rx.dialog.title("Editar equipo"),
