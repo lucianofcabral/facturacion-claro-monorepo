@@ -7,10 +7,14 @@ montos (bruto = neto × 1.375) y generación de cuotas uniformes en el alta.
 
 - **S1** — El campo "Primera cuota (AAAAMM)" debe ser el combo de ciclos (alta
   y edición), reemplazando el input de texto libre actual.
-- **S2** — "Cuando se ingresa un valor en 'Valor bruto' o en 'Valor neto' se
-  debe sugerir 'Impuestos' y el otro (considerando que bruto = neto * 1.375)".
-  Los tres campos quedan editables; al tipear cualquiera se recalculan los
-  otros dos.
+- **S2** — "aplicar porcentaje de impuestos y que esté el campo del porcentaje
+  editable con 37.5% por defecto". La auto-sugerencia usa un campo "Impuestos
+  %" editable (default 37.5%) en vez del 1.375 fijo: al tipear neto/impuestos/
+  bruto o el porcentaje se recalculan los otros (impuestos = neto × pct/100,
+  bruto = neto + impuestos). Los tres montos quedan editables.
+- **S7** — "al seleccionar la linea que se carguen condicion (la de la linea) y
+  cobranza (la de la linea) y que permanezcan editables": en el alta, al elegir
+  la línea se autocompletan condición y cobranza desde la línea, ambas editables.
 - **S3** — "Se necesita crear las cuotas uniformes, para los siguientes periodos
   con sus importes, y se deben poder editar in situ". Alta: campo nuevo
   "Cantidad de cuotas"; al guardar se crean N cuotas de monto igual para los
@@ -38,6 +42,8 @@ montos (bruto = neto × 1.375) y generación de cuotas uniformes en el alta.
   del error de división. Route: frontend. Commit `0c55849`.
 - **T5** — Verificación integral (pytest + ruff + reflex export + smoke CDP).
   Route: verificación.
+- **T6** (frontend) — autocompletar condición+cobranza desde la línea (S7) y
+  campo "Impuestos %" editable (S2). Route: frontend.
 
 ## Contrato entre backend y frontend
 
@@ -75,3 +81,4 @@ centavos:
   RUF012 preexistentes (frontend), reflex export EXIT 0. Commits: `c00cb08`
   (backend), `0c55849` (frontend).
 - **L4** — "Ok tenés razón, que el resto se ajuste a la primera cuota. Pero no veo que se puedan editar las cuotas, en la advertencia debe figurar la diferencia, además deja guardar igual, que se borre esa regla"
+- **L5** — "al seleccionar la linea que se carguen condicion (la de la linea) y cobranza (la de la linea) y que permanezcan editables. Y no te olvides de que al cambiar un valor (buto, neto o impuestros) del equipo de alguna forma se debe poder editar el valor de los otros, por lo que tal vez el mecanismo deba ser otro. por ejenplo, aplicar porcentaje de impuestos y que esté el campo del porcentaje editable con 37.5% por defecto. Qué piensas?"
