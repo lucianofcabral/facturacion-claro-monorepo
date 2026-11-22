@@ -34,6 +34,7 @@ from fact_claro_api.domain.exceptions import (
     EquipoCondicionInvalidaError,
     EquipoIncompletoParaCuotasError,
     EquipoNoEncontradoError,
+    EquipoValorNoDivisibleError,
 )
 from tests.application.fakes import FakeUnitOfWork
 
@@ -121,6 +122,108 @@ class TestNuevoEquipo:
 
         with pytest.raises(EquipoCondicionInvalidaError):
             NuevoEquipoUseCase(uow).execute(equipo)
+
+
+class TestNuevoEquipoConCuotasUniformes:
+    """S3/S4/S5: el alta genera N cuotas uniformes o no guarda nada."""
+
+    def _seed_linea_cobranza(self, uow) -> tuple[int, int]:
+        cobranza = uow.cobranzas.seed("COB01", "Cobranza 1")
+        linea = uow.lineas.add(LineaCreate(nro_linea="1122334455"))
+        return linea.id, cobranza.id
+
+    def _equipo_create(
+        self, linea_id: int, cobranza_id: int, **overrides
+    ) -> EquipoCreate:
+        base = {
+            "linea_id": linea_id,
+            "descripcion": "iPhone 15",
+            "cobranza_id": cobranza_id,
+            "condicion": CondicionEnum.SM,
+            "aniomes_primera_cuota": 202601,
+            "valor_equipo_neto": 300.0,
+            "valor_equipo_impuestos": 63.0,
+            "valor_equipo_bruto": 363.0,
+            "cant_cuotas": 3,
+        }
+        base.update(overrides)
+        return EquipoCreate(**base)
+
+    def test_genera_n_cuotas_uniformes_en_ciclos_consecutivos(self, uow):
+        linea_id, cobranza_id = self._seed_linea_cobranza(uow)
+        for mes in (1, 2, 3):
+            uow.ciclos.seed(2026, mes)
+
+        creado = NuevoEquipoUseCase(uow).execute(
+            self._equipo_create(linea_id, cobranza_id)
+        )
+
+        cuotas = sorted(
+            uow.cuota_equipos.get_cuotas(equipo_id=creado.id),
+            key=lambda c: c.ciclo.anio * 100 + c.ciclo.mes,
+        )
+        assert [c.nro_cuota for c in cuotas] == [1, 2, 3]
+        assert [c.ciclo.anio * 100 + c.ciclo.mes for c in cuotas] == [
+            202601,
+            202602,
+            202603,
+        ]
+        assert [c.monto_cuota_neto for c in cuotas] == [100.0, 100.0, 100.0]
+        assert [c.monto_cuota_impuestos for c in cuotas] == [21.0, 21.0, 21.0]
+        assert [c.monto_cuota_bruto for c in cuotas] == [121.0, 121.0, 121.0]
+        # Cobranza y condición se derivan del equipo, no del input de la cuota.
+        assert all(c.equipo.cobranza.id == cobranza_id for c in cuotas)
+        # Agregados del equipo y una sola transacción confirmada.
+        assert creado.cant_cuotas == 3
+        assert creado.aniomes_ultima_cuota == 202603
+        assert uow.commit_count == 1
+
+    def test_division_no_exacta_no_guarda_nada(self, uow):
+        linea_id, cobranza_id = self._seed_linea_cobranza(uow)
+        for mes in (1, 2, 3):
+            uow.ciclos.seed(2026, mes)
+
+        with pytest.raises(EquipoValorNoDivisibleError) as exc:
+            NuevoEquipoUseCase(uow).execute(
+                self._equipo_create(linea_id, cobranza_id, valor_equipo_bruto=364.0)
+            )
+
+        assert str(exc.value) == "El valor bruto no se divide exacto entre 3 cuotas"
+        assert uow.equipos.get_equipos() == []
+        assert uow.cuota_equipos.get_cuotas() == []
+        assert uow.committed is False
+
+    def test_sin_cant_cuotas_no_genera_cuotas(self, uow):
+        linea_id, cobranza_id = self._seed_linea_cobranza(uow)
+
+        creado = NuevoEquipoUseCase(uow).execute(
+            self._equipo_create(linea_id, cobranza_id, cant_cuotas=None)
+        )
+
+        assert uow.cuota_equipos.get_cuotas(equipo_id=creado.id) == []
+        assert creado.cant_cuotas is None
+        assert creado.aniomes_ultima_cuota is None
+        assert uow.committed is True
+
+    def test_falta_ciclo_futuro_falla_sin_crear_equipo(self, uow):
+        linea_id, cobranza_id = self._seed_linea_cobranza(uow)
+        uow.ciclos.seed(2026, 1)
+
+        with pytest.raises(ValueError) as exc:
+            NuevoEquipoUseCase(uow).execute(self._equipo_create(linea_id, cobranza_id))
+
+        assert str(exc.value) == "No existe ciclo para aniomes_cuota=202602"
+        assert uow.equipos.get_equipos() == []
+        assert uow.committed is False
+
+    def test_cant_cuotas_menor_a_uno_es_invalido(self):
+        with pytest.raises(ValidationError):
+            EquipoCreate(
+                linea_id=1,
+                descripcion="iPhone 15",
+                aniomes_primera_cuota=202601,
+                cant_cuotas=0,
+            )
 
 
 class TestCrearCuotas:

@@ -173,6 +173,21 @@ class EquipoIncompletoParaCuotasError(DomainError):
         super().__init__(f"El equipo id={equipo_id} no puede generar cuotas: {razon}")
 
 
+class EquipoValorNoDivisibleError(DomainError):
+    """El valor del equipo no se reparte en cuotas de igual importe.
+
+    Regla S4: si el total (en centavos) no divide exacto por la cantidad de
+    cuotas, no se guarda nada y se advierte al usuario.
+    """
+
+    def __init__(self, concepto: str, cant_cuotas: int):
+        self.concepto = concepto
+        self.cant_cuotas = cant_cuotas
+        super().__init__(
+            f"El valor {concepto} no se divide exacto entre {cant_cuotas} cuotas"
+        )
+
+
 # ---------------------------------------------------------------------------
 # CuotaEquipo
 # ---------------------------------------------------------------------------

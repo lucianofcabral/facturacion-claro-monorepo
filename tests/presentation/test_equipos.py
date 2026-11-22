@@ -106,6 +106,105 @@ def test_post_equipo_condicion_ese_devuelve_422() -> None:
     assert resp.status_code == 422
 
 
+def _seed_linea_y_cobranza(uow: FakeUnitOfWork) -> tuple[int, int]:
+    cobranza = uow.cobranzas.seed("COB01", "Cobranza 1")
+    linea = uow.lineas.seed(nro_linea="1122334455")
+    return linea.id, cobranza.id
+
+
+def _payload_equipo(linea_id: int, cobranza_id: int, **overrides) -> dict:
+    datos = {
+        "linea_id": linea_id,
+        "descripcion": "iPhone 15",
+        "nro_serie": "SN123",
+        "cobranza_id": cobranza_id,
+        "condicion": "SM",
+        "aniomes_primera_cuota": 202601,
+        "valor_equipo_neto": 300.0,
+        "valor_equipo_impuestos": 63.0,
+        "valor_equipo_bruto": 363.0,
+        "cant_cuotas": 3,
+    }
+    datos.update(overrides)
+    return datos
+
+
+def test_post_equipo_con_cant_cuotas_genera_cuotas_uniformes() -> None:
+    uow = FakeUnitOfWork()
+    linea_id, cobranza_id = _seed_linea_y_cobranza(uow)
+    for mes in (1, 2, 3):
+        uow.ciclos.seed(2026, mes)
+    client = _client_con_uow(uow)
+
+    resp = client.post("/equipos", json=_payload_equipo(linea_id, cobranza_id))
+
+    assert resp.status_code == 201
+    cuerpo = resp.json()
+    assert cuerpo["cant_cuotas"] == 3
+    assert cuerpo["aniomes_ultima_cuota"] == 202603
+
+    cuotas = client.get(f"/equipos/{cuerpo['id']}/cuotas").json()
+    assert [c["nro_cuota"] for c in cuotas] == [1, 2, 3]
+    assert [c["ciclo"] for c in cuotas] == [202601, 202602, 202603]
+    assert [c["neto"] for c in cuotas] == [100.0, 100.0, 100.0]
+    assert [c["impuestos"] for c in cuotas] == [21.0, 21.0, 21.0]
+    assert [c["bruto"] for c in cuotas] == [121.0, 121.0, 121.0]
+
+
+def test_post_equipo_division_no_exacta_422_y_no_crea_equipo() -> None:
+    uow = FakeUnitOfWork()
+    linea_id, cobranza_id = _seed_linea_y_cobranza(uow)
+    for mes in (1, 2, 3):
+        uow.ciclos.seed(2026, mes)
+
+    resp = _client_con_uow(uow).post(
+        "/equipos",
+        json=_payload_equipo(linea_id, cobranza_id, valor_equipo_bruto=364.0),
+    )
+
+    assert resp.status_code == 422
+    assert resp.json()["detail"] == "El valor bruto no se divide exacto entre 3 cuotas"
+    assert uow.equipos.get_equipos() == []
+    assert uow.cuota_equipos.get_cuotas() == []
+
+
+def test_post_equipo_sin_ciclo_futuro_422() -> None:
+    uow = FakeUnitOfWork()
+    linea_id, cobranza_id = _seed_linea_y_cobranza(uow)
+    uow.ciclos.seed(2026, 1)
+
+    resp = _client_con_uow(uow).post(
+        "/equipos", json=_payload_equipo(linea_id, cobranza_id)
+    )
+
+    assert resp.status_code == 422
+    assert resp.json()["detail"] == "No existe ciclo para aniomes_cuota=202602"
+    assert uow.equipos.get_equipos() == []
+
+
+def test_post_equipo_sin_cant_cuotas_no_genera_cuotas() -> None:
+    uow = FakeUnitOfWork()
+    linea_id, cobranza_id = _seed_linea_y_cobranza(uow)
+
+    resp = _client_con_uow(uow).post(
+        "/equipos",
+        json=_payload_equipo(
+            linea_id,
+            cobranza_id,
+            cant_cuotas=None,
+            valor_equipo_neto=None,
+            valor_equipo_impuestos=None,
+            valor_equipo_bruto=None,
+        ),
+    )
+
+    assert resp.status_code == 201
+    cuerpo = resp.json()
+    assert cuerpo["cant_cuotas"] is None
+    assert cuerpo["aniomes_ultima_cuota"] is None
+    assert uow.cuota_equipos.get_cuotas(equipo_id=cuerpo["id"]) == []
+
+
 def test_put_equipo_actualiza_y_devuelve_200() -> None:
     uow = FakeUnitOfWork()
     linea = uow.lineas.seed(nro_linea="1122334455")

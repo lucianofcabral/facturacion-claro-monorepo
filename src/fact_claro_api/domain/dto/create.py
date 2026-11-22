@@ -97,6 +97,7 @@ class EquipoCreate(BaseModel):
     valor_equipo_neto: float | None = 0.0
     valor_equipo_impuestos: float | None = 0.0
     valor_equipo_bruto: float | None = 0.0
+    cant_cuotas: int | None = Field(default=None, ge=1)
 
     @field_validator("condicion")
     @classmethod

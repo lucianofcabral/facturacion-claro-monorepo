@@ -14,8 +14,93 @@ from fact_claro_api.domain.exceptions import (
     EquipoCondicionInvalidaError,
     EquipoIncompletoParaCuotasError,
     EquipoNoEncontradoError,
+    EquipoValorNoDivisibleError,
 )
 from fact_claro_api.domain.ports.uow import UnitOfWorkPort
+
+_CENTAVOS = Decimal("0.01")
+
+
+def _centavos(valor: float | Decimal | None) -> int:
+    """Monto en centavos enteros (sin el ruido del float)."""
+    return int(
+        (Decimal(str(valor)) * 100).to_integral_value(rounding="ROUND_HALF_UP")
+        if valor is not None
+        else Decimal(0)
+    )
+
+
+def _monto_uniforme(valor: float | Decimal | None, cant_cuotas: int) -> Decimal:
+    """Parte un valor en `cant_cuotas` cuotas iguales, a 2 decimales."""
+    bruto = Decimal(str(valor)) if valor is not None else Decimal(0)
+    return (bruto / cant_cuotas).quantize(_CENTAVOS)
+
+
+def _exigir_division_exacta(
+    valor: float | Decimal | None, cant_cuotas: int, concepto: str
+) -> None:
+    """S4: el total en centavos tiene que dividir exacto por la cantidad."""
+    if _centavos(valor) % cant_cuotas != 0:
+        raise EquipoValorNoDivisibleError(concepto, cant_cuotas)
+
+
+def _ciclos_de_cuotas(
+    uow: UnitOfWorkPort, aniomes_primera_cuota: int, cant_cuotas: int
+) -> list[CicloEntity]:
+    """Resuelve los `cant_cuotas` ciclos consecutivos desde la primera cuota.
+
+    Falla con un `ValueError` claro (mapeado a 422) si falta alguno, antes de
+    persistir nada.
+    """
+    anio, mes = divmod(aniomes_primera_cuota, 100)
+    ciclos: list[CicloEntity] = []
+    for i in range(cant_cuotas):
+        aniomes_cuota = uow.ciclos.get_amhasta(anio=anio, mes=mes, n=i)
+        anio_cuota, mes_cuota = divmod(aniomes_cuota, 100)
+        ciclo = uow.ciclos.get_x_keys(anio=anio_cuota, mes=mes_cuota)
+        if ciclo is None:
+            raise ValueError(f"No existe ciclo para aniomes_cuota={aniomes_cuota}")
+        ciclos.append(ciclo)
+    return ciclos
+
+
+def _crear_cuotas(
+    uow: UnitOfWorkPort,
+    *,
+    equipo: EquipoEntity,
+    cobranza_id: int,
+    condicion: CondicionEnum,
+    ciclos: list[CicloEntity],
+    monto_cuota_neto: float | Decimal,
+    monto_cuota_impuestos: float | Decimal,
+    monto_cuota_bruto: float | Decimal,
+) -> None:
+    """Persiste una cuota por ciclo y sincroniza los agregados del equipo.
+
+    Opera sobre un `uow` ya abierto: la transacción la cierra quien llama, así
+    el equipo y sus cuotas se confirman juntos.
+    """
+    for nro_cuota, ciclo in enumerate(ciclos, start=1):
+        uow.cuota_equipos.add(
+            CuotaEquipoCreate(
+                equipo_id=equipo.id,
+                ciclo_id=ciclo.id,
+                cobranza_id=cobranza_id,
+                condicion=condicion,
+                nro_cuota=nro_cuota,
+                monto_cuota_neto=monto_cuota_neto,
+                monto_cuota_impuestos=monto_cuota_impuestos,
+                monto_cuota_bruto=monto_cuota_bruto,
+            )
+        )
+    uow.equipos.update(
+        EquipoEdit(
+            id=equipo.id,
+            descripcion=equipo.descripcion,
+            cant_cuotas=len(ciclos),
+            aniomes_ultima_cuota=_aniomes(ciclos[-1]) if ciclos else None,
+        )
+    )
 
 
 class NuevoEquipoUseCase:
@@ -26,15 +111,59 @@ class NuevoEquipoUseCase:
         self,
         equipo_nuevo: EquipoCreate,
     ) -> EquipoEntity:
-        # Alta de un equipo recién detectado: solo linea_id + aniomes_primera_cuota.
-        # Las cuotas (cant_cuotas, aniomes_ultima_cuota) se generan después,
-        # en CrearCuotasUseCase, cuando se conocen los montos a cuotificar.
+        # Alta de un equipo. Si llega `cant_cuotas`, se generan N cuotas
+        # uniformes en la MISMA transacción que el equipo (S3); si no, queda
+        # como antes: solo linea_id + aniomes_primera_cuota y las cuotas se
+        # generan después.
+        cant_cuotas = equipo_nuevo.cant_cuotas
         with self.uow as uow:
             if equipo_nuevo.condicion == CondicionEnum.EMPLEADOS_SOLO_EXCEDENTES:
                 raise EquipoCondicionInvalidaError(
                     condicion=equipo_nuevo.condicion.value
                 )
+
+            # Se valida todo antes de escribir: sin ciclo o sin división
+            # exacta no queda ni el equipo creado (S4).
+            ciclos: list[CicloEntity] = []
+            if cant_cuotas is not None and cant_cuotas >= 1:
+                _exigir_division_exacta(
+                    equipo_nuevo.valor_equipo_neto, cant_cuotas, "neto"
+                )
+                _exigir_division_exacta(
+                    equipo_nuevo.valor_equipo_impuestos, cant_cuotas, "impuestos"
+                )
+                _exigir_division_exacta(
+                    equipo_nuevo.valor_equipo_bruto, cant_cuotas, "bruto"
+                )
+                ciclos = _ciclos_de_cuotas(
+                    uow, equipo_nuevo.aniomes_primera_cuota, cant_cuotas
+                )
+
             eq_e: EquipoEntity = uow.equipos.add(equipo_nuevo)
+
+            if ciclos and cant_cuotas is not None:
+                if eq_e.cobranza is None or eq_e.condicion is None:
+                    raise EquipoIncompletoParaCuotasError(
+                        eq_e.id, "falta cobranza o condición"
+                    )
+                _crear_cuotas(
+                    uow,
+                    equipo=eq_e,
+                    cobranza_id=eq_e.cobranza.id,
+                    condicion=eq_e.condicion,
+                    ciclos=ciclos,
+                    monto_cuota_neto=_monto_uniforme(
+                        equipo_nuevo.valor_equipo_neto, cant_cuotas
+                    ),
+                    monto_cuota_impuestos=_monto_uniforme(
+                        equipo_nuevo.valor_equipo_impuestos, cant_cuotas
+                    ),
+                    monto_cuota_bruto=_monto_uniforme(
+                        equipo_nuevo.valor_equipo_bruto, cant_cuotas
+                    ),
+                )
+                eq_e = uow.equipos.get_x_id(eq_e.id) or eq_e
+
             uow.commit()
             return eq_e
 
@@ -129,38 +258,17 @@ class CrearCuotasUseCase:
                     equipo_id=equipo_id, condicion=equipo.condicion.value
                 )
 
-            # Crear las cuotas
-            a, m = divmod(equipo.aniomes_primera_cuota, 100)
-            for i in range(cant_cuotas):
-                aniomes_cuota = uow.ciclos.get_amhasta(anio=a, mes=m, n=i)
-                a_c, m_c = divmod(aniomes_cuota, 100)
-                ciclo = uow.ciclos.get_x_keys(anio=a_c, mes=m_c)
-                if ciclo is None:
-                    raise ValueError(
-                        f"No existe ciclo para aniomes_cuota={aniomes_cuota}"
-                    )
-                cuota = CuotaEquipoCreate(
-                    equipo_id=equipo_id,
-                    ciclo_id=ciclo.id,
-                    cobranza_id=equipo.cobranza.id,
-                    condicion=equipo.condicion,
-                    nro_cuota=i + 1,
-                    monto_cuota_bruto=monto_cuota_bruto,
-                    monto_cuota_neto=monto_cuota_neto,
-                    monto_cuota_impuestos=monto_cuota_impuestos,
-                )
-                uow.cuota_equipos.add(cuota)
-
-            aniomes_ultima_cuota = uow.ciclos.get_amhasta(
-                anio=a, mes=m, n=cant_cuotas - 1
-            )
-            uow.equipos.update(
-                EquipoEdit(
-                    id=equipo_id,
-                    descripcion=equipo.descripcion,
-                    cant_cuotas=cant_cuotas,
-                    aniomes_ultima_cuota=aniomes_ultima_cuota,
-                )
+            # Crear las cuotas en los ciclos consecutivos desde la primera.
+            ciclos = _ciclos_de_cuotas(uow, equipo.aniomes_primera_cuota, cant_cuotas)
+            _crear_cuotas(
+                uow,
+                equipo=equipo,
+                cobranza_id=equipo.cobranza.id,
+                condicion=equipo.condicion,
+                ciclos=ciclos,
+                monto_cuota_neto=monto_cuota_neto,
+                monto_cuota_impuestos=monto_cuota_impuestos,
+                monto_cuota_bruto=monto_cuota_bruto,
             )
             uow.commit()
             return uow.equipos.get_x_id(equipo_id)
