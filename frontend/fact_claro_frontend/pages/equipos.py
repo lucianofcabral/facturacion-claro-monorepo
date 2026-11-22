@@ -162,8 +162,9 @@ def equipos_filtro() -> rx.Component:
 def _campos_montos(prefixo: str) -> rx.Component:
     """Inputs de montos (neto/impuestos/bruto) y del % de impuestos (S2).
 
-    El porcentaje es editable (default 37.5%) y con él se derivan los otros
-    montos: impuestos = neto * pct/100, bruto = neto + impuestos.
+    Los montos se editan libres; el botón "Calcular" deriva los otros dos
+    desde el ancla usando el % (impuestos = neto * pct/100, bruto = neto +
+    impuestos).
     """
     estado = EquiposState
     if prefixo == "nuevo":
@@ -190,44 +191,71 @@ def _campos_montos(prefixo: str) -> rx.Component:
     return rx.hstack(
         rx.vstack(
             rx.text("Valor neto", size="2", weight="medium"),
-            rx.input(value=neto, on_change=on_neto, placeholder="0.00", size="2"),
-            spacing="1",
-            width="100%",
-        ),
-        rx.vstack(
-            rx.text("Impuestos %", size="2", weight="medium"),
             rx.input(
-                value=pct,
-                on_change=on_pct,
-                placeholder="37.5",
+                value=neto,
+                on_change=on_neto,
+                placeholder="0.00",
                 size="2",
                 width="100%",
             ),
-            rx.button(
-                "Calcular",
-                size="1",
-                variant="soft",
-                on_click=on_calcular,
+            spacing="1",
+            flex="1",
+            align="start",
+        ),
+        rx.vstack(
+            rx.text("Impuestos %", size="2", weight="medium"),
+            rx.hstack(
+                rx.input(
+                    value=pct,
+                    on_change=on_pct,
+                    placeholder="37.5",
+                    size="2",
+                    flex="1",
+                ),
+                rx.button(
+                    "Calcular",
+                    size="1",
+                    variant="soft",
+                    on_click=on_calcular,
+                ),
+                spacing="1",
+                align="center",
                 width="100%",
             ),
             spacing="1",
-            # Más angosto que los montos: es un porcentaje, no un importe.
-            width="7em",
+            width="11em",
+            flex_shrink="0",
+            align="start",
         ),
         rx.vstack(
             rx.text("Impuestos", size="2", weight="medium"),
-            rx.input(value=impuestos, on_change=on_impuestos, placeholder="0.00", size="2"),
+            rx.input(
+                value=impuestos,
+                on_change=on_impuestos,
+                placeholder="0.00",
+                size="2",
+                width="100%",
+            ),
             spacing="1",
-            width="100%",
+            flex="1",
+            align="start",
         ),
         rx.vstack(
             rx.text("Valor bruto", size="2", weight="medium"),
-            rx.input(value=bruto, on_change=on_bruto, placeholder="0.00", size="2"),
+            rx.input(
+                value=bruto,
+                on_change=on_bruto,
+                placeholder="0.00",
+                size="2",
+                width="100%",
+            ),
             spacing="1",
-            width="100%",
+            flex="1",
+            align="start",
         ),
         spacing="3",
         width="100%",
+        align="start",
     )
 
 
