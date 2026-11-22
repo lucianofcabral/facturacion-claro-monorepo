@@ -15,8 +15,13 @@ montos (bruto = neto × 1.375) y generación de cuotas uniformes en el alta.
   con sus importes, y se deben poder editar in situ". Alta: campo nuevo
   "Cantidad de cuotas"; al guardar se crean N cuotas de monto igual para los
   periodos consecutivos desde la primera cuota.
-- **S4** — Si el total no divide exacto entre la cantidad de cuotas, "No se
-  deja guardar y se da advertencia".
+- **S4** — "deja guardar igual": se borra la regla de "no se deja guardar".
+  Si el total no divide exacto, "el resto se ajuste a la primera cuota": la
+  cuota 1 absorbe la diferencia (la suma cuadra exacto con el total) y la
+  advertencia muestra esa diferencia (el ajuste de la cuota 1), sin bloquear.
+- **S6** — "no veo que se puedan editar las cuotas": las cuotas de la
+  previsualización del alta se pueden editar in situ (montos de cada cuota)
+  antes de guardar, y esos montos editados se envían al backend.
 - **S5** — Generación de cuotas "por ahora alta" (solo en el alta; "para la
   edición tengo otras reglas" = pendiente). La edición sí recibe combo de
   ciclos + auto-sugerencia, pero NO genera/regenera cuotas.
@@ -40,14 +45,12 @@ montos (bruto = neto × 1.375) y generación de cuotas uniformes en el alta.
 cuando viene). Comportamiento:
 
 - `cant_cuotas` ausente/null → igual que hoy (no se generan cuotas).
-- `cant_cuotas = N >= 1` → se crean N cuotas uniformes, cada una con
-  `monto_cuota_neto = valor_equipo_neto / N`, `monto_cuota_impuestos =
-  valor_equipo_impuestos / N`, `monto_cuota_bruto = valor_equipo_bruto / N`
-  (Decimal, 2 decimales), en ciclos consecutivos desde `aniomes_primera_cuota`.
-  Se setean `cant_cuotas` y `aniomes_ultima_cuota` del equipo.
-- Validación S4: si alguno de `valor_equipo_neto/impuestos/bruto` (en centavos)
-  no divide exacto por N → 422 con mensaje claro ("no se deja guardar").
-- Si falta un ciclo para algún periodo consecutivo → error claro (no 500).
+- `cant_cuotas = N >= 1` → N cuotas uniformes; si el total no divide exacto,
+  la cuota 1 absorbe la diferencia (`cuota_1 = total - (N-1)*base`, el resto
+  `base = round(total/N, 2)`) para que la suma cuadre exacto.
+- `cuotas` (nuevo, opcional) = lista de `{neto, impuestos, bruto}` por cuota
+  (en orden nro 1..N): si viene, se usan ESOS montos exactos y N = len(cuotas).
+- Sin validación de división exacta (S4 eliminada): siempre guarda.
 
 Factor de auto-sugerencia (frontend, constante `FACTOR_BRUTO_NETO = 1.375`),
 siempre derivando los otros dos para que `neto + impuestos == bruto` en
@@ -71,3 +74,4 @@ centavos:
 - **L3** — Verificación: pytest 443 passed (434 + 9 nuevos), ruff check 37
   RUF012 preexistentes (frontend), reflex export EXIT 0. Commits: `c00cb08`
   (backend), `0c55849` (frontend).
+- **L4** — "Ok tenés razón, que el resto se ajuste a la primera cuota. Pero no veo que se puedan editar las cuotas, en la advertencia debe figurar la diferencia, además deja guardar igual, que se borre esa regla"
