@@ -108,6 +108,11 @@ TOKEN_STORAGE_KEY = "fact_claro_token"
 # la API (alta y edición).
 TIPO_VACIO = "__vacio__"
 
+# Factor de auto-sugerencia de montos del equipo (S2): bruto = neto * 1.375, es
+# decir impuestos = 37,5% del neto. Al tipear neto, impuestos o bruto, el alta y
+# la edición derivan los otros dos para que neto + impuestos == bruto.
+FACTOR_BRUTO_NETO = 1.375
+
 TIPO_CONCEPTO_OPCIONES = [
     "Abonos y Servicios Mensuales",
     "Excedentes",
@@ -3733,9 +3738,11 @@ class UsuariosState(AuthState):
 class EquiposState(rx.State):
     """Listado, alta y edición de equipos (dispositivos que se pagan en cuotas).
 
-    La gestión de cuotas es otra pantalla: acá solo listado + alta/edición. Los
-    campos derivados (``aniomes_ultima_cuota``, ``cant_cuotas``) los maneja la
-    gestión de cuotas y no se editan desde este formulario.
+    La gestión de cuotas vive en el diálogo de edición: acá hay listado +
+    alta/edición. El alta puede generar N cuotas uniformes con el campo
+    "Cantidad de cuotas" (el backend las crea); la edición NO genera cuotas. Los
+    campos derivados (``aniomes_ultima_cuota``, ``cant_cuotas``) no se editan
+    desde este formulario.
     """
 
     equipos: list[dict] = []
@@ -3774,10 +3781,15 @@ class EquiposState(rx.State):
     nuevo_nro_serie: str = ""
     nuevo_cobranza: str = TIPO_VACIO
     nuevo_condicion: str = TIPO_VACIO
-    nuevo_aniomes: str = ""
+    # Primera cuota: ``value`` del combo de ciclos (el ``AAAAMM`` como string,
+    # p. ej. "202601") o TIPO_VACIO. El payload lo manda como entero en
+    # ``aniomes_primera_cuota``, que es lo que espera la API.
+    nuevo_aniomes: str = TIPO_VACIO
     nuevo_valor_neto: str = ""
     nuevo_valor_impuestos: str = ""
     nuevo_valor_bruto: str = ""
+    # Cuotas uniformes a generar en el alta (S3): vacío = no generar.
+    nuevo_cant_cuotas: str = ""
     nuevo_guardando: bool = False
     nuevo_error: str = ""
 
@@ -3788,7 +3800,7 @@ class EquiposState(rx.State):
     edit_nro_serie: str = ""
     edit_cobranza: str = TIPO_VACIO
     edit_condicion: str = TIPO_VACIO
-    edit_aniomes: str = ""
+    edit_aniomes: str = TIPO_VACIO
     edit_valor_neto: str = ""
     edit_valor_impuestos: str = ""
     edit_valor_bruto: str = ""
@@ -3803,8 +3815,11 @@ class EquiposState(rx.State):
     edit_linea_cobranza_nombre: str = ""
     edit_linea_condicion: str = ""
 
-    # Gestión de cuotas dentro del diálogo de edición.
+    # Ciclos cargados: alimentan el combo de ciclo del alta de cuota y el de
+    # "Primera cuota" del alta y la edición.
     cuota_ciclos_opciones: list[dict] = []
+
+    # Gestión de cuotas dentro del diálogo de edición.
     cuota_nuevo_abierto: bool = False
     cuota_nuevo_ciclo_id: str = TIPO_VACIO
     cuota_nuevo_neto: str = ""
@@ -3979,6 +3994,32 @@ class EquiposState(rx.State):
             for c in self.cuota_ciclos_opciones
         ]
 
+    @rx.var
+    def primera_cuota_opciones(self) -> list[dict]:
+        """Opciones del combo "Primera cuota" (alta y edición).
+
+        ``value`` es el ``AAAAMM`` como string (no el id del ciclo): el payload
+        lo manda como entero en ``aniomes_primera_cuota``. Un equipo viejo puede
+        tener una primera cuota que no es un ciclo cargado; se agrega como
+        opción extra para no perder el valor al editar.
+        """
+        opciones = [
+            {
+                "value": str(ciclo.get("anio_mes")),
+                "label": (
+                    f"{int(ciclo.get('anio') or 0)}-{int(ciclo.get('mes') or 0):02d}"
+                ),
+            }
+            for ciclo in self.cuota_ciclos_opciones
+            if ciclo.get("anio_mes")
+        ]
+        cargados = {opcion["value"] for opcion in opciones}
+        for actual in (self.nuevo_aniomes, self.edit_aniomes):
+            if actual and actual != TIPO_VACIO and actual not in cargados:
+                opciones.append({"value": actual, "label": f"{actual} (sin ciclo)"})
+                cargados.add(actual)
+        return opciones
+
     @rx.event
     async def load(self):
         """Trae equipos, líneas (select alta) y cobranzas (select + filtro)."""
@@ -4133,17 +4174,24 @@ class EquiposState(rx.State):
         self.nuevo_nro_serie = ""
         self.nuevo_cobranza = TIPO_VACIO
         self.nuevo_condicion = TIPO_VACIO
-        self.nuevo_aniomes = ""
+        self.nuevo_aniomes = TIPO_VACIO
         self.nuevo_valor_neto = ""
         self.nuevo_valor_impuestos = ""
         self.nuevo_valor_bruto = ""
+        self.nuevo_cant_cuotas = ""
         self.nuevo_guardando = False
         self.nuevo_error = ""
+        self.cuota_ciclos_opciones = []
 
     @rx.event
-    def abrir_nuevo(self):
+    async def abrir_nuevo(self):
+        """Abre el alta vacía y carga los ciclos del combo "Primera cuota"."""
         self._reset_nuevo()
         self.nuevo_abierto = True
+        auth = await self.get_state(AuthState)
+        if not auth.token:
+            return
+        await self._cargar_ciclos(auth.token)
 
     @rx.event
     def set_nuevo_abierto(self, value: bool):
@@ -4204,16 +4252,41 @@ class EquiposState(rx.State):
         self.nuevo_aniomes = value
 
     @rx.event
+    def set_nuevo_cant_cuotas(self, value: str):
+        self.nuevo_cant_cuotas = value
+
+    @rx.event
     def set_nuevo_valor_neto(self, value: str):
+        """Guarda el neto y sugiere impuestos/bruto (bruto = neto * 1.375)."""
         self.nuevo_valor_neto = value
+        sugerencia = self._sugerir_montos("neto", value)
+        if sugerencia is None:
+            return
+        _, impuestos, bruto = sugerencia
+        self.nuevo_valor_impuestos = impuestos
+        self.nuevo_valor_bruto = bruto
 
     @rx.event
     def set_nuevo_valor_impuestos(self, value: str):
+        """Guarda los impuestos y sugiere neto/bruto desde ellos."""
         self.nuevo_valor_impuestos = value
+        sugerencia = self._sugerir_montos("impuestos", value)
+        if sugerencia is None:
+            return
+        neto, _, bruto = sugerencia
+        self.nuevo_valor_neto = neto
+        self.nuevo_valor_bruto = bruto
 
     @rx.event
     def set_nuevo_valor_bruto(self, value: str):
+        """Guarda el bruto y sugiere neto/impuestos (neto = bruto / 1.375)."""
         self.nuevo_valor_bruto = value
+        sugerencia = self._sugerir_montos("bruto", value)
+        if sugerencia is None:
+            return
+        neto, impuestos, _ = sugerencia
+        self.nuevo_valor_neto = neto
+        self.nuevo_valor_impuestos = impuestos
 
     def _parsear_float(self, texto: str) -> float | None:
         texto = (texto or "").strip().replace(",", ".")
@@ -4223,6 +4296,33 @@ class EquiposState(rx.State):
             return float(texto)
         except ValueError:
             return None
+
+    def _sugerir_montos(self, origen: str, texto: str) -> tuple[str, str, str] | None:
+        """Helper (no event): deriva los tres montos desde el campo tipeado.
+
+        ``origen`` es ``"neto"``, ``"impuestos"`` o ``"bruto"``. Devuelve
+        ``(neto, impuestos, bruto)`` formateados con 2 decimales, o ``None`` si
+        el texto no es numérico (ahí no se tocan los otros dos campos). El
+        contrato mantiene ``neto + impuestos == bruto`` con bruto = neto *
+        ``FACTOR_BRUTO_NETO``. El campo tipeado se deja tal cual lo escribió el
+        usuario, para no pelear con el cursor mientras escribe.
+        """
+        valor = self._parsear_float(texto)
+        if valor is None:
+            return None
+        if origen == "neto":
+            neto = valor
+            bruto = round(neto * FACTOR_BRUTO_NETO, 2)
+            impuestos = round(bruto - neto, 2)
+        elif origen == "bruto":
+            bruto = valor
+            neto = round(bruto / FACTOR_BRUTO_NETO, 2)
+            impuestos = round(bruto - neto, 2)
+        else:
+            impuestos = valor
+            neto = round(impuestos / (FACTOR_BRUTO_NETO - 1), 2)
+            bruto = round(neto + impuestos, 2)
+        return f"{neto:.2f}", f"{impuestos:.2f}", f"{bruto:.2f}"
 
     @rx.event
     async def guardar_nuevo(self):
@@ -4237,9 +4337,13 @@ class EquiposState(rx.State):
         if not descripcion:
             self.nuevo_error = "Ingresá una descripción."
             return
-        aniomes = self.nuevo_aniomes.strip()
+        aniomes = "" if self.nuevo_aniomes == TIPO_VACIO else self.nuevo_aniomes.strip()
         if not aniomes.isdigit() or len(aniomes) != 6:
-            self.nuevo_error = "La primera cuota debe ser AAAAMM (ej. 202601)."
+            self.nuevo_error = "Elegí la primera cuota."
+            return
+        cant_cuotas = self.nuevo_cant_cuotas.strip()
+        if cant_cuotas and (not cant_cuotas.isdigit() or int(cant_cuotas) <= 0):
+            self.nuevo_error = "La cantidad de cuotas debe ser un entero mayor a 0."
             return
         data = {
             "linea_id": int(self.nuevo_linea),
@@ -4255,6 +4359,9 @@ class EquiposState(rx.State):
             "valor_equipo_neto": self._parsear_float(self.nuevo_valor_neto),
             "valor_equipo_impuestos": self._parsear_float(self.nuevo_valor_impuestos),
             "valor_equipo_bruto": self._parsear_float(self.nuevo_valor_bruto),
+            # Cuotas uniformes (S3): la API las genera desde la primera cuota;
+            # ``None`` deja el alta como antes (sin generar cuotas).
+            "cant_cuotas": int(cant_cuotas) if cant_cuotas else None,
         }
         self.nuevo_guardando = True
         self.nuevo_error = ""
@@ -4277,7 +4384,7 @@ class EquiposState(rx.State):
         self.edit_nro_serie = ""
         self.edit_cobranza = TIPO_VACIO
         self.edit_condicion = TIPO_VACIO
-        self.edit_aniomes = ""
+        self.edit_aniomes = TIPO_VACIO
         self.edit_valor_neto = ""
         self.edit_valor_impuestos = ""
         self.edit_valor_bruto = ""
@@ -4355,7 +4462,7 @@ class EquiposState(rx.State):
         self.edit_nro_serie = str(equipo.get("nro_serie") or "")
         self.edit_cobranza = str((equipo.get("cobranza") or {}).get("id") or TIPO_VACIO)
         self.edit_condicion = str(equipo.get("condicion") or TIPO_VACIO)
-        self.edit_aniomes = str(equipo.get("aniomes_primera_cuota") or "")
+        self.edit_aniomes = str(equipo.get("aniomes_primera_cuota") or TIPO_VACIO)
         self.edit_valor_neto = self._flotar(equipo.get("valor_equipo_neto"))
         self.edit_valor_impuestos = self._flotar(equipo.get("valor_equipo_impuestos"))
         self.edit_valor_bruto = self._flotar(equipo.get("valor_equipo_bruto"))
@@ -4371,6 +4478,7 @@ class EquiposState(rx.State):
         auth = await self.get_state(AuthState)
         if not auth.token:
             return
+        await self._cargar_ciclos(auth.token)
         await self._resolver_linea_edicion(auth.token, nro_linea)
         try:
             self.edit_cuotas = await api.list_equipo_cuotas(auth.token, self.edit_id)
@@ -4411,15 +4519,36 @@ class EquiposState(rx.State):
 
     @rx.event
     def set_edit_valor_neto(self, value: str):
+        """Guarda el neto y sugiere impuestos/bruto (bruto = neto * 1.375)."""
         self.edit_valor_neto = value
+        sugerencia = self._sugerir_montos("neto", value)
+        if sugerencia is None:
+            return
+        _, impuestos, bruto = sugerencia
+        self.edit_valor_impuestos = impuestos
+        self.edit_valor_bruto = bruto
 
     @rx.event
     def set_edit_valor_impuestos(self, value: str):
+        """Guarda los impuestos y sugiere neto/bruto desde ellos."""
         self.edit_valor_impuestos = value
+        sugerencia = self._sugerir_montos("impuestos", value)
+        if sugerencia is None:
+            return
+        neto, _, bruto = sugerencia
+        self.edit_valor_neto = neto
+        self.edit_valor_bruto = bruto
 
     @rx.event
     def set_edit_valor_bruto(self, value: str):
+        """Guarda el bruto y sugiere neto/impuestos (neto = bruto / 1.375)."""
         self.edit_valor_bruto = value
+        sugerencia = self._sugerir_montos("bruto", value)
+        if sugerencia is None:
+            return
+        neto, impuestos, _ = sugerencia
+        self.edit_valor_neto = neto
+        self.edit_valor_impuestos = impuestos
 
     @rx.event
     async def guardar_edicion(self):
@@ -4434,9 +4563,9 @@ class EquiposState(rx.State):
         if not descripcion:
             self.error = "La descripción no puede quedar vacía."
             return
-        aniomes = self.edit_aniomes.strip()
+        aniomes = "" if self.edit_aniomes == TIPO_VACIO else self.edit_aniomes.strip()
         if aniomes and (not aniomes.isdigit() or len(aniomes) != 6):
-            self.error = "La primera cuota debe ser AAAAMM (ej. 202601)."
+            self.error = "Elegí la primera cuota del combo."
             return
         data = {
             "descripcion": descripcion,
@@ -4464,6 +4593,18 @@ class EquiposState(rx.State):
         self._reset_edicion()
         yield EquiposState.load
 
+    async def _cargar_ciclos(self, token: str) -> None:
+        """Helper (no event): trae los ciclos de los combos de periodo.
+
+        Alimenta el combo de ciclo del alta de cuota y el de "Primera cuota"
+        del alta/edición; sin ciclos el combo queda vacío y el guardado avisa.
+        """
+        try:
+            data = await api.list_ciclos(token, 1, 100)
+            self.cuota_ciclos_opciones = data.get("items", [])
+        except api.ApiError:
+            self.cuota_ciclos_opciones = []
+
     # --- Gestión de cuotas (dentro del diálogo de edición) ------------------
 
     async def _recargar_cuotas(self, token: str) -> None:
@@ -4483,11 +4624,7 @@ class EquiposState(rx.State):
         auth = await self.get_state(AuthState)
         if not auth.token:
             return
-        try:
-            data = await api.list_ciclos(auth.token, 1, 100)
-            self.cuota_ciclos_opciones = data.get("items", [])
-        except api.ApiError:
-            self.cuota_ciclos_opciones = []
+        await self._cargar_ciclos(auth.token)
 
     @rx.event
     def cerrar_cuota_nuevo(self):

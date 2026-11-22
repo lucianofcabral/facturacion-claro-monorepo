@@ -2,7 +2,9 @@
 
 Listado con búsqueda, combo de condición, combo multi-selección de cobranza
 (reutiliza los componentes de ``components/filtros.py``) y paginación. Alta y
-edición editan los campos base del equipo; las cuotas se gestionan aparte.
+edición editan los campos base del equipo; el alta puede además generar las
+cuotas uniformes (campo "Cantidad de cuotas") y el resto de las cuotas se
+gestionan aparte, dentro del diálogo de edición.
 """
 
 import reflex as rx
@@ -275,18 +277,33 @@ def equipos_dialogo_nuevo() -> rx.Component:
                     align="start",
                 ),
                 rx.vstack(
-                    rx.text("Primera cuota (AAAAMM)", size="2", weight="medium"),
-                    rx.input(
-                        value=EquiposState.nuevo_aniomes,
-                        on_change=EquiposState.set_nuevo_aniomes,
-                        placeholder="202601",
-                        width="100%",
+                    rx.text("Primera cuota", size="2", weight="medium"),
+                    # Combo de ciclos: el value es el AAAAMM (no el id), porque el
+                    # payload manda ``aniomes_primera_cuota`` como entero.
+                    opciones_select(
+                        EquiposState.primera_cuota_opciones,
+                        EquiposState.nuevo_aniomes,
+                        EquiposState.set_nuevo_aniomes,
                     ),
                     spacing="1",
                     width="100%",
                     align="start",
                 ),
                 _campos_montos("nuevo"),
+                rx.vstack(
+                    rx.text("Cantidad de cuotas", size="2", weight="medium"),
+                    # Cuotas uniformes (S3): vacío = no generar cuotas.
+                    rx.input(
+                        value=EquiposState.nuevo_cant_cuotas,
+                        on_change=EquiposState.set_nuevo_cant_cuotas,
+                        type="number",
+                        placeholder="Opcional (ej. 12)",
+                        width="100%",
+                    ),
+                    spacing="1",
+                    width="100%",
+                    align="start",
+                ),
                 rx.cond(
                     EquiposState.nuevo_error != "",
                     rx.text(
@@ -658,11 +675,12 @@ def equipos_dialogo_edicion() -> rx.Component:
                     align="start",
                 ),
                 rx.vstack(
-                    rx.text("Primera cuota (AAAAMM)", size="2", weight="medium"),
-                    rx.input(
-                        value=EquiposState.edit_aniomes,
-                        on_change=EquiposState.set_edit_aniomes,
-                        width="100%",
+                    rx.text("Primera cuota", size="2", weight="medium"),
+                    # Mismo combo que el alta; la edición NO genera cuotas (S5).
+                    opciones_select(
+                        EquiposState.primera_cuota_opciones,
+                        EquiposState.edit_aniomes,
+                        EquiposState.set_edit_aniomes,
                     ),
                     spacing="1",
                     width="100%",
