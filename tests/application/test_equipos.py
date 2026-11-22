@@ -15,6 +15,7 @@ from fact_claro_api.application.use_cases.equipos import (
 from fact_claro_api.domain.domain_enums import CondicionEnum
 from fact_claro_api.domain.dto.create import (
     CuotaEquipoCreate,
+    CuotaEquipoMontoCreate,
     EquipoCreate,
     LineaCreate,
 )
@@ -34,7 +35,6 @@ from fact_claro_api.domain.exceptions import (
     EquipoCondicionInvalidaError,
     EquipoIncompletoParaCuotasError,
     EquipoNoEncontradoError,
-    EquipoValorNoDivisibleError,
 )
 from tests.application.fakes import FakeUnitOfWork
 
@@ -65,6 +65,18 @@ def _seed_equipo(
 
 def _seed_ciclos(uow: FakeUnitOfWork, ams: list[int]) -> dict[int, CicloEntity]:
     return {am: uow.ciclos.seed(am // 100, am % 100) for am in ams}
+
+
+def _cuotas_ordenadas(uow: FakeUnitOfWork, equipo_id: int) -> list:
+    return sorted(
+        uow.cuota_equipos.get_cuotas(equipo_id=equipo_id),
+        key=lambda c: c.ciclo.anio * 100 + c.ciclo.mes,
+    )
+
+
+def _monto(valor: float) -> Decimal:
+    """Monto a 2 decimales desde el float del fake (sin ruido binario)."""
+    return Decimal(str(valor)).quantize(Decimal("0.01"))
 
 
 def _seed_cuota(
@@ -125,7 +137,7 @@ class TestNuevoEquipo:
 
 
 class TestNuevoEquipoConCuotasUniformes:
-    """S3/S4/S5: el alta genera N cuotas uniformes o no guarda nada."""
+    """S3/S4/S5/S6: el alta genera N cuotas, uniformes o editadas."""
 
     def _seed_linea_cobranza(self, uow) -> tuple[int, int]:
         cobranza = uow.cobranzas.seed("COB01", "Cobranza 1")
@@ -178,20 +190,130 @@ class TestNuevoEquipoConCuotasUniformes:
         assert creado.aniomes_ultima_cuota == 202603
         assert uow.commit_count == 1
 
-    def test_division_no_exacta_no_guarda_nada(self, uow):
+    def test_division_no_exacta_ajusta_la_primera_cuota(self, uow):
+        """S4: no divisible ya no bloquea; la cuota 1 absorbe la diferencia."""
         linea_id, cobranza_id = self._seed_linea_cobranza(uow)
         for mes in (1, 2, 3):
             uow.ciclos.seed(2026, mes)
 
-        with pytest.raises(EquipoValorNoDivisibleError) as exc:
-            NuevoEquipoUseCase(uow).execute(
-                self._equipo_create(linea_id, cobranza_id, valor_equipo_bruto=364.0)
+        creado = NuevoEquipoUseCase(uow).execute(
+            self._equipo_create(
+                linea_id,
+                cobranza_id,
+                valor_equipo_neto=100.0,
+                valor_equipo_impuestos=21.01,
+                valor_equipo_bruto=121.01,
             )
+        )
 
-        assert str(exc.value) == "El valor bruto no se divide exacto entre 3 cuotas"
-        assert uow.equipos.get_equipos() == []
-        assert uow.cuota_equipos.get_cuotas() == []
-        assert uow.committed is False
+        cuotas = _cuotas_ordenadas(uow, creado.id)
+        assert [c.nro_cuota for c in cuotas] == [1, 2, 3]
+        assert [_monto(c.monto_cuota_neto) for c in cuotas] == [
+            Decimal("33.34"),
+            Decimal("33.33"),
+            Decimal("33.33"),
+        ]
+        assert [_monto(c.monto_cuota_impuestos) for c in cuotas] == [
+            Decimal("7.01"),
+            Decimal("7.00"),
+            Decimal("7.00"),
+        ]
+        assert [_monto(c.monto_cuota_bruto) for c in cuotas] == [
+            Decimal("40.35"),
+            Decimal("40.33"),
+            Decimal("40.33"),
+        ]
+        # La suma de cada concepto cuadra exacto con el total (S4).
+        assert sum(_monto(c.monto_cuota_neto) for c in cuotas) == Decimal("100.00")
+        assert sum(_monto(c.monto_cuota_impuestos) for c in cuotas) == Decimal("21.01")
+        assert sum(_monto(c.monto_cuota_bruto) for c in cuotas) == Decimal("121.01")
+        assert creado.cant_cuotas == 3
+        assert creado.aniomes_ultima_cuota == 202603
+        assert uow.commit_count == 1
+
+    def test_cuotas_editadas_se_guardan_sin_recalcular(self, uow):
+        """S6: si llegan las cuotas editadas, se usan esos montos tal cual."""
+        linea_id, cobranza_id = self._seed_linea_cobranza(uow)
+        for mes in (1, 2, 3):
+            uow.ciclos.seed(2026, mes)
+        montos = [
+            (Decimal("90.00"), Decimal("18.90"), Decimal("108.90")),
+            (Decimal("105.00"), Decimal("22.05"), Decimal("127.05")),
+            (Decimal("105.00"), Decimal("22.05"), Decimal("127.05")),
+        ]
+
+        creado = NuevoEquipoUseCase(uow).execute(
+            self._equipo_create(
+                linea_id,
+                cobranza_id,
+                cuotas=[
+                    CuotaEquipoMontoCreate(
+                        monto_cuota_neto=neto,
+                        monto_cuota_impuestos=impuestos,
+                        monto_cuota_bruto=bruto,
+                    )
+                    for neto, impuestos, bruto in montos
+                ],
+            )
+        )
+
+        cuotas = _cuotas_ordenadas(uow, creado.id)
+        assert [c.nro_cuota for c in cuotas] == [1, 2, 3]
+        assert [c.ciclo.anio * 100 + c.ciclo.mes for c in cuotas] == [
+            202601,
+            202602,
+            202603,
+        ]
+        assert [
+            (_monto(c.monto_cuota_neto), _monto(c.monto_cuota_bruto)) for c in cuotas
+        ] == [(m[0], m[2]) for m in montos]
+        assert [
+            _monto(c.monto_cuota_impuestos) for c in cuotas
+        ] == [m[1] for m in montos]
+        assert creado.cant_cuotas == 3
+        assert creado.aniomes_ultima_cuota == 202603
+        assert uow.commit_count == 1
+
+    def test_cuotas_editadas_definen_la_cantidad(self, uow):
+        """Con `cuotas`, N = len(cuotas) y `cant_cuotas` del body se ignora."""
+        linea_id, cobranza_id = self._seed_linea_cobranza(uow)
+        for mes in (1, 2):
+            uow.ciclos.seed(2026, mes)
+
+        creado = NuevoEquipoUseCase(uow).execute(
+            self._equipo_create(
+                linea_id,
+                cobranza_id,
+                cant_cuotas=5,
+                cuotas=[
+                    CuotaEquipoMontoCreate(
+                        monto_cuota_neto=Decimal("50.00"),
+                        monto_cuota_impuestos=Decimal("10.50"),
+                        monto_cuota_bruto=Decimal("60.50"),
+                    )
+                    for _ in range(2)
+                ],
+            )
+        )
+
+        assert len(_cuotas_ordenadas(uow, creado.id)) == 2
+        assert creado.cant_cuotas == 2
+        assert creado.aniomes_ultima_cuota == 202602
+
+    def test_cuotas_vacias_caen_en_la_generacion_uniforme(self, uow):
+        linea_id, cobranza_id = self._seed_linea_cobranza(uow)
+        for mes in (1, 2, 3):
+            uow.ciclos.seed(2026, mes)
+
+        creado = NuevoEquipoUseCase(uow).execute(
+            self._equipo_create(linea_id, cobranza_id, cuotas=[])
+        )
+
+        cuotas = _cuotas_ordenadas(uow, creado.id)
+        assert [c.nro_cuota for c in cuotas] == [1, 2, 3]
+        assert [_monto(c.monto_cuota_neto) for c in cuotas] == [Decimal("100.00")] * 3
+        assert [_monto(c.monto_cuota_bruto) for c in cuotas] == [Decimal("121.00")] * 3
+        assert creado.cant_cuotas == 3
 
     def test_sin_cant_cuotas_no_genera_cuotas(self, uow):
         linea_id, cobranza_id = self._seed_linea_cobranza(uow)

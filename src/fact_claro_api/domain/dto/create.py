@@ -87,6 +87,17 @@ class LineaCreate(BaseModel):
         return v
 
 
+class CuotaEquipoMontoCreate(BaseModel):
+    """Montos de una cuota ya editada en la previsualización del alta (S6).
+
+    No lleva `nro_cuota`: el orden de la lista fija el número de cuota.
+    """
+
+    monto_cuota_neto: Decimal
+    monto_cuota_impuestos: Decimal
+    monto_cuota_bruto: Decimal
+
+
 class EquipoCreate(BaseModel):
     linea_id: int
     descripcion: str = Field(max_length=120)
@@ -98,6 +109,7 @@ class EquipoCreate(BaseModel):
     valor_equipo_impuestos: float | None = 0.0
     valor_equipo_bruto: float | None = 0.0
     cant_cuotas: int | None = Field(default=None, ge=1)
+    cuotas: list[CuotaEquipoMontoCreate] | None = None
 
     @field_validator("condicion")
     @classmethod

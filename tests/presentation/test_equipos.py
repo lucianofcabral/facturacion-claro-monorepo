@@ -151,21 +151,84 @@ def test_post_equipo_con_cant_cuotas_genera_cuotas_uniformes() -> None:
     assert [c["bruto"] for c in cuotas] == [121.0, 121.0, 121.0]
 
 
-def test_post_equipo_division_no_exacta_422_y_no_crea_equipo() -> None:
+def test_post_equipo_division_no_exacta_ajusta_la_primera_cuota() -> None:
     uow = FakeUnitOfWork()
     linea_id, cobranza_id = _seed_linea_y_cobranza(uow)
     for mes in (1, 2, 3):
         uow.ciclos.seed(2026, mes)
+    client = _client_con_uow(uow)
 
-    resp = _client_con_uow(uow).post(
+    resp = client.post(
         "/equipos",
-        json=_payload_equipo(linea_id, cobranza_id, valor_equipo_bruto=364.0),
+        json=_payload_equipo(
+            linea_id,
+            cobranza_id,
+            valor_equipo_neto=100.0,
+            valor_equipo_impuestos=21.01,
+            valor_equipo_bruto=121.01,
+        ),
     )
 
-    assert resp.status_code == 422
-    assert resp.json()["detail"] == "El valor bruto no se divide exacto entre 3 cuotas"
-    assert uow.equipos.get_equipos() == []
-    assert uow.cuota_equipos.get_cuotas() == []
+    assert resp.status_code == 201
+    cuerpo = resp.json()
+    assert cuerpo["cant_cuotas"] == 3
+    assert cuerpo["aniomes_ultima_cuota"] == 202603
+
+    cuotas = client.get(f"/equipos/{cuerpo['id']}/cuotas").json()
+    assert [c["nro_cuota"] for c in cuotas] == [1, 2, 3]
+    # La cuota 1 absorbe el resto y la suma cuadra exacto con el total.
+    assert [c["neto"] for c in cuotas] == [33.34, 33.33, 33.33]
+    assert [c["impuestos"] for c in cuotas] == [7.01, 7.0, 7.0]
+    assert [c["bruto"] for c in cuotas] == [40.35, 40.33, 40.33]
+    assert round(sum(c["neto"] for c in cuotas), 2) == 100.00
+    assert round(sum(c["impuestos"] for c in cuotas), 2) == 21.01
+    assert round(sum(c["bruto"] for c in cuotas), 2) == 121.01
+
+
+def test_post_equipo_con_cuotas_editadas_usa_esos_montos() -> None:
+    uow = FakeUnitOfWork()
+    linea_id, cobranza_id = _seed_linea_y_cobranza(uow)
+    for mes in (1, 2, 3):
+        uow.ciclos.seed(2026, mes)
+    client = _client_con_uow(uow)
+
+    resp = client.post(
+        "/equipos",
+        json=_payload_equipo(
+            linea_id,
+            cobranza_id,
+            cant_cuotas=None,
+            cuotas=[
+                {
+                    "monto_cuota_neto": 90.0,
+                    "monto_cuota_impuestos": 18.9,
+                    "monto_cuota_bruto": 108.9,
+                },
+                {
+                    "monto_cuota_neto": 105.0,
+                    "monto_cuota_impuestos": 22.05,
+                    "monto_cuota_bruto": 127.05,
+                },
+                {
+                    "monto_cuota_neto": 105.0,
+                    "monto_cuota_impuestos": 22.05,
+                    "monto_cuota_bruto": 127.05,
+                },
+            ],
+        ),
+    )
+
+    assert resp.status_code == 201
+    cuerpo = resp.json()
+    assert cuerpo["cant_cuotas"] == 3
+    assert cuerpo["aniomes_ultima_cuota"] == 202603
+
+    cuotas = client.get(f"/equipos/{cuerpo['id']}/cuotas").json()
+    assert [c["nro_cuota"] for c in cuotas] == [1, 2, 3]
+    assert [c["ciclo"] for c in cuotas] == [202601, 202602, 202603]
+    assert [c["neto"] for c in cuotas] == [90.0, 105.0, 105.0]
+    assert [c["impuestos"] for c in cuotas] == [18.9, 22.05, 22.05]
+    assert [c["bruto"] for c in cuotas] == [108.9, 127.05, 127.05]
 
 
 def test_post_equipo_sin_ciclo_futuro_422() -> None:
