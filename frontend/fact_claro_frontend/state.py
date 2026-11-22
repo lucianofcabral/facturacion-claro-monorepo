@@ -3845,6 +3845,11 @@ class EquiposState(rx.State):
     cuota_edit_impuestos: str = ""
     cuota_edit_bruto: str = ""
     cuota_edit_guardando: bool = False
+    # Recálculo de las cuotas no pagadas (S8): el botón pide confirmación inline
+    # (mismo patrón que ``cuota_nuevo_abierto``) y el handler reemplaza
+    # ``edit_cuotas`` con la lista que devuelve la API.
+    recalcular_confirmando: bool = False
+    recalcular_guardando: bool = False
 
     @rx.var
     def lineas_opciones_select(self) -> list[dict]:
@@ -4000,6 +4005,25 @@ class EquiposState(rx.State):
             }
             for cuota in self.edit_cuotas
         ]
+
+    @rx.var
+    def edit_cuotas_no_pagadas(self) -> int:
+        """Cantidad de cuotas del equipo sin ciclo cerrado (S8)."""
+        return sum(1 for cuota in self.edit_cuotas if not cuota.get("pagada"))
+
+    @rx.var
+    def hay_cuotas_no_pagadas(self) -> bool:
+        """Habilita "Recalcular": sin cuotas pendientes no hay nada que repartir."""
+        return self.edit_cuotas_no_pagadas > 0
+
+    @rx.var
+    def recalcular_confirmacion(self) -> str:
+        """Aviso de la confirmación del recálculo (S8), con el conteo real."""
+        cant = self.edit_cuotas_no_pagadas
+        if cant == 0:
+            return "No hay cuotas no pagadas para recalcular."
+        rotulo = "cuota no pagada" if cant == 1 else "cuotas no pagadas"
+        return f"Se van a recalcular {cant} {rotulo}; las pagadas no cambian."
 
     @rx.var
     def cuota_ciclos_opciones_select(self) -> list[dict]:
@@ -4634,6 +4658,8 @@ class EquiposState(rx.State):
         self.cuota_edit_impuestos = ""
         self.cuota_edit_bruto = ""
         self.cuota_edit_guardando = False
+        self.recalcular_confirmando = False
+        self.recalcular_guardando = False
 
     def _set_linea_edicion(self, linea: dict | None, nro_linea: str):
         """Helper (no event): vuelca la línea del equipo al panel read-only.
@@ -4989,6 +5015,50 @@ class EquiposState(rx.State):
             return
         self.error = ""
         await self._recargar_cuotas(auth.token)
+
+    # --- Recálculo de las cuotas no pagadas (S8) ----------------------------
+
+    @rx.event
+    def pedir_confirmacion_recalculo(self):
+        """Muestra la confirmación inline antes de llamar a la API (S8)."""
+        if not self.hay_cuotas_no_pagadas:
+            return
+        self.error = ""
+        self.recalcular_confirmando = True
+
+    @rx.event
+    def cancelar_recalculo(self):
+        self.recalcular_confirmando = False
+
+    @rx.event
+    async def recalcular_cuotas(self):
+        """Recalcula las cuotas no pagadas con los totales guardados (S8).
+
+        El reparto lo decide la API (primera no pagada absorbe el resto); acá
+        solo se reemplaza ``edit_cuotas`` con la lista resultante, que trae la
+        misma forma que el listado. Un fallo de la API (por ejemplo 422 porque
+        las pagadas ya superan el total) se muestra en el ``error`` del diálogo.
+        """
+        auth = await self.get_state(AuthState)
+        if not auth.token or not self.edit_id:
+            self.error = "Sesión no iniciada."
+            return
+        if not self.hay_cuotas_no_pagadas:
+            self.recalcular_confirmando = False
+            return
+        self.recalcular_guardando = True
+        self.error = ""
+        yield
+        try:
+            self.edit_cuotas = await api.recalcular_equipo_cuotas(
+                auth.token, self.edit_id
+            )
+        except api.ApiError as exc:
+            self.error = exc.detail
+            self.recalcular_guardando = False
+            return
+        self.recalcular_guardando = False
+        self.recalcular_confirmando = False
 
 
 # Import al final a propósito: ``components/__init__`` importa ``layout``, que a

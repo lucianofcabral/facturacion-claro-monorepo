@@ -846,6 +846,30 @@ async def list_equipo_cuotas(token: str, id: int) -> list[dict[str, Any]]:
     return response.json()
 
 
+async def recalcular_equipo_cuotas(
+    token: str, equipo_id: int
+) -> list[dict[str, Any]]:
+    """Recalcula las cuotas no pagadas (``POST /equipos/{id}/cuotas/recalcular``).
+
+    Reparte el total ya guardado del equipo (neto/impuestos/bruto) entre las
+    cuotas cuyo ciclo no tiene cierre vigente; las pagadas no cambian. La
+    primera no pagada absorbe el resto y la respuesta trae la lista completa
+    con la misma forma que ``list_equipo_cuotas``. Si las pagadas ya superan el
+    total, la API responde 422 y se propaga como ``ApiError`` con ese detalle.
+    """
+    try:
+        async with _new_client() as client:
+            response = await client.post(
+                f"/equipos/{equipo_id}/cuotas/recalcular",
+                headers=auth_headers(token),
+            )
+    except httpx.HTTPError as exc:
+        raise ApiError("No se pudo conectar con la API.") from exc
+    if response.status_code != httpx.codes.OK:
+        raise ApiError(_error_detail(response), response.status_code)
+    return response.json()
+
+
 async def create_equipo_cuota(
     token: str, equipo_id: int, data: dict
 ) -> dict[str, Any]:

@@ -594,15 +594,76 @@ def _cuota_en_edicion() -> rx.Component:
     )
 
 
+def _confirmacion_recalculo() -> rx.Component:
+    """Confirmación inline del recálculo de cuotas no pagadas (S8).
+
+    Se muestra al apretar "Recalcular" y dice cuántas cuotas se van a
+    recalcular; las pagadas quedan intactas.
+    """
+    return rx.box(
+        rx.vstack(
+            rx.text("Recalcular cuotas", size="2", weight="medium"),
+            rx.text(EquiposState.recalcular_confirmacion, size="2"),
+            rx.text(
+                "Se reparte el total guardado del equipo entre las cuotas no "
+                "pagadas; la primera absorbe el resto.",
+                size="1",
+                color=rx.color("gray", 11),
+            ),
+            rx.hstack(
+                rx.button(
+                    "Cancelar",
+                    variant="soft",
+                    color_scheme="gray",
+                    size="1",
+                    on_click=EquiposState.cancelar_recalculo,
+                ),
+                rx.button(
+                    rx.cond(
+                        EquiposState.recalcular_guardando,
+                        rx.spinner(size="1"),
+                        rx.text("Sí, recalcular"),
+                    ),
+                    size="1",
+                    on_click=EquiposState.recalcular_cuotas,
+                    disabled=EquiposState.recalcular_guardando,
+                ),
+                spacing="2",
+                justify="end",
+                width="100%",
+            ),
+            spacing="2",
+            width="100%",
+        ),
+        bg=rx.color("gray", 2),
+        padding="8px",
+        border_radius="6px",
+        width="100%",
+    )
+
+
 def _cuotas_edicion() -> rx.Component:
     """Cuotas del equipo en edición: ver/editar/agregar/eliminar cuotas.
 
-    Las pagadas (ciclo con cierre vigente) son de solo lectura.
+    Las pagadas (ciclo con cierre vigente) son de solo lectura. El botón
+    "Recalcular" redistribuye el total del equipo entre las no pagadas (S8) y
+    queda deshabilitado si no hay ninguna.
     """
     return rx.vstack(
         rx.hstack(
             rx.text("Cuotas", size="2", weight="medium"),
             rx.spacer(),
+            rx.button(
+                rx.icon("refresh_ccw", size=14),
+                "Recalcular",
+                size="1",
+                variant="soft",
+                disabled=(
+                    ~EquiposState.hay_cuotas_no_pagadas
+                    | EquiposState.recalcular_guardando
+                ),
+                on_click=EquiposState.pedir_confirmacion_recalculo,
+            ),
             rx.button(
                 rx.icon("plus", size=14),
                 "Agregar cuota",
@@ -612,6 +673,11 @@ def _cuotas_edicion() -> rx.Component:
             ),
             width="100%",
             align="center",
+        ),
+        rx.cond(
+            EquiposState.recalcular_confirmando,
+            _confirmacion_recalculo(),
+            rx.fragment(),
         ),
         rx.cond(
             EquiposState.cuota_nuevo_abierto,
