@@ -3790,6 +3790,11 @@ class EquiposState(rx.State):
     nuevo_valor_bruto: str = ""
     # Cuotas uniformes a generar en el alta (S3): vacío = no generar.
     nuevo_cant_cuotas: str = ""
+    # Previsualización editable de esas cuotas (S6): una fila por cuota con
+    # ``nro`` y ``periodo`` de solo lectura y los montos como strings, para
+    # poder corregirlos antes de guardar. ``rx.field`` evita compartir la lista
+    # entre instancias del estado.
+    nuevo_cuotas: list[dict] = rx.field(default_factory=list)
     nuevo_guardando: bool = False
     nuevo_error: str = ""
 
@@ -4021,61 +4026,33 @@ class EquiposState(rx.State):
         return opciones
 
     @rx.var
-    def nuevo_cuotas_preview(self) -> list[dict]:
-        """Previsualización de las cuotas uniformes que generará el alta.
+    def nuevo_redondeo_aviso(self) -> str:
+        """Aviso informativo del redondeo que absorbe la cuota 1 (S4).
 
-        Devuelve una fila por cuota (nro, periodo AAAAMM y montos uniformes)
-        desde la primera cuota, para ver qué se va a crear antes de guardar.
-        """
-        cant = self._cant_cuotas_valida()
-        aniomes = self.nuevo_aniomes
-        if cant is None or not (aniomes and aniomes.isdigit() and len(aniomes) == 6):
-            return []
-        anio, mes = divmod(int(aniomes), 100)
-        neto = self._parsear_float(self.nuevo_valor_neto)
-        impuestos = self._parsear_float(self.nuevo_valor_impuestos)
-        bruto = self._parsear_float(self.nuevo_valor_bruto)
-        filas: list[dict] = []
-        for i in range(cant):
-            total = anio * 12 + (mes - 1) + i
-            anio_f, mes_f = divmod(total, 12)
-            filas.append(
-                {
-                    "nro": str(i + 1),
-                    "periodo": f"{anio_f}-{mes_f + 1:02d}",
-                    "neto": f"{neto / cant:.2f}" if neto is not None else "",
-                    "impuestos": (
-                        f"{impuestos / cant:.2f}" if impuestos is not None else ""
-                    ),
-                    "bruto": f"{bruto / cant:.2f}" if bruto is not None else "",
-                }
-            )
-        return filas
-
-    @rx.var
-    def nuevo_division_warning(self) -> str:
-        """Avisa si alguno de los tres montos no divide exacto entre N.
-
-        Es el mismo criterio que valida el backend antes de guardar (S4): si
-        acá hay aviso, el guardado va a fallar con 422.
+        El reparto uniforme usa ``base = round(total / N, 2)`` y deja la cuota 1
+        en ``total - (N - 1) * base``, así la suma cuadra exacto con el total;
+        la diferencia contra una cuota uniforme se avisa por concepto. Es solo
+        informativo: no bloquea el guardado.
         """
         cant = self._cant_cuotas_valida()
         if cant is None:
             return ""
-        no_exactos: list[str] = []
-        for concepto, valor in (
-            ("neto", self._parsear_float(self.nuevo_valor_neto)),
-            ("impuestos", self._parsear_float(self.nuevo_valor_impuestos)),
-            ("bruto", self._parsear_float(self.nuevo_valor_bruto)),
+        ajustes: list[str] = []
+        for concepto, texto in (
+            ("neto", self.nuevo_valor_neto),
+            ("impuestos", self.nuevo_valor_impuestos),
+            ("bruto", self.nuevo_valor_bruto),
         ):
-            if valor is not None and self._centavos(valor) % cant != 0:
-                no_exactos.append(concepto)
-        if no_exactos:
-            return (
-                f"No divide exacto entre {cant} cuotas: {', '.join(no_exactos)}. "
-                "Ajustá los valores para poder guardar."
-            )
-        return ""
+            valor = self._parsear_float(texto)
+            if valor is None:
+                continue
+            base, cuota_1 = self._partir_centavos(valor, cant)
+            diferencia = cuota_1 - base
+            if diferencia:
+                ajustes.append(f"{diferencia / 100:+.2f} en {concepto}")
+        if not ajustes:
+            return ""
+        return f"Redondeo: la cuota 1 lleva {', '.join(ajustes)}."
 
     @rx.event
     async def load(self):
@@ -4236,6 +4213,7 @@ class EquiposState(rx.State):
         self.nuevo_valor_impuestos = ""
         self.nuevo_valor_bruto = ""
         self.nuevo_cant_cuotas = ""
+        self.nuevo_cuotas = []
         self.nuevo_guardando = False
         self.nuevo_error = ""
         self.cuota_ciclos_opciones = []
@@ -4307,43 +4285,66 @@ class EquiposState(rx.State):
     @rx.event
     def set_nuevo_aniomes(self, value: str):
         self.nuevo_aniomes = value
+        self._recalcular_cuotas()
 
     @rx.event
     def set_nuevo_cant_cuotas(self, value: str):
         self.nuevo_cant_cuotas = value
+        self._recalcular_cuotas()
 
     @rx.event
     def set_nuevo_valor_neto(self, value: str):
         """Guarda el neto y sugiere impuestos/bruto (bruto = neto * 1.375)."""
         self.nuevo_valor_neto = value
         sugerencia = self._sugerir_montos("neto", value)
-        if sugerencia is None:
-            return
-        _, impuestos, bruto = sugerencia
-        self.nuevo_valor_impuestos = impuestos
-        self.nuevo_valor_bruto = bruto
+        if sugerencia is not None:
+            _, impuestos, bruto = sugerencia
+            self.nuevo_valor_impuestos = impuestos
+            self.nuevo_valor_bruto = bruto
+        self._recalcular_cuotas()
 
     @rx.event
     def set_nuevo_valor_impuestos(self, value: str):
         """Guarda los impuestos y sugiere neto/bruto desde ellos."""
         self.nuevo_valor_impuestos = value
         sugerencia = self._sugerir_montos("impuestos", value)
-        if sugerencia is None:
-            return
-        neto, _, bruto = sugerencia
-        self.nuevo_valor_neto = neto
-        self.nuevo_valor_bruto = bruto
+        if sugerencia is not None:
+            neto, _, bruto = sugerencia
+            self.nuevo_valor_neto = neto
+            self.nuevo_valor_bruto = bruto
+        self._recalcular_cuotas()
 
     @rx.event
     def set_nuevo_valor_bruto(self, value: str):
         """Guarda el bruto y sugiere neto/impuestos (neto = bruto / 1.375)."""
         self.nuevo_valor_bruto = value
         sugerencia = self._sugerir_montos("bruto", value)
-        if sugerencia is None:
+        if sugerencia is not None:
+            neto, impuestos, _ = sugerencia
+            self.nuevo_valor_neto = neto
+            self.nuevo_valor_impuestos = impuestos
+        self._recalcular_cuotas()
+
+    @rx.event
+    def set_cuota_preview(self, nro: str, campo: str, valor: str):
+        """Edita una celda de la previsualización de cuotas (S6).
+
+        ``nro`` es el número de cuota de la fila (1..N) y ``campo`` el concepto
+        editado (``neto``, ``impuestos`` o ``bruto``); el número y el periodo
+        quedan de solo lectura. Los montos editados son los que se mandan al
+        backend al guardar.
+        """
+        if campo not in ("neto", "impuestos", "bruto"):
             return
-        neto, impuestos, _ = sugerencia
-        self.nuevo_valor_neto = neto
-        self.nuevo_valor_impuestos = impuestos
+        try:
+            indice = int(nro) - 1
+        except (TypeError, ValueError):
+            return
+        if not 0 <= indice < len(self.nuevo_cuotas):
+            return
+        filas = [dict(fila) for fila in self.nuevo_cuotas]
+        filas[indice][campo] = valor
+        self.nuevo_cuotas = filas
 
     def _parsear_float(self, texto: str) -> float | None:
         texto = (texto or "").strip().replace(",", ".")
@@ -4364,6 +4365,91 @@ class EquiposState(rx.State):
     def _centavos(self, valor: float) -> int:
         """Monto en centavos enteros (mismo criterio que el backend)."""
         return round(valor * 100)
+
+    def _base_cuota_centavos(self, total_centavos: int, cant: int) -> int:
+        """``total // cant`` en centavos (floor), igual que el backend.
+
+        El backend reparte con ``divmod(centavos_total, cant_cuotas)``: ``base``
+        es el cociente entero (floor) y el resto se suma a la cuota 1. Acá se
+        devuelve el mismo ``base`` para que la previsualización coincida exacto.
+        """
+        return total_centavos // cant
+
+    def _partir_centavos(self, valor: float, cant: int) -> tuple[int, int]:
+        """Parte ``valor`` en ``cant`` cuotas: ``(base, cuota 1)`` en centavos.
+
+        Mismo criterio que el backend (S4): ``base = total // cant`` (floor) y
+        la cuota 1 absorbe el resto (``base + resto``), así la suma de las
+        cuotas cuadra exacto con el total. Se opera en centavos enteros para
+        no arrastrar el ruido del float.
+        """
+        total = self._centavos(valor)
+        base = self._base_cuota_centavos(total, cant)
+        return base, total - (cant - 1) * base
+
+    def _recalcular_cuotas(self):
+        """Helper (no event): regenera ``nuevo_cuotas`` desde los totales.
+
+        Aplica el mismo reparto que el backend (la cuota 1 absorbe la
+        diferencia del redondeo) para que la previsualización muestre lo que se
+        va a guardar. Sin cantidad de cuotas o primera cuota válidas la
+        previsualización queda vacía. Después de generarla el usuario puede
+        editar cada celda (S6); volver a tocar un total la regenera.
+        """
+        cant = self._cant_cuotas_valida()
+        aniomes = (self.nuevo_aniomes or "").strip()
+        if cant is None or not (aniomes.isdigit() and len(aniomes) == 6):
+            self.nuevo_cuotas = []
+            return
+        anio, mes = divmod(int(aniomes), 100)
+        conceptos = {
+            "neto": self._parsear_float(self.nuevo_valor_neto),
+            "impuestos": self._parsear_float(self.nuevo_valor_impuestos),
+            "bruto": self._parsear_float(self.nuevo_valor_bruto),
+        }
+        repartos = {
+            campo: self._partir_centavos(valor, cant)
+            for campo, valor in conceptos.items()
+            if valor is not None
+        }
+        filas: list[dict] = []
+        for i in range(cant):
+            total_meses = anio * 12 + (mes - 1) + i
+            anio_fila, mes_fila = divmod(total_meses, 12)
+            fila = {
+                "nro": str(i + 1),
+                "periodo": f"{anio_fila}-{mes_fila + 1:02d}",
+            }
+            for campo, valor in conceptos.items():
+                if valor is None:
+                    fila[campo] = ""
+                    continue
+                base, cuota_1 = repartos[campo]
+                fila[campo] = f"{(base if i else cuota_1) / 100:.2f}"
+            filas.append(fila)
+        self.nuevo_cuotas = filas
+
+    def _cuotas_para_payload(self) -> list[dict] | None:
+        """Helper (no event): array ``cuotas`` del payload del alta (S6).
+
+        Una fila por cuota, en orden 1..N, con los montos tal como quedaron en
+        la previsualización (editados o no). Devuelve ``None`` si alguna fila
+        tiene un monto no numérico: el alta avisa y no manda montos rotos.
+        """
+        cuotas: list[dict] = []
+        for fila in self.nuevo_cuotas:
+            montos: dict[str, float] = {}
+            for campo, clave in (
+                ("neto", "monto_cuota_neto"),
+                ("impuestos", "monto_cuota_impuestos"),
+                ("bruto", "monto_cuota_bruto"),
+            ):
+                valor = self._parsear_float(fila.get(campo, ""))
+                if valor is None:
+                    return None
+                montos[clave] = valor
+            cuotas.append(montos)
+        return cuotas
 
     def _sugerir_montos(self, origen: str, texto: str) -> tuple[str, str, str] | None:
         """Helper (no event): deriva los tres montos desde el campo tipeado.
@@ -4413,6 +4499,15 @@ class EquiposState(rx.State):
         if cant_cuotas and (not cant_cuotas.isdigit() or int(cant_cuotas) <= 0):
             self.nuevo_error = "La cantidad de cuotas debe ser un entero mayor a 0."
             return
+        # Montos exactos de la previsualización (S6): si hay filas, la API usa
+        # estos montos tal cual en vez de repartir el total. Un monto editado
+        # no numérico frena el alta en vez de mandarse roto.
+        cuotas = self._cuotas_para_payload()
+        if cuotas is None:
+            self.nuevo_error = (
+                "Revisá los montos de las cuotas: hay un valor que no es numérico."
+            )
+            return
         data = {
             "linea_id": int(self.nuevo_linea),
             "descripcion": descripcion,
@@ -4431,6 +4526,8 @@ class EquiposState(rx.State):
             # ``None`` deja el alta como antes (sin generar cuotas).
             "cant_cuotas": int(cant_cuotas) if cant_cuotas else None,
         }
+        if cuotas:
+            data["cuotas"] = cuotas
         self.nuevo_guardando = True
         self.nuevo_error = ""
         yield

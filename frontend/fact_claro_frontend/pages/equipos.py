@@ -305,13 +305,19 @@ def equipos_dialogo_nuevo() -> rx.Component:
                     align="start",
                 ),
                 rx.cond(
-                    EquiposState.nuevo_cuotas_preview.length() > 0,
+                    EquiposState.nuevo_cuotas.length() > 0,
                     rx.box(
                         rx.vstack(
                             rx.text(
                                 "Cuotas que se van a generar",
                                 size="2",
                                 weight="medium",
+                            ),
+                            rx.text(
+                                "Podés editar los montos de cada cuota.",
+                                size="1",
+                                color=rx.color("gray", 11),
+                                width="100%",
                             ),
                             rx.hstack(
                                 rx.text(
@@ -328,28 +334,27 @@ def equipos_dialogo_nuevo() -> rx.Component:
                                     size="1",
                                     width="7em",
                                     color=rx.color("gray", 11),
-                                    text_align="right",
                                 ),
                                 rx.text(
                                     "Imp.",
                                     size="1",
                                     width="7em",
                                     color=rx.color("gray", 11),
-                                    text_align="right",
                                 ),
                                 rx.text(
                                     "Bruto",
                                     size="1",
                                     width="7em",
                                     color=rx.color("gray", 11),
-                                    text_align="right",
                                 ),
                                 spacing="2",
                                 align="center",
                                 width="100%",
                             ),
+                            # S6: montos editables in situ; el nro y el periodo
+                            # son de solo lectura.
                             rx.foreach(
-                                EquiposState.nuevo_cuotas_preview,
+                                EquiposState.nuevo_cuotas,
                                 lambda cuota: rx.hstack(
                                     rx.text(
                                         cuota["nro"],
@@ -358,41 +363,50 @@ def equipos_dialogo_nuevo() -> rx.Component:
                                         weight="medium",
                                     ),
                                     rx.text(cuota["periodo"], size="1", width="6em"),
-                                    rx.text(
-                                        rx.cond(
-                                            cuota["neto"] != "", cuota["neto"], "—"
+                                    rx.input(
+                                        value=cuota["neto"],
+                                        on_change=lambda valor: (
+                                            EquiposState.set_cuota_preview(
+                                                cuota["nro"], "neto", valor
+                                            )
                                         ),
+                                        placeholder="0.00",
                                         size="1",
                                         width="7em",
-                                        text_align="right",
                                     ),
-                                    rx.text(
-                                        rx.cond(
-                                            cuota["impuestos"] != "",
-                                            cuota["impuestos"],
-                                            "—",
+                                    rx.input(
+                                        value=cuota["impuestos"],
+                                        on_change=lambda valor: (
+                                            EquiposState.set_cuota_preview(
+                                                cuota["nro"], "impuestos", valor
+                                            )
                                         ),
+                                        placeholder="0.00",
                                         size="1",
                                         width="7em",
-                                        text_align="right",
                                     ),
-                                    rx.text(
-                                        rx.cond(
-                                            cuota["bruto"] != "", cuota["bruto"], "—"
+                                    rx.input(
+                                        value=cuota["bruto"],
+                                        on_change=lambda valor: (
+                                            EquiposState.set_cuota_preview(
+                                                cuota["nro"], "bruto", valor
+                                            )
                                         ),
+                                        placeholder="0.00",
                                         size="1",
                                         width="7em",
-                                        text_align="right",
                                     ),
                                     spacing="2",
                                     align="center",
                                     width="100%",
                                 ),
                             ),
+                            # Aviso informativo (S4): muestra la diferencia de
+                            # redondeo de la cuota 1 y no bloquea el guardado.
                             rx.cond(
-                                EquiposState.nuevo_division_warning != "",
+                                EquiposState.nuevo_redondeo_aviso != "",
                                 rx.text(
-                                    EquiposState.nuevo_division_warning,
+                                    EquiposState.nuevo_redondeo_aviso,
                                     size="1",
                                     color=rx.color("amber", 11),
                                     width="100%",
