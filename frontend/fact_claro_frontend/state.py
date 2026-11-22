@@ -4307,66 +4307,29 @@ class EquiposState(rx.State):
 
     @rx.event
     def set_nuevo_impuestos_pct(self, value: str):
-        """Cambia el % de impuestos del alta y recalcula los tres montos (S2).
+        """Guarda el % de impuestos del alta (S2).
 
-        Ancla en el primer monto cargado (neto → bruto → impuestos) y deriva
-        los otros dos con el porcentaje nuevo; después regenera la
-        previsualización de cuotas.
+        No recalcula nada: los montos se derivan solo al apretar "Calcular",
+        así se pueden editar los montos de forma independiente.
         """
         self.nuevo_impuestos_pct = value
-        pct = self._pct_impuestos(value)
-        for origen, texto in (
-            ("neto", self.nuevo_valor_neto),
-            ("bruto", self.nuevo_valor_bruto),
-            ("impuestos", self.nuevo_valor_impuestos),
-        ):
-            sugerencia = self._sugerir_montos(origen, texto, pct)
-            if sugerencia is None:
-                continue
-            neto, impuestos, bruto = sugerencia
-            self.nuevo_valor_neto = neto
-            self.nuevo_valor_impuestos = impuestos
-            self.nuevo_valor_bruto = bruto
-            break
-        self._recalcular_cuotas()
 
     @rx.event
     def set_nuevo_valor_neto(self, value: str):
-        """Guarda el neto y sugiere impuestos/bruto con el % de impuestos."""
+        """Guarda el neto; los otros montos no se tocan (edición libre)."""
         self.nuevo_valor_neto = value
-        sugerencia = self._sugerir_montos(
-            "neto", value, self._pct_impuestos(self.nuevo_impuestos_pct)
-        )
-        if sugerencia is not None:
-            _, impuestos, bruto = sugerencia
-            self.nuevo_valor_impuestos = impuestos
-            self.nuevo_valor_bruto = bruto
         self._recalcular_cuotas()
 
     @rx.event
     def set_nuevo_valor_impuestos(self, value: str):
-        """Guarda los impuestos y sugiere neto/bruto con el % de impuestos."""
+        """Guarda los impuestos; los otros montos no se tocan (edición libre)."""
         self.nuevo_valor_impuestos = value
-        sugerencia = self._sugerir_montos(
-            "impuestos", value, self._pct_impuestos(self.nuevo_impuestos_pct)
-        )
-        if sugerencia is not None:
-            neto, _, bruto = sugerencia
-            self.nuevo_valor_neto = neto
-            self.nuevo_valor_bruto = bruto
         self._recalcular_cuotas()
 
     @rx.event
     def set_nuevo_valor_bruto(self, value: str):
-        """Guarda el bruto y sugiere neto/impuestos con el % de impuestos."""
+        """Guarda el bruto; los otros montos no se tocan (edición libre)."""
         self.nuevo_valor_bruto = value
-        sugerencia = self._sugerir_montos(
-            "bruto", value, self._pct_impuestos(self.nuevo_impuestos_pct)
-        )
-        if sugerencia is not None:
-            neto, impuestos, _ = sugerencia
-            self.nuevo_valor_neto = neto
-            self.nuevo_valor_impuestos = impuestos
         self._recalcular_cuotas()
 
     @rx.event
@@ -4539,6 +4502,42 @@ class EquiposState(rx.State):
             neto = round(impuestos / p, 2)
             bruto = round(neto + impuestos, 2)
         return f"{neto:.2f}", f"{impuestos:.2f}", f"{bruto:.2f}"
+
+    def _aplicar_porcentaje(self, *, alta: bool) -> None:
+        """Deriva los montos desde el ancla (neto → bruto → impuestos) con el %.
+
+        Es la acción explícita del botón "Calcular": los montos se editan
+        libres y recién acá se recalculan los otros dos usando "Impuestos %".
+        """
+        if alta:
+            pct = self._pct_impuestos(self.nuevo_impuestos_pct)
+            origen_texto = (
+                ("neto", self.nuevo_valor_neto),
+                ("bruto", self.nuevo_valor_bruto),
+                ("impuestos", self.nuevo_valor_impuestos),
+            )
+        else:
+            pct = self._pct_impuestos(self.edit_impuestos_pct)
+            origen_texto = (
+                ("neto", self.edit_valor_neto),
+                ("bruto", self.edit_valor_bruto),
+                ("impuestos", self.edit_valor_impuestos),
+            )
+        for origen, texto in origen_texto:
+            sugerencia = self._sugerir_montos(origen, texto, pct)
+            if sugerencia is None:
+                continue
+            neto, impuestos, bruto = sugerencia
+            if alta:
+                self.nuevo_valor_neto = neto
+                self.nuevo_valor_impuestos = impuestos
+                self.nuevo_valor_bruto = bruto
+                self._recalcular_cuotas()
+            else:
+                self.edit_valor_neto = neto
+                self.edit_valor_impuestos = impuestos
+                self.edit_valor_bruto = bruto
+            return
 
     @rx.event
     async def guardar_nuevo(self):
@@ -4749,66 +4748,36 @@ class EquiposState(rx.State):
 
     @rx.event
     def set_edit_impuestos_pct(self, value: str):
-        """Cambia el % de impuestos de la edición y recalcula los montos (S2).
+        """Guarda el % de impuestos de la edición (S2).
 
-        Ancla en el primer monto cargado (neto → bruto → impuestos) y deriva
-        los otros dos con el porcentaje nuevo. La edición no regenera cuotas
-        (S5).
+        No recalcula nada: los montos se derivan solo al apretar "Calcular".
         """
         self.edit_impuestos_pct = value
-        pct = self._pct_impuestos(value)
-        for origen, texto in (
-            ("neto", self.edit_valor_neto),
-            ("bruto", self.edit_valor_bruto),
-            ("impuestos", self.edit_valor_impuestos),
-        ):
-            sugerencia = self._sugerir_montos(origen, texto, pct)
-            if sugerencia is None:
-                continue
-            neto, impuestos, bruto = sugerencia
-            self.edit_valor_neto = neto
-            self.edit_valor_impuestos = impuestos
-            self.edit_valor_bruto = bruto
-            break
 
     @rx.event
     def set_edit_valor_neto(self, value: str):
-        """Guarda el neto y sugiere impuestos/bruto con el % de impuestos."""
+        """Guarda el neto; los otros montos no se tocan (edición libre)."""
         self.edit_valor_neto = value
-        sugerencia = self._sugerir_montos(
-            "neto", value, self._pct_impuestos(self.edit_impuestos_pct)
-        )
-        if sugerencia is None:
-            return
-        _, impuestos, bruto = sugerencia
-        self.edit_valor_impuestos = impuestos
-        self.edit_valor_bruto = bruto
 
     @rx.event
     def set_edit_valor_impuestos(self, value: str):
-        """Guarda los impuestos y sugiere neto/bruto con el % de impuestos."""
+        """Guarda los impuestos; los otros montos no se tocan (edición libre)."""
         self.edit_valor_impuestos = value
-        sugerencia = self._sugerir_montos(
-            "impuestos", value, self._pct_impuestos(self.edit_impuestos_pct)
-        )
-        if sugerencia is None:
-            return
-        neto, _, bruto = sugerencia
-        self.edit_valor_neto = neto
-        self.edit_valor_bruto = bruto
 
     @rx.event
     def set_edit_valor_bruto(self, value: str):
-        """Guarda el bruto y sugiere neto/impuestos con el % de impuestos."""
+        """Guarda el bruto; los otros montos no se tocan (edición libre)."""
         self.edit_valor_bruto = value
-        sugerencia = self._sugerir_montos(
-            "bruto", value, self._pct_impuestos(self.edit_impuestos_pct)
-        )
-        if sugerencia is None:
-            return
-        neto, impuestos, _ = sugerencia
-        self.edit_valor_neto = neto
-        self.edit_valor_impuestos = impuestos
+
+    @rx.event
+    def calcular_montos_nuevo(self):
+        """Botón "Calcular" del alta: deriva los montos desde el % (S2)."""
+        self._aplicar_porcentaje(alta=True)
+
+    @rx.event
+    def calcular_montos_edicion(self):
+        """Botón "Calcular" de la edición: deriva los montos desde el % (S2)."""
+        self._aplicar_porcentaje(alta=False)
 
     @rx.event
     async def guardar_edicion(self):

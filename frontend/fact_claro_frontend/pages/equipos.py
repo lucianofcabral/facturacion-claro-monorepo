@@ -175,6 +175,7 @@ def _campos_montos(prefixo: str) -> rx.Component:
         on_impuestos = estado.set_nuevo_valor_impuestos
         on_bruto = estado.set_nuevo_valor_bruto
         on_pct = estado.set_nuevo_impuestos_pct
+        on_calcular = estado.calcular_montos_nuevo
     else:
         neto = estado.edit_valor_neto
         impuestos = estado.edit_valor_impuestos
@@ -184,6 +185,7 @@ def _campos_montos(prefixo: str) -> rx.Component:
         on_impuestos = estado.set_edit_valor_impuestos
         on_bruto = estado.set_edit_valor_bruto
         on_pct = estado.set_edit_impuestos_pct
+        on_calcular = estado.calcular_montos_edicion
 
     return rx.hstack(
         rx.vstack(
@@ -199,6 +201,13 @@ def _campos_montos(prefixo: str) -> rx.Component:
                 on_change=on_pct,
                 placeholder="37.5",
                 size="2",
+                width="100%",
+            ),
+            rx.button(
+                "Calcular",
+                size="1",
+                variant="soft",
+                on_click=on_calcular,
                 width="100%",
             ),
             spacing="1",
@@ -475,7 +484,7 @@ def equipos_dialogo_nuevo() -> rx.Component:
                 spacing="4",
                 width="100%",
             ),
-            max_width="34em",
+            max_width="48em",
             max_height="85vh",
             overflow_y="auto",
         ),
