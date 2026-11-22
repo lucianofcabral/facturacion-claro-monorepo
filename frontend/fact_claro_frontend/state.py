@@ -4020,6 +4020,63 @@ class EquiposState(rx.State):
                 cargados.add(actual)
         return opciones
 
+    @rx.var
+    def nuevo_cuotas_preview(self) -> list[dict]:
+        """Previsualización de las cuotas uniformes que generará el alta.
+
+        Devuelve una fila por cuota (nro, periodo AAAAMM y montos uniformes)
+        desde la primera cuota, para ver qué se va a crear antes de guardar.
+        """
+        cant = self._cant_cuotas_valida()
+        aniomes = self.nuevo_aniomes
+        if cant is None or not (aniomes and aniomes.isdigit() and len(aniomes) == 6):
+            return []
+        anio, mes = divmod(int(aniomes), 100)
+        neto = self._parsear_float(self.nuevo_valor_neto)
+        impuestos = self._parsear_float(self.nuevo_valor_impuestos)
+        bruto = self._parsear_float(self.nuevo_valor_bruto)
+        filas: list[dict] = []
+        for i in range(cant):
+            total = anio * 12 + (mes - 1) + i
+            anio_f, mes_f = divmod(total, 12)
+            filas.append(
+                {
+                    "nro": str(i + 1),
+                    "periodo": f"{anio_f}-{mes_f + 1:02d}",
+                    "neto": f"{neto / cant:.2f}" if neto is not None else "",
+                    "impuestos": (
+                        f"{impuestos / cant:.2f}" if impuestos is not None else ""
+                    ),
+                    "bruto": f"{bruto / cant:.2f}" if bruto is not None else "",
+                }
+            )
+        return filas
+
+    @rx.var
+    def nuevo_division_warning(self) -> str:
+        """Avisa si alguno de los tres montos no divide exacto entre N.
+
+        Es el mismo criterio que valida el backend antes de guardar (S4): si
+        acá hay aviso, el guardado va a fallar con 422.
+        """
+        cant = self._cant_cuotas_valida()
+        if cant is None:
+            return ""
+        no_exactos: list[str] = []
+        for concepto, valor in (
+            ("neto", self._parsear_float(self.nuevo_valor_neto)),
+            ("impuestos", self._parsear_float(self.nuevo_valor_impuestos)),
+            ("bruto", self._parsear_float(self.nuevo_valor_bruto)),
+        ):
+            if valor is not None and self._centavos(valor) % cant != 0:
+                no_exactos.append(concepto)
+        if no_exactos:
+            return (
+                f"No divide exacto entre {cant} cuotas: {', '.join(no_exactos)}. "
+                "Ajustá los valores para poder guardar."
+            )
+        return ""
+
     @rx.event
     async def load(self):
         """Trae equipos, líneas (select alta) y cobranzas (select + filtro)."""
@@ -4296,6 +4353,17 @@ class EquiposState(rx.State):
             return float(texto)
         except ValueError:
             return None
+
+    def _cant_cuotas_valida(self) -> int | None:
+        """Cantidad de cuotas como entero > 0, o ``None`` si está vacía/inválida."""
+        texto = (self.nuevo_cant_cuotas or "").strip()
+        if texto.isdigit() and int(texto) > 0:
+            return int(texto)
+        return None
+
+    def _centavos(self, valor: float) -> int:
+        """Monto en centavos enteros (mismo criterio que el backend)."""
+        return round(valor * 100)
 
     def _sugerir_montos(self, origen: str, texto: str) -> tuple[str, str, str] | None:
         """Helper (no event): deriva los tres montos desde el campo tipeado.

@@ -305,6 +305,112 @@ def equipos_dialogo_nuevo() -> rx.Component:
                     align="start",
                 ),
                 rx.cond(
+                    EquiposState.nuevo_cuotas_preview.length() > 0,
+                    rx.box(
+                        rx.vstack(
+                            rx.text(
+                                "Cuotas que se van a generar",
+                                size="2",
+                                weight="medium",
+                            ),
+                            rx.hstack(
+                                rx.text(
+                                    "#", size="1", width="2em", color=rx.color("gray", 11)
+                                ),
+                                rx.text(
+                                    "Periodo",
+                                    size="1",
+                                    width="6em",
+                                    color=rx.color("gray", 11),
+                                ),
+                                rx.text(
+                                    "Neto",
+                                    size="1",
+                                    width="7em",
+                                    color=rx.color("gray", 11),
+                                    text_align="right",
+                                ),
+                                rx.text(
+                                    "Imp.",
+                                    size="1",
+                                    width="7em",
+                                    color=rx.color("gray", 11),
+                                    text_align="right",
+                                ),
+                                rx.text(
+                                    "Bruto",
+                                    size="1",
+                                    width="7em",
+                                    color=rx.color("gray", 11),
+                                    text_align="right",
+                                ),
+                                spacing="2",
+                                align="center",
+                                width="100%",
+                            ),
+                            rx.foreach(
+                                EquiposState.nuevo_cuotas_preview,
+                                lambda cuota: rx.hstack(
+                                    rx.text(
+                                        cuota["nro"],
+                                        size="1",
+                                        width="2em",
+                                        weight="medium",
+                                    ),
+                                    rx.text(cuota["periodo"], size="1", width="6em"),
+                                    rx.text(
+                                        rx.cond(
+                                            cuota["neto"] != "", cuota["neto"], "—"
+                                        ),
+                                        size="1",
+                                        width="7em",
+                                        text_align="right",
+                                    ),
+                                    rx.text(
+                                        rx.cond(
+                                            cuota["impuestos"] != "",
+                                            cuota["impuestos"],
+                                            "—",
+                                        ),
+                                        size="1",
+                                        width="7em",
+                                        text_align="right",
+                                    ),
+                                    rx.text(
+                                        rx.cond(
+                                            cuota["bruto"] != "", cuota["bruto"], "—"
+                                        ),
+                                        size="1",
+                                        width="7em",
+                                        text_align="right",
+                                    ),
+                                    spacing="2",
+                                    align="center",
+                                    width="100%",
+                                ),
+                            ),
+                            rx.cond(
+                                EquiposState.nuevo_division_warning != "",
+                                rx.text(
+                                    EquiposState.nuevo_division_warning,
+                                    size="1",
+                                    color=rx.color("amber", 11),
+                                    width="100%",
+                                ),
+                                rx.fragment(),
+                            ),
+                            spacing="1",
+                            align="start",
+                            width="100%",
+                        ),
+                        bg=rx.color("gray", 2),
+                        padding="8px",
+                        border_radius="6px",
+                        width="100%",
+                    ),
+                    rx.fragment(),
+                ),
+                rx.cond(
                     EquiposState.nuevo_error != "",
                     rx.text(
                         EquiposState.nuevo_error,
