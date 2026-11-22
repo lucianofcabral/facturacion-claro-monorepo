@@ -10,7 +10,9 @@ from fact_claro_api.application.use_cases.equipos import (
     CrearCuotasUseCase,
     EditarCuotaEquipoUseCase,
     EliminarCuotaEquipoUseCase,
+    ListarCuotasEquipoUseCase,
     NuevoEquipoUseCase,
+    RecalcularCuotasEquipoUseCase,
 )
 from fact_claro_api.domain.domain_enums import CondicionEnum
 from fact_claro_api.domain.dto.create import (
@@ -31,6 +33,8 @@ from fact_claro_api.domain.exceptions import (
     CuotaEquipoCicloCerradoError,
     CuotaEquipoCondicionInvalidaError,
     CuotaEquipoNoEncontradaError,
+    CuotaEquipoRestanteNegativoError,
+    CuotaEquipoSinCuotasNoPagadasError,
     CuotaEquipoYaExistenError,
     EquipoCondicionInvalidaError,
     EquipoIncompletoParaCuotasError,
@@ -546,6 +550,163 @@ class TestEditarCuotaEquipo:
                     monto_cuota_bruto=181.5,
                 )
             )
+
+
+class TestListarCuotasEquipo:
+    """Lectura de cuotas: `pagada` por cierre vigente y orden (ciclo, nro)."""
+
+    def test_lista_ordenada_con_pagada_y_cant_cuotas_del_equipo(self, uow):
+        _seed_equipo(uow)
+        # `cant_cuotas` sale del equipo, no de la cantidad de cuotas cargadas.
+        uow.equipos.set_directo(
+            uow.equipos.get_x_id(EQUIPO_ID).model_copy(update={"cant_cuotas": 2})
+        )
+        ciclos = _seed_ciclos(uow, [202603, 202601, 202602])
+        _seed_cuota(uow, ciclos[202603].id, 3)
+        _seed_cuota(uow, ciclos[202601].id, 1)
+        _seed_cuota(uow, ciclos[202602].id, 2)
+        uow.cierres.seed(ciclos[202602], vigente=True)
+
+        detalle = ListarCuotasEquipoUseCase(uow).execute(EQUIPO_ID)
+
+        assert [c.ciclo for c in detalle] == [202601, 202602, 202603]
+        assert [c.nro_cuota for c in detalle] == [1, 2, 3]
+        assert [c.pagada for c in detalle] == [False, True, False]
+        assert [c.cant_cuotas for c in detalle] == [2, 2, 2]
+        assert [c.neto for c in detalle] == [100.0, 100.0, 100.0]
+
+
+class TestRecalcularCuotasEquipo:
+    """S8: reparte el total del equipo entre las cuotas NO pagadas."""
+
+    def _equipo_con_totales(
+        self,
+        uow: FakeUnitOfWork,
+        *,
+        neto: float,
+        impuestos: float,
+        bruto: float,
+    ) -> EquipoEntity:
+        equipo = EquipoEntity(
+            id=EQUIPO_ID,
+            linea=LineaEntity(id=1, nro_linea="1122334455"),
+            descripcion="iPhone 15",
+            cobranza=CobranzaEntity(id=1, cod_cobranza="COB01"),
+            condicion=CondicionEnum.NO_EXISTE,
+            aniomes_primera_cuota=202601,
+            cant_cuotas=3,
+            aniomes_ultima_cuota=202603,
+            valor_equipo_neto=neto,
+            valor_equipo_impuestos=impuestos,
+            valor_equipo_bruto=bruto,
+        )
+        uow.equipos.set_directo(equipo)
+        return equipo
+
+    def _seed_tres_cuotas(self, uow: FakeUnitOfWork) -> dict[int, CicloEntity]:
+        ciclos = _seed_ciclos(uow, [202601, 202602, 202603])
+        for nro, am in ((1, 202601), (2, 202602), (3, 202603)):
+            _seed_cuota(uow, ciclos[am].id, nro)
+        return ciclos
+
+    def test_recalcula_las_no_pagadas_y_deja_intacta_la_pagada(self, uow):
+        self._equipo_con_totales(uow, neto=300.01, impuestos=63.00, bruto=363.01)
+        ciclos = self._seed_tres_cuotas(uow)
+        uow.cierres.seed(ciclos[202601], vigente=True)
+
+        detalle = RecalcularCuotasEquipoUseCase(uow).execute(EQUIPO_ID)
+
+        # Misma forma y orden que ListarCuotasEquipoUseCase.
+        assert [c.ciclo for c in detalle] == [202601, 202602, 202603]
+        assert [c.nro_cuota for c in detalle] == [1, 2, 3]
+        assert [c.pagada for c in detalle] == [True, False, False]
+        assert [c.cant_cuotas for c in detalle] == [3, 3, 3]
+        por_nro = {c.nro_cuota: c for c in detalle}
+        # La pagada no se toca (ni montos ni nro_cuota).
+        assert (por_nro[1].neto, por_nro[1].impuestos, por_nro[1].bruto) == (
+            100.0,
+            21.0,
+            121.0,
+        )
+        # restante = total - pagadas, repartido entre las 2 no pagadas.
+        assert (por_nro[2].neto, por_nro[2].impuestos, por_nro[2].bruto) == (
+            100.01,
+            21.0,
+            121.01,
+        )
+        assert (por_nro[3].neto, por_nro[3].impuestos, por_nro[3].bruto) == (
+            100.0,
+            21.0,
+            121.0,
+        )
+        no_pagadas = _cuotas_ordenadas(uow, EQUIPO_ID)[1:]
+        assert sum(_monto(c.monto_cuota_neto) for c in no_pagadas) == Decimal("200.01")
+        assert sum(
+            _monto(c.monto_cuota_impuestos) for c in no_pagadas
+        ) == Decimal("42.00")
+        assert sum(_monto(c.monto_cuota_bruto) for c in no_pagadas) == Decimal("242.01")
+        # Una sola transacción y los agregados del equipo no cambian.
+        assert uow.commit_count == 1
+        equipo = uow.equipos.get_x_id(EQUIPO_ID)
+        assert equipo.cant_cuotas == 3
+        assert equipo.aniomes_ultima_cuota == 202603
+
+    def test_primera_no_pagada_absorbe_el_resto(self, uow):
+        self._equipo_con_totales(uow, neto=250.01, impuestos=52.50, bruto=302.51)
+        ciclos = self._seed_tres_cuotas(uow)
+        # La pagada es la del medio: la primera NO pagada sigue siendo 202601.
+        uow.cierres.seed(ciclos[202602], vigente=True)
+
+        detalle = RecalcularCuotasEquipoUseCase(uow).execute(EQUIPO_ID)
+
+        por_nro = {c.nro_cuota: c for c in detalle}
+        assert (por_nro[1].neto, por_nro[1].impuestos, por_nro[1].bruto) == (
+            75.01,
+            15.75,
+            90.76,
+        )
+        assert (por_nro[3].neto, por_nro[3].impuestos, por_nro[3].bruto) == (
+            75.0,
+            15.75,
+            90.75,
+        )
+        assert (por_nro[2].neto, por_nro[2].impuestos, por_nro[2].bruto) == (
+            100.0,
+            21.0,
+            121.0,
+        )
+        assert uow.cuota_equipos.get_x_id(EQUIPO_ID, ciclos[202602].id).nro_cuota == 2
+
+    def test_restante_negativo_error_sin_tocar_nada(self, uow):
+        self._equipo_con_totales(uow, neto=50.00, impuestos=10.50, bruto=60.50)
+        ciclos = _seed_ciclos(uow, [202601, 202602])
+        _seed_cuota(uow, ciclos[202601].id, 1)
+        _seed_cuota(uow, ciclos[202602].id, 2)
+        uow.cierres.seed(ciclos[202601], vigente=True)
+
+        with pytest.raises(CuotaEquipoRestanteNegativoError):
+            RecalcularCuotasEquipoUseCase(uow).execute(EQUIPO_ID)
+
+        assert [
+            (_monto(c.monto_cuota_neto), _monto(c.monto_cuota_bruto))
+            for c in _cuotas_ordenadas(uow, EQUIPO_ID)
+        ] == [(Decimal("100.00"), Decimal("121.00"))] * 2
+        assert uow.committed is False
+
+    def test_sin_cuotas_no_pagadas_error(self, uow):
+        self._equipo_con_totales(uow, neto=100.00, impuestos=21.00, bruto=121.00)
+        ciclos = _seed_ciclos(uow, [202601])
+        _seed_cuota(uow, ciclos[202601].id, 1)
+        uow.cierres.seed(ciclos[202601], vigente=True)
+
+        with pytest.raises(CuotaEquipoSinCuotasNoPagadasError):
+            RecalcularCuotasEquipoUseCase(uow).execute(EQUIPO_ID)
+
+        assert uow.committed is False
+
+    def test_equipo_inexistente_error(self, uow):
+        with pytest.raises(EquipoNoEncontradoError):
+            RecalcularCuotasEquipoUseCase(uow).execute(999)
 
 
 class TestAgregarCuotaEquipo:

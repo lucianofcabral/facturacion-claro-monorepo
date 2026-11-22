@@ -14,6 +14,8 @@ from fact_claro_api.domain.exceptions import (
     CuotaEquipoCicloCerradoError,
     CuotaEquipoCondicionInvalidaError,
     CuotaEquipoNoEncontradaError,
+    CuotaEquipoRestanteNegativoError,
+    CuotaEquipoSinCuotasNoPagadasError,
     CuotaEquipoYaExistenError,
     EquipoCondicionInvalidaError,
     EquipoIncompletoParaCuotasError,
@@ -22,6 +24,13 @@ from fact_claro_api.domain.exceptions import (
 from fact_claro_api.domain.ports.uow import UnitOfWorkPort
 
 _CENTAVOS = Decimal("0.01")
+
+# (campo del equipo, campo de la cuota) por concepto, en el mismo orden.
+_CAMPOS_MONTO = (
+    ("valor_equipo_neto", "monto_cuota_neto"),
+    ("valor_equipo_impuestos", "monto_cuota_impuestos"),
+    ("valor_equipo_bruto", "monto_cuota_bruto"),
+)
 
 
 def _centavos(valor: float | Decimal | None) -> int:
@@ -38,20 +47,24 @@ def _desde_centavos(centavos: int) -> Decimal:
     return (Decimal(centavos) / 100).quantize(_CENTAVOS)
 
 
-def _montos_uniformes(
-    valor: float | Decimal | None, cant_cuotas: int
-) -> list[Decimal]:
-    """Reparte `valor` en `cant_cuotas` montos, a 2 decimales (S4).
+def _repartir_centavos(centavos: int, cant_cuotas: int) -> list[Decimal]:
+    """Reparte `centavos` entre `cant_cuotas` montos, a 2 decimales (S4).
 
     El resto se ajusta a la primera cuota (`cuota_1 = total - (N-1)*base`), así
     la suma de las cuotas cuadra exacto con el total.
     """
-    centavos_total = _centavos(valor)
-    base, resto = divmod(centavos_total, cant_cuotas)
+    base, resto = divmod(centavos, cant_cuotas)
     return [
         _desde_centavos(base + resto if nro_cuota == 1 else base)
         for nro_cuota in range(1, cant_cuotas + 1)
     ]
+
+
+def _montos_uniformes(
+    valor: float | Decimal | None, cant_cuotas: int
+) -> list[Decimal]:
+    """Reparte `valor` en `cant_cuotas` montos, a 2 decimales (S4)."""
+    return _repartir_centavos(_centavos(valor), cant_cuotas)
 
 
 def _montos_uniformes_equipo(
@@ -224,27 +237,84 @@ class ListarCuotasEquipoUseCase:
 
     def execute(self, equipo_id: int) -> list[EquipoCuotaDetalle]:
         with self.uow as uow:
-            if uow.equipos.get_x_id(equipo_id) is None:
+            equipo = uow.equipos.get_x_id(equipo_id)
+            if equipo is None:
                 raise EquipoNoEncontradoError(equipo_id)
-            ciclos_cerrados = {
-                cierre.ciclo.id for cierre in uow.cierres.get_cierres(vigente=True)
-            }
+            return _detalles_cuotas(
+                equipo=equipo,
+                cuotas=uow.cuota_equipos.get_cuotas(equipo_id=equipo_id),
+                ciclos_cerrados=_ciclos_cerrados(uow),
+            )
+
+
+class RecalcularCuotasEquipoUseCase:
+    """S8: reparte el total del equipo entre las cuotas NO pagadas.
+
+    Las pagadas (ciclo con cierre vigente) quedan intactas: el total a repartir
+    por concepto es `total del equipo - suma de las pagadas`, en centavos. La
+    primera no pagada -orden (ciclo, nro_cuota)- absorbe el resto, con la misma
+    regla que el alta (S4). No se toca `nro_cuota`, `cant_cuotas` ni
+    `aniomes_ultima_cuota`.
+    """
+
+    def __init__(self, uow: UnitOfWorkPort):
+        self.uow: UnitOfWorkPort = uow
+
+    def execute(self, equipo_id: int) -> list[EquipoCuotaDetalle]:
+        with self.uow as uow:
+            equipo = uow.equipos.get_x_id(equipo_id)
+            if equipo is None:
+                raise EquipoNoEncontradoError(equipo_id)
+
+            ciclos_cerrados = _ciclos_cerrados(uow)
             cuotas = uow.cuota_equipos.get_cuotas(equipo_id=equipo_id)
-            detalle = [
-                EquipoCuotaDetalle(
-                    ciclo_id=cuota.ciclo.id,
-                    nro_cuota=cuota.nro_cuota,
-                    cant_cuotas=cuota.equipo.cant_cuotas,
-                    ciclo=cuota.ciclo.anio_mes or 0,
-                    neto=float(cuota.monto_cuota_neto),
-                    impuestos=float(cuota.monto_cuota_impuestos),
-                    bruto=float(cuota.monto_cuota_bruto),
-                    pagada=cuota.ciclo.id in ciclos_cerrados,
+            pagadas = [c for c in cuotas if c.ciclo.id in ciclos_cerrados]
+            no_pagadas = [c for c in cuotas if c.ciclo.id not in ciclos_cerrados]
+            if not no_pagadas:
+                raise CuotaEquipoSinCuotasNoPagadasError(equipo_id)
+            no_pagadas.sort(key=lambda c: (_aniomes(c.ciclo), c.nro_cuota))
+
+            # Restante por concepto, en centavos: total - pagadas. Se valida
+            # todo antes de escribir: si algo no cierra no se toca ninguna cuota.
+            restantes = {
+                campo: _centavos(getattr(equipo, campo))
+                - sum(_centavos(getattr(cuota, campo_cuota)) for cuota in pagadas)
+                for campo, campo_cuota in _CAMPOS_MONTO
+            }
+            negativos = {
+                campo: valor for campo, valor in restantes.items() if valor < 0
+            }
+            if negativos:
+                raise CuotaEquipoRestanteNegativoError(
+                    equipo_id,
+                    ", ".join(
+                        f"{campo}={_desde_centavos(valor)}"
+                        for campo, valor in negativos.items()
+                    ),
                 )
-                for cuota in cuotas
-            ]
-            detalle.sort(key=lambda c: (c.ciclo, c.nro_cuota))
-            return detalle
+
+            montos = {
+                campo_cuota: _repartir_centavos(restantes[campo], len(no_pagadas))
+                for campo, campo_cuota in _CAMPOS_MONTO
+            }
+            for indice, cuota in enumerate(no_pagadas):
+                uow.cuota_equipos.update(
+                    CuotaEquipoEdit(
+                        equipo_id=equipo_id,
+                        ciclo_id=cuota.ciclo.id,
+                        nro_cuota=cuota.nro_cuota,
+                        monto_cuota_neto=montos["monto_cuota_neto"][indice],
+                        monto_cuota_impuestos=montos["monto_cuota_impuestos"][indice],
+                        monto_cuota_bruto=montos["monto_cuota_bruto"][indice],
+                    )
+                )
+
+            uow.commit()
+            return _detalles_cuotas(
+                equipo=equipo,
+                cuotas=uow.cuota_equipos.get_cuotas(equipo_id=equipo_id),
+                ciclos_cerrados=ciclos_cerrados,
+            )
 
 
 class CrearCuotasUseCase:
@@ -303,6 +373,35 @@ class CrearCuotasUseCase:
 def _aniomes(ciclo: CicloEntity) -> int:
     """Normaliza el ciclo a AAAAMM (evita depender de `anio_mes` opcional)."""
     return ciclo.anio * 100 + ciclo.mes
+
+
+def _ciclos_cerrados(uow: UnitOfWorkPort) -> set[int]:
+    """Ids de los ciclos con cierre vigente (criterio único de `pagada`)."""
+    return {cierre.ciclo.id for cierre in uow.cierres.get_cierres(vigente=True)}
+
+
+def _detalles_cuotas(
+    *,
+    equipo: EquipoEntity,
+    cuotas: list[CuotaEquipoEntity],
+    ciclos_cerrados: set[int],
+) -> list[EquipoCuotaDetalle]:
+    """Detalle del formulario de cuotas, en orden (ciclo, nro_cuota)."""
+    detalle = [
+        EquipoCuotaDetalle(
+            ciclo_id=cuota.ciclo.id,
+            nro_cuota=cuota.nro_cuota,
+            cant_cuotas=equipo.cant_cuotas,
+            ciclo=cuota.ciclo.anio_mes or 0,
+            neto=float(cuota.monto_cuota_neto),
+            impuestos=float(cuota.monto_cuota_impuestos),
+            bruto=float(cuota.monto_cuota_bruto),
+            pagada=cuota.ciclo.id in ciclos_cerrados,
+        )
+        for cuota in cuotas
+    ]
+    detalle.sort(key=lambda c: (c.ciclo, c.nro_cuota))
+    return detalle
 
 
 def _sincronizar_agregados(uow: UnitOfWorkPort, equipo_id: int) -> None:

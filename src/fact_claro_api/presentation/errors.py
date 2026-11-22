@@ -17,6 +17,8 @@ _STATUS_POR_EXCEPCION: dict[type[ex.DomainError], int] = {
     ex.EntidadNoEliminableError: 409,
     ex.EntidadNoEditableError: 422,
     ex.FilaCsvInvalidaError: 422,
+    ex.CuotaEquipoRestanteNegativoError: 422,
+    ex.CuotaEquipoSinCuotasNoPagadasError: 422,
     ex.CicloYaImportadoError: 409,
     ex.CicloTieneDatosError: 409,
     ex.CicloSiguienteNoDisponibleError: 422,

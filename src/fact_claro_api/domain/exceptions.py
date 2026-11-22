@@ -193,6 +193,32 @@ class CuotaEquipoNoEncontradaError(EntidadNoEncontradaError):
         )
 
 
+class CuotaEquipoRestanteNegativoError(DomainError):
+    """El total del equipo no alcanza a cubrir lo ya pagado.
+
+    Recalcular reparte `total del equipo - suma de las pagadas`: si el total
+    del equipo es menor, no hay nada que repartir sin bajar cuotas pagadas.
+    """
+
+    def __init__(self, equipo_id: int, conceptos: str = ""):
+        self.equipo_id = equipo_id
+        msg = (
+            f"El equipo id={equipo_id} no puede recalcular cuotas: "
+            "el total a repartir es negativo"
+        )
+        super().__init__(f"{msg} ({conceptos})" if conceptos else msg)
+
+
+class CuotaEquipoSinCuotasNoPagadasError(DomainError):
+    """No hay cuotas sin cierre vigente: no hay nada que recalcular."""
+
+    def __init__(self, equipo_id: int):
+        self.equipo_id = equipo_id
+        super().__init__(
+            f"El equipo id={equipo_id} no tiene cuotas no pagadas para recalcular"
+        )
+
+
 # ---------------------------------------------------------------------------
 # Cobranza
 # ---------------------------------------------------------------------------

@@ -402,6 +402,97 @@ def test_put_equipo_cuota_edita_200() -> None:
     assert body["nro_cuota"] == 1  # nro pinea del persistido
 
 
+def _seed_equipo_recalculo(
+    uow: FakeUnitOfWork,
+    *,
+    neto: float = 300.01,
+    impuestos: float = 63.0,
+    bruto: float = 363.01,
+    aniomes: tuple[int, ...] = (202601, 202602, 202603),
+    cerrados: tuple[int, ...] = (202601,),
+) -> int:
+    """Equipo con totales, una cuota por ciclo y los cierres vigentes dados."""
+    equipo = EquipoEntity(
+        id=1,
+        linea=LineaEntity(id=1, nro_linea="1122334455"),
+        descripcion="iPhone 15",
+        cobranza=CobranzaEntity(id=1, cod_cobranza="COB01"),
+        condicion=CondicionEnum.NO_EXISTE,
+        aniomes_primera_cuota=202601,
+        cant_cuotas=len(aniomes),
+        valor_equipo_neto=neto,
+        valor_equipo_impuestos=impuestos,
+        valor_equipo_bruto=bruto,
+    )
+    uow.equipos.set_directo(equipo)
+    ciclos = {am: uow.ciclos.seed(am // 100, am % 100) for am in aniomes}
+    for nro_cuota, am in enumerate(aniomes, start=1):
+        uow.cuota_equipos.add(
+            CuotaEquipoCreate(
+                equipo_id=equipo.id,
+                ciclo_id=ciclos[am].id,
+                cobranza_id=1,
+                condicion=CondicionEnum.NO_EXISTE,
+                nro_cuota=nro_cuota,
+                monto_cuota_neto=Decimal("100.00"),
+                monto_cuota_impuestos=Decimal("21.00"),
+                monto_cuota_bruto=Decimal("121.00"),
+            )
+        )
+    for am in cerrados:
+        uow.cierres.seed(ciclos[am], vigente=True)
+    return equipo.id
+
+
+def test_post_recalcular_cuotas_200_con_lista() -> None:
+    uow = FakeUnitOfWork()
+    equipo_id = _seed_equipo_recalculo(uow)
+
+    resp = _client_con_uow(uow).post(f"/equipos/{equipo_id}/cuotas/recalcular")
+
+    assert resp.status_code == 200
+    body = resp.json()
+    assert [c["ciclo"] for c in body] == [202601, 202602, 202603]
+    assert [c["nro_cuota"] for c in body] == [1, 2, 3]
+    assert [c["pagada"] for c in body] == [True, False, False]
+    assert [c["cant_cuotas"] for c in body] == [3, 3, 3]
+    assert [c["neto"] for c in body] == [100.0, 100.01, 100.0]
+    assert [c["bruto"] for c in body] == [121.0, 121.01, 121.0]
+
+
+def test_post_recalcular_cuotas_restante_negativo_422() -> None:
+    uow = FakeUnitOfWork()
+    equipo_id = _seed_equipo_recalculo(uow, neto=50.0, impuestos=10.5, bruto=60.5)
+    client = _client_con_uow(uow)
+
+    resp = client.post(f"/equipos/{equipo_id}/cuotas/recalcular")
+
+    assert resp.status_code == 422
+    assert "negativo" in resp.json()["detail"]
+    # Ninguna cuota cambió.
+    cuotas = client.get(f"/equipos/{equipo_id}/cuotas").json()
+    assert [c["neto"] for c in cuotas] == [100.0, 100.0, 100.0]
+    assert [c["bruto"] for c in cuotas] == [121.0, 121.0, 121.0]
+
+
+def test_post_recalcular_cuotas_sin_no_pagadas_422() -> None:
+    uow = FakeUnitOfWork()
+    equipo_id = _seed_equipo_recalculo(uow, cerrados=(202601, 202602, 202603))
+
+    resp = _client_con_uow(uow).post(f"/equipos/{equipo_id}/cuotas/recalcular")
+
+    assert resp.status_code == 422
+    assert "no pagadas" in resp.json()["detail"]
+
+
+def test_post_recalcular_cuotas_equipo_inexistente_404() -> None:
+    uow = FakeUnitOfWork()
+
+    resp = _client_con_uow(uow).post("/equipos/999/cuotas/recalcular")
+
+    assert resp.status_code == 404
+
+
 def test_delete_equipo_cuota_204() -> None:
     uow = FakeUnitOfWork()
     equipo = _seed_equipo_completo(uow)

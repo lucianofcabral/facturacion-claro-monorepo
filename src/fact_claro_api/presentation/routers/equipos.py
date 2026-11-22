@@ -16,6 +16,7 @@ from fact_claro_api.application.use_cases.equipos import (
     ListarCuotasEquipoUseCase,
     ListarEquiposUseCase,
     NuevoEquipoUseCase,
+    RecalcularCuotasEquipoUseCase,
 )
 from fact_claro_api.domain.dto.consultas import EquipoCuotaDetalle
 from fact_claro_api.domain.dto.create import EquipoCreate
@@ -95,6 +96,16 @@ def crear_cuota_equipo(
         monto_cuota_impuestos=cuota.monto_cuota_impuestos,
         monto_cuota_bruto=cuota.monto_cuota_bruto,
     )
+
+
+@router.post("/{id}/cuotas/recalcular", response_model=list[EquipoCuotaDetalle])
+def recalcular_cuotas_equipo(
+    id: int,
+    uow: UnitOfWorkPort = Depends(get_uow),
+    _: UsuarioEntity = Depends(get_current_user),
+) -> list[EquipoCuotaDetalle]:
+    """Reparte el total del equipo entre las cuotas no pagadas (S8)."""
+    return RecalcularCuotasEquipoUseCase(uow).execute(id)
 
 
 @router.put("/{id}/cuotas/{ciclo_id}", response_model=CuotaEquipoEntity)
