@@ -5,6 +5,7 @@ description = "Frontend Reflex para fact-claro-api"
 requires-python = ">=3.14"
 dependencies = [
     "reflex>=0.11.0",
+    "openpyxl>=3.1.5",
 ]
 
 [tool.uv]

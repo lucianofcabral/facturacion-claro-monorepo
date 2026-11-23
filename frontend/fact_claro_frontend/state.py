@@ -4,6 +4,7 @@ El JWT se persiste en el LocalStorage del navegador (``rx.LocalStorage``) y se
 adjunta como ``Authorization: Bearer <token>`` en las llamadas a la API.
 """
 
+import io
 from datetime import date
 from decimal import Decimal, InvalidOperation
 from typing import TypedDict
@@ -141,6 +142,7 @@ LINEA_DETALLE_EQUIPOS = "equipos"
 LINEA_DETALLE_CONSUMOS = "consumos"
 CONSUMOS_SUBVISTA_POR_LINEA = "por_linea"
 CONSUMOS_SUBVISTA_POR_CONCEPTO = "por_concepto"
+CONSUMOS_SUBVISTA_POR_COBRANZA = "por_cobranza"
 
 CONDICION_OPCIONES = [
     "No Existe",
@@ -154,6 +156,59 @@ CONDICION_OPCIONES = [
 
 # MIME del Excel que devuelve ``GET /ciclos/{id}/exportar/{tipo}``.
 XLSX_MIME = "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
+
+
+def _filtrar_consumos(
+    filas: list[dict],
+    *,
+    texto: str,
+    condicion: str,
+    cobranzas: list[str],
+    plan: str,
+    concepto: str,
+    vista: str,
+) -> list[dict]:
+    """Filtra filas raw de consumos por búsqueda y selects de la vista.
+
+    ``texto`` matchea cualquier columna (case-insensitive); los selects
+    matchean por igualdad contra el campo crudo de la vista activa. El valor
+    centinela ``TIPO_VACIO`` significa "sin filtro" en los selects de valor
+    único; ``cobranzas`` es una lista multi-selección de códigos de cobranza.
+    """
+    resultado = filas
+    termino = (texto or "").strip().lower()
+    if termino:
+        resultado = [
+            f
+            for f in resultado
+            if any(
+                termino in str(valor).lower()
+                for valor in f.values()
+                if valor is not None
+            )
+        ]
+    seleccion = set(cobranzas) if cobranzas else None
+    if vista == CONSUMOS_SUBVISTA_POR_LINEA:
+        if condicion and condicion != TIPO_VACIO:
+            resultado = [f for f in resultado if f.get("condicion") == condicion]
+        if seleccion:
+            resultado = [
+                f for f in resultado if f.get("cod_cobranza") in seleccion
+            ]
+    elif vista == CONSUMOS_SUBVISTA_POR_CONCEPTO:
+        if plan and plan != TIPO_VACIO:
+            resultado = [f for f in resultado if f.get("plan") == plan]
+        if concepto and concepto != TIPO_VACIO:
+            resultado = [
+                f
+                for f in resultado
+                if (f.get("concepto") or f.get("id_concepto")) == concepto
+            ]
+    elif vista == CONSUMOS_SUBVISTA_POR_COBRANZA and seleccion:
+        resultado = [
+            f for f in resultado if f.get("cod_cobranza") in seleccion
+        ]
+    return resultado
 
 # Planillas exportables del cierre: ``tipo`` es el segmento de la URL y
 # ``label`` la etiqueta legible del botón.
@@ -2682,6 +2737,7 @@ class CicloDetalleState(rx.State):
     # client-side. Ambas listas se cargan juntas.
     consumos_resumen: list[dict] = []
     consumos_detalle: list[dict] = []
+    consumos_cobranza: list[dict] = []
     consumos_cargando: bool = False
     consumos_vista: str = CONSUMOS_SUBVISTA_POR_LINEA
     consumos_pagina: int = 1
@@ -2690,6 +2746,18 @@ class CicloDetalleState(rx.State):
     consumos_resumen_sort_dir: str = "asc"
     consumos_detalle_sort_col: str = ""
     consumos_detalle_sort_dir: str = "asc"
+    consumos_cobranza_sort_col: str = ""
+    consumos_cobranza_sort_dir: str = "asc"
+    # Filtros client-side de la pestaña Consumos: búsqueda de texto global +
+    # selects por vista (condición y cobranza en "Por línea", plan y concepto
+    # en "Por concepto", cobranza en "Por cobranza"). La cobranza es un combo
+    # multi-selección reutilizable (mismo patrón que Equipos y Líneas).
+    consumos_busqueda: str = ""
+    consumos_filtro_condicion: str = TIPO_VACIO
+    consumos_filtro_cobranzas: list[str] = []
+    consumos_cobranza_busqueda: str = ""
+    consumos_filtro_plan: str = TIPO_VACIO
+    consumos_filtro_concepto: str = TIPO_VACIO
 
     # Cuotas de equipos del ciclo (pestaña "Equipos y cuotas").
     cuotas: list[dict] = []
@@ -2886,16 +2954,87 @@ class CicloDetalleState(rx.State):
     # --- Consumos -----------------------------------------------------------
 
     @rx.var
+    def consumos_opciones_condicion(self) -> list[dict]:
+        """Condiciones presentes en el resumen por línea, para el select."""
+        valores = sorted(
+            {str(c.get("condicion")) for c in self.consumos_resumen if c.get("condicion")}
+        )
+        return [{"value": v, "label": v} for v in valores]
+
+    @rx.var
+    def consumos_opciones_cobranza(self) -> list[dict]:
+        """Cobranzas (código + nombre) de las vistas por línea y por cobranza."""
+        pares: dict[str, str | None] = {}
+        for c in self.consumos_resumen:
+            cod = c.get("cod_cobranza")
+            if cod:
+                pares.setdefault(str(cod), c.get("cobranza"))
+        for c in self.consumos_cobranza:
+            cod = c.get("cod_cobranza")
+            if cod:
+                pares.setdefault(str(cod), c.get("cobranza"))
+        return [
+            {"value": cod, "label": f"{cod} — {nombre or ''}".strip()}
+            for cod, nombre in sorted(pares.items())
+        ]
+
+    @rx.var
+    def consumos_cobranza_filtro_opciones(self) -> list[dict]:
+        """Opciones del combo multi-cobranza, acotadas por su búsqueda interna."""
+        termino = self.consumos_cobranza_busqueda.strip().lower()
+        if not termino:
+            return self.consumos_opciones_cobranza
+        return [
+            c
+            for c in self.consumos_opciones_cobranza
+            if termino in c["label"].lower()
+        ]
+
+    @rx.var
+    def consumos_cobranza_filtro_resumen(self) -> str:
+        """Texto del trigger del combo multi-cobranza (ej. "Cobranzas (3)")."""
+        if not self.consumos_filtro_cobranzas:
+            return "Cobranzas (todas)"
+        return f"Cobranzas ({len(self.consumos_filtro_cobranzas)})"
+
+    @rx.var
+    def consumos_opciones_plan(self) -> list[dict]:
+        """Planes presentes en el detalle por concepto, para el select."""
+        valores = sorted(
+            {str(c.get("plan")) for c in self.consumos_detalle if c.get("plan")}
+        )
+        return [{"value": v, "label": v} for v in valores]
+
+    @rx.var
+    def consumos_opciones_concepto(self) -> list[dict]:
+        """Conceptos presentes en el detalle, para el select."""
+        valores = sorted(
+            {str(c.get("concepto")) for c in self.consumos_detalle if c.get("concepto")}
+        )
+        return [{"value": v, "label": v} for v in valores]
+
+    @rx.var
     def consumos_resumen_filas(self) -> list[dict]:
-        """Consumos por línea ordenados, con los montos ya formateados."""
-        ordenadas = ordenar_filas(
+        """Consumos por línea filtrados y ordenados, montos ya formateados."""
+        filtradas = _filtrar_consumos(
             self.consumos_resumen,
+            texto=self.consumos_busqueda,
+            condicion=self.consumos_filtro_condicion,
+            cobranzas=self.consumos_filtro_cobranzas,
+            plan=TIPO_VACIO,
+            concepto=TIPO_VACIO,
+            vista=CONSUMOS_SUBVISTA_POR_LINEA,
+        )
+        ordenadas = ordenar_filas(
+            filtradas,
             self.consumos_resumen_sort_col,
             self.consumos_resumen_sort_dir,
         )
         return [
             {
                 "nro_linea": str(consumo.get("nro_linea") or "—"),
+                "cod_cobranza": str(consumo.get("cod_cobranza") or "—"),
+                "cobranza": str(consumo.get("cobranza") or "—"),
                 "condicion": str(consumo.get("condicion") or "—"),
                 "propietario": str(consumo.get("propietario") or "—"),
                 "usuario": str(consumo.get("usuario") or "—"),
@@ -2908,9 +3047,18 @@ class CicloDetalleState(rx.State):
 
     @rx.var
     def consumos_detalle_filas(self) -> list[dict]:
-        """Consumos por concepto ordenados, con los montos ya formateados."""
-        ordenadas = ordenar_filas(
+        """Consumos por concepto filtrados y ordenados, montos formateados."""
+        filtradas = _filtrar_consumos(
             self.consumos_detalle,
+            texto=self.consumos_busqueda,
+            condicion=TIPO_VACIO,
+            cobranzas=[],
+            plan=self.consumos_filtro_plan,
+            concepto=self.consumos_filtro_concepto,
+            vista=CONSUMOS_SUBVISTA_POR_CONCEPTO,
+        )
+        ordenadas = ordenar_filas(
+            filtradas,
             self.consumos_detalle_sort_col,
             self.consumos_detalle_sort_dir,
         )
@@ -2929,10 +3077,47 @@ class CicloDetalleState(rx.State):
         ]
 
     @rx.var
+    def consumos_cobranza_filas(self) -> list[dict]:
+        """Consumos por cobranza filtrados y ordenados, montos formateados."""
+        filtradas = _filtrar_consumos(
+            self.consumos_cobranza,
+            texto=self.consumos_busqueda,
+            condicion=TIPO_VACIO,
+            cobranzas=self.consumos_filtro_cobranzas,
+            plan=TIPO_VACIO,
+            concepto=TIPO_VACIO,
+            vista=CONSUMOS_SUBVISTA_POR_COBRANZA,
+        )
+        ordenadas = ordenar_filas(
+            filtradas,
+            self.consumos_cobranza_sort_col,
+            self.consumos_cobranza_sort_dir,
+        )
+        return [
+            {
+                "cod_cobranza": str(consumo.get("cod_cobranza") or "—"),
+                "cobranza": str(consumo.get("cobranza") or "—"),
+                "lineas": int(consumo.get("lineas") or 0),
+                "equipos": int(consumo.get("equipos") or 0),
+                "consumos_neto": _formatear_monto(consumo.get("consumos_neto")),
+                "consumos_impuestos": _formatear_monto(
+                    consumo.get("consumos_impuestos")
+                ),
+                "consumos_bruto": _formatear_monto(consumo.get("consumos_bruto")),
+                "cuotas_neto": _formatear_monto(consumo.get("cuotas_neto")),
+                "cuotas_impuestos": _formatear_monto(consumo.get("cuotas_impuestos")),
+                "cuotas_bruto": _formatear_monto(consumo.get("cuotas_bruto")),
+            }
+            for consumo in ordenadas
+        ]
+
+    @rx.var
     def consumos_filas_actuales(self) -> list[dict]:
         """Filas formateadas de la vista de consumos activa (sin paginar)."""
         if self.consumos_vista == CONSUMOS_SUBVISTA_POR_CONCEPTO:
             return self.consumos_detalle_filas
+        if self.consumos_vista == CONSUMOS_SUBVISTA_POR_COBRANZA:
+            return self.consumos_cobranza_filas
         return self.consumos_resumen_filas
 
     @rx.var
@@ -3036,12 +3221,21 @@ class CicloDetalleState(rx.State):
         self.exportando = ""
         self.consumos_resumen = []
         self.consumos_detalle = []
+        self.consumos_cobranza = []
         self.consumos_vista = CONSUMOS_SUBVISTA_POR_LINEA
         self.consumos_pagina = 1
         self.consumos_resumen_sort_col = ""
         self.consumos_resumen_sort_dir = "asc"
         self.consumos_detalle_sort_col = ""
         self.consumos_detalle_sort_dir = "asc"
+        self.consumos_cobranza_sort_col = ""
+        self.consumos_cobranza_sort_dir = "asc"
+        self.consumos_busqueda = ""
+        self.consumos_filtro_condicion = TIPO_VACIO
+        self.consumos_filtro_cobranzas = []
+        self.consumos_cobranza_busqueda = ""
+        self.consumos_filtro_plan = TIPO_VACIO
+        self.consumos_filtro_concepto = TIPO_VACIO
         self.cuotas = []
         self.cuotas_pagina = 1
         self.cuotas_sort_col = ""
@@ -3628,10 +3822,11 @@ class CicloDetalleState(rx.State):
     # --- Consumos -----------------------------------------------------------
 
     async def _cargar_consumos(self, token: str):
-        """Helper (no event): trae las dos tablas de consumos del ciclo."""
+        """Helper (no event): trae las tres tablas de consumos del ciclo."""
         if not self.id_ciclo:
             self.consumos_resumen = []
             self.consumos_detalle = []
+            self.consumos_cobranza = []
             return
         try:
             self.consumos_resumen = await api.list_ciclo_consumos_resumen(
@@ -3646,6 +3841,13 @@ class CicloDetalleState(rx.State):
             )
         except api.ApiError as exc:
             self.consumos_detalle = []
+            self.error = exc.detail
+        try:
+            self.consumos_cobranza = await api.list_ciclo_consumos_cobranza(
+                token, self.id_ciclo
+            )
+        except api.ApiError as exc:
+            self.consumos_cobranza = []
             self.error = exc.detail
 
     @rx.event
@@ -3691,16 +3893,185 @@ class CicloDetalleState(rx.State):
         self.consumos_pagina = 1
 
     @rx.event
+    def set_sort_consumos_cobranza(self, columna: str):
+        """Ordena la tabla por cobranza; repetir la misma columna alterna asc/desc."""
+        if self.consumos_cobranza_sort_col == columna:
+            self.consumos_cobranza_sort_dir = (
+                "desc" if self.consumos_cobranza_sort_dir == "asc" else "asc"
+            )
+        else:
+            self.consumos_cobranza_sort_col = columna
+            self.consumos_cobranza_sort_dir = "asc"
+        self.consumos_pagina = 1
+
+    @rx.event
     def set_vista_consumos(self, value: str | list[str]):
-        """Cambia la vista de consumos (por línea / por concepto).
+        """Cambia la vista de consumos (por línea / por concepto / por cobranza).
 
         El ``on_change`` de ``rx.segmented_control`` puede entregar un valor
-        suelto (``type="single"``) o una lista (``type="multiple"``).
+        suelto (``type="single"``) o una lista (``type="multiple"``). Al
+        cambiar de vista se limpian los selects (la búsqueda de texto se
+        conserva) y se vuelve a la primera página.
         """
         if isinstance(value, list):
             value = value[0] if value else CONSUMOS_SUBVISTA_POR_LINEA
         self.consumos_vista = value or CONSUMOS_SUBVISTA_POR_LINEA
+        self.consumos_filtro_condicion = TIPO_VACIO
+        self.consumos_filtro_cobranzas = []
+        self.consumos_cobranza_busqueda = ""
+        self.consumos_filtro_plan = TIPO_VACIO
+        self.consumos_filtro_concepto = TIPO_VACIO
         self.consumos_pagina = 1
+
+    @rx.event
+    def set_consumos_busqueda(self, value: str):
+        """Fija el texto de búsqueda global de la pestaña Consumos."""
+        self.consumos_busqueda = value or ""
+        self.consumos_pagina = 1
+
+    @rx.event
+    def set_consumos_filtro_condicion(self, value: str):
+        self.consumos_filtro_condicion = value or TIPO_VACIO
+        self.consumos_pagina = 1
+
+    @rx.event
+    def set_consumos_cobranza_busqueda(self, value: str):
+        """Búsqueda interna del combo multi-cobranza de Consumos."""
+        self.consumos_cobranza_busqueda = value
+
+    @rx.event
+    def toggle_consumos_cobranza(self, value: str, checked: bool):
+        """Agrega/quita una cobranza del filtro multi-selección de Consumos."""
+        if checked:
+            if value not in self.consumos_filtro_cobranzas:
+                self.consumos_filtro_cobranzas = [
+                    *self.consumos_filtro_cobranzas,
+                    value,
+                ]
+        else:
+            self.consumos_filtro_cobranzas = [
+                v for v in self.consumos_filtro_cobranzas if v != value
+            ]
+        self.consumos_pagina = 1
+
+    @rx.event
+    def limpiar_consumos_cobranzas(self):
+        """Vacía el filtro multi-cobranza y su búsqueda interna."""
+        self.consumos_filtro_cobranzas = []
+        self.consumos_cobranza_busqueda = ""
+        self.consumos_pagina = 1
+
+    @rx.event
+    def set_consumos_filtro_plan(self, value: str):
+        self.consumos_filtro_plan = value or TIPO_VACIO
+        self.consumos_pagina = 1
+
+    @rx.event
+    def set_consumos_filtro_concepto(self, value: str):
+        self.consumos_filtro_concepto = value or TIPO_VACIO
+        self.consumos_pagina = 1
+
+    @rx.event
+    async def descargar_consumos_excel(self):
+        """Baja la vista activa de consumos (con el filtro aplicado) a Excel.
+
+        El xlsx se arma en el cliente con ``openpyxl`` a partir de las filas
+        raw ya filtradas, así el archivo refleja exactamente lo que se ve.
+        """
+        from openpyxl import Workbook
+
+        vista = self.consumos_vista
+        if vista == CONSUMOS_SUBVISTA_POR_CONCEPTO:
+            filas = _filtrar_consumos(
+                self.consumos_detalle,
+                texto=self.consumos_busqueda,
+                condicion=TIPO_VACIO,
+                cobranzas=[],
+                plan=self.consumos_filtro_plan,
+                concepto=self.consumos_filtro_concepto,
+                vista=vista,
+            )
+            filas = ordenar_filas(
+                filas, self.consumos_detalle_sort_col, self.consumos_detalle_sort_dir
+            )
+            encabezados = ["Línea", "Plan", "Concepto", "Neto", "Impuestos", "Bruto"]
+            fila_export = lambda f: [  # noqa: E731
+                f.get("nro_linea"),
+                f.get("plan") or f.get("id_plan"),
+                f.get("concepto") or f.get("id_concepto"),
+                f.get("neto"),
+                f.get("impuestos"),
+                f.get("bruto"),
+            ]
+        elif vista == CONSUMOS_SUBVISTA_POR_COBRANZA:
+            filas = _filtrar_consumos(
+                self.consumos_cobranza,
+                texto=self.consumos_busqueda,
+                condicion=TIPO_VACIO,
+                cobranzas=self.consumos_filtro_cobranzas,
+                plan=TIPO_VACIO,
+                concepto=TIPO_VACIO,
+                vista=vista,
+            )
+            filas = ordenar_filas(
+                filas, self.consumos_cobranza_sort_col, self.consumos_cobranza_sort_dir
+            )
+            encabezados = [
+                "Código", "Cobranza", "Líneas", "Equipos",
+                "Consumos Neto", "Consumos Imp.", "Consumos Total",
+                "Cuotas Neto", "Cuotas Imp.", "Cuotas Total",
+            ]
+            fila_export = lambda f: [  # noqa: E731
+                f.get("cod_cobranza"),
+                f.get("cobranza"),
+                f.get("lineas"),
+                f.get("equipos"),
+                f.get("consumos_neto"),
+                f.get("consumos_impuestos"),
+                f.get("consumos_bruto"),
+                f.get("cuotas_neto"),
+                f.get("cuotas_impuestos"),
+                f.get("cuotas_bruto"),
+            ]
+        else:
+            filas = _filtrar_consumos(
+                self.consumos_resumen,
+                texto=self.consumos_busqueda,
+                condicion=self.consumos_filtro_condicion,
+                cobranzas=self.consumos_filtro_cobranzas,
+                plan=TIPO_VACIO,
+                concepto=TIPO_VACIO,
+                vista=CONSUMOS_SUBVISTA_POR_LINEA,
+            )
+            filas = ordenar_filas(
+                filas, self.consumos_resumen_sort_col, self.consumos_resumen_sort_dir
+            )
+            encabezados = [
+                "Línea", "Código", "Cobranza", "Condición",
+                "Propietario", "Usuario", "Neto", "Impuestos", "Bruto",
+            ]
+            fila_export = lambda f: [  # noqa: E731
+                f.get("nro_linea"),
+                f.get("cod_cobranza"),
+                f.get("cobranza"),
+                f.get("condicion"),
+                f.get("propietario"),
+                f.get("usuario"),
+                f.get("neto"),
+                f.get("impuestos"),
+                f.get("bruto"),
+            ]
+
+        libro = Workbook()
+        hoja = libro.active
+        hoja.title = "Consumos"
+        hoja.append(encabezados)
+        for f in filas:
+            hoja.append(fila_export(f))
+        buffer = io.BytesIO()
+        libro.save(buffer)
+        nombre = f"consumos_{vista}_{self.periodo or self.id_ciclo}.xlsx"
+        yield rx.download(data=buffer.getvalue(), filename=nombre, mime_type=XLSX_MIME)
 
     @rx.event
     def consumos_pagina_anterior(self):

@@ -8,25 +8,24 @@ ciclo, las cuotas de equipos, los archivos y la exportación por condición.
 
 import reflex as rx
 
+from ..components.filtros import multiselect_combo, opciones_select
 from ..components.layout import shell
 from ..components.tablas import cabecera_ordenable
 from ..state import (
+    CONSUMOS_SUBVISTA_POR_COBRANZA,
     CONSUMOS_SUBVISTA_POR_CONCEPTO,
     CONSUMOS_SUBVISTA_POR_LINEA,
     CicloDetalleState,
     CiclosState,
 )
 from .catalogos import paginacion_detalle
-from .resumen import resumen_checkboxes, resumen_tabla
 
 # Valores de las pestañas del hub del ciclo (rx.tabs.trigger/content).
-TAB_RESUMEN = "resumen"
 TAB_CIERRES = "cierres"
 TAB_CONSUMOS = "consumos"
 TAB_IMPORTES = "importes"
 TAB_CUOTAS = "cuotas"
 TAB_ARCHIVOS = "archivos"
-TAB_EXPORTACION = "exportacion"
 
 # Id del ``rx.upload`` de la pestaña "Archivos" (los handlers reciben los
 # archivos ya subidos por ``rx.upload_files(upload_id=...)``).
@@ -269,51 +268,6 @@ def ciclo_detalle_boton_asiento() -> rx.Component:
     )
 
 
-def ciclo_detalle_tab_resumen() -> rx.Component:
-    """Pestaña Resumen: cobranzas del snapshot y tabla por línea."""
-    return rx.cond(
-        CicloDetalleState.cargando,
-        rx.center(rx.spinner(size="3"), width="100%", padding="2em"),
-        rx.vstack(
-            rx.card(
-                rx.vstack(
-                    rx.text("Cobranzas", size="2", weight="medium"),
-                    resumen_checkboxes(CicloDetalleState),
-                    spacing="2",
-                    width="100%",
-                    align="start",
-                ),
-                width="100%",
-            ),
-            rx.cond(
-                CicloDetalleState.seleccionadas.length() > 0,
-                rx.cond(
-                    CicloDetalleState.resumen_celdas.length() > 0,
-                    resumen_tabla(CicloDetalleState),
-                    rx.card(
-                        rx.text(
-                            "Sin datos para las cobranzas seleccionadas.",
-                            size="2",
-                            color=rx.color("gray", 11),
-                        ),
-                        width="100%",
-                    ),
-                ),
-                rx.card(
-                    rx.text(
-                        "Seleccioná cobranzas para ver el resumen.",
-                        size="2",
-                        color=rx.color("gray", 11),
-                    ),
-                    width="100%",
-                ),
-            ),
-            spacing="4",
-            width="100%",
-        ),
-    )
-
-
 def ciclo_detalle_boton_cerrar() -> rx.Component:
     """Botón "Cerrar ciclo" con diálogo de confirmación.
 
@@ -491,6 +445,7 @@ def ciclo_detalle_tab_cierres() -> rx.Component:
                 ciclo_detalle_sin_datos("Este ciclo todavía no tiene cierres."),
             ),
         ),
+        ciclo_detalle_exportar_planillas(),
         ciclo_detalle_dialogo_cierre(),
         spacing="4",
         width="100%",
@@ -974,8 +929,8 @@ def ciclo_detalle_tab_archivos() -> rx.Component:
 # --- Pestaña "Exportación" ---------------------------------------------------
 
 
-def ciclo_detalle_tab_exportacion() -> rx.Component:
-    """Pestaña Exportación: un botón de Excel por planilla del cierre."""
+def ciclo_detalle_exportar_planillas() -> rx.Component:
+    """Sección de la pestaña Cierres: botón de Excel por planilla del cierre."""
     return rx.card(
         rx.vstack(
             rx.text("Exportar planillas", size="2", weight="medium"),
@@ -1029,6 +984,20 @@ def ciclo_detalle_tabla_consumos_resumen() -> rx.Component:
                         CicloDetalleState.set_sort_consumos_resumen,
                     ),
                     cabecera_ordenable(
+                        "Código",
+                        "cod_cobranza",
+                        CicloDetalleState.consumos_resumen_sort_col,
+                        CicloDetalleState.consumos_resumen_sort_dir,
+                        CicloDetalleState.set_sort_consumos_resumen,
+                    ),
+                    cabecera_ordenable(
+                        "Cobranza",
+                        "cobranza",
+                        CicloDetalleState.consumos_resumen_sort_col,
+                        CicloDetalleState.consumos_resumen_sort_dir,
+                        CicloDetalleState.set_sort_consumos_resumen,
+                    ),
+                    cabecera_ordenable(
                         "Condición",
                         "condicion",
                         CicloDetalleState.consumos_resumen_sort_col,
@@ -1077,6 +1046,8 @@ def ciclo_detalle_tabla_consumos_resumen() -> rx.Component:
                     CicloDetalleState.consumos_filas_pagina,
                     lambda consumo: rx.table.row(
                         rx.table.row_header_cell(consumo["nro_linea"]),
+                        rx.table.cell(consumo["cod_cobranza"]),
+                        rx.table.cell(consumo["cobranza"]),
                         rx.table.cell(consumo["condicion"]),
                         rx.table.cell(consumo["propietario"]),
                         rx.table.cell(consumo["usuario"]),
@@ -1163,8 +1134,111 @@ def ciclo_detalle_tabla_consumos_detalle() -> rx.Component:
     )
 
 
+def ciclo_detalle_tabla_consumos_cobranza() -> rx.Component:
+    """Consumos del ciclo consolidados por cobranza: líneas, equipos (cuotas)
+    y los importes de consumos y cuotas por separado."""
+    return rx.box(
+        rx.table.root(
+            rx.table.header(
+                rx.table.row(
+                    cabecera_ordenable(
+                        "Código",
+                        "cod_cobranza",
+                        CicloDetalleState.consumos_cobranza_sort_col,
+                        CicloDetalleState.consumos_cobranza_sort_dir,
+                        CicloDetalleState.set_sort_consumos_cobranza,
+                    ),
+                    cabecera_ordenable(
+                        "Cobranza",
+                        "cobranza",
+                        CicloDetalleState.consumos_cobranza_sort_col,
+                        CicloDetalleState.consumos_cobranza_sort_dir,
+                        CicloDetalleState.set_sort_consumos_cobranza,
+                    ),
+                    cabecera_ordenable(
+                        "Líneas",
+                        "lineas",
+                        CicloDetalleState.consumos_cobranza_sort_col,
+                        CicloDetalleState.consumos_cobranza_sort_dir,
+                        CicloDetalleState.set_sort_consumos_cobranza,
+                    ),
+                    cabecera_ordenable(
+                        "Equipos",
+                        "equipos",
+                        CicloDetalleState.consumos_cobranza_sort_col,
+                        CicloDetalleState.consumos_cobranza_sort_dir,
+                        CicloDetalleState.set_sort_consumos_cobranza,
+                    ),
+                    cabecera_ordenable(
+                        "Consumos Neto",
+                        "consumos_neto",
+                        CicloDetalleState.consumos_cobranza_sort_col,
+                        CicloDetalleState.consumos_cobranza_sort_dir,
+                        CicloDetalleState.set_sort_consumos_cobranza,
+                    ),
+                    cabecera_ordenable(
+                        "Consumos Imp.",
+                        "consumos_impuestos",
+                        CicloDetalleState.consumos_cobranza_sort_col,
+                        CicloDetalleState.consumos_cobranza_sort_dir,
+                        CicloDetalleState.set_sort_consumos_cobranza,
+                    ),
+                    cabecera_ordenable(
+                        "Consumos Total",
+                        "consumos_bruto",
+                        CicloDetalleState.consumos_cobranza_sort_col,
+                        CicloDetalleState.consumos_cobranza_sort_dir,
+                        CicloDetalleState.set_sort_consumos_cobranza,
+                    ),
+                    cabecera_ordenable(
+                        "Cuotas Neto",
+                        "cuotas_neto",
+                        CicloDetalleState.consumos_cobranza_sort_col,
+                        CicloDetalleState.consumos_cobranza_sort_dir,
+                        CicloDetalleState.set_sort_consumos_cobranza,
+                    ),
+                    cabecera_ordenable(
+                        "Cuotas Imp.",
+                        "cuotas_impuestos",
+                        CicloDetalleState.consumos_cobranza_sort_col,
+                        CicloDetalleState.consumos_cobranza_sort_dir,
+                        CicloDetalleState.set_sort_consumos_cobranza,
+                    ),
+                    cabecera_ordenable(
+                        "Cuotas Total",
+                        "cuotas_bruto",
+                        CicloDetalleState.consumos_cobranza_sort_col,
+                        CicloDetalleState.consumos_cobranza_sort_dir,
+                        CicloDetalleState.set_sort_consumos_cobranza,
+                    ),
+                ),
+            ),
+            rx.table.body(
+                rx.foreach(
+                    CicloDetalleState.consumos_filas_pagina,
+                    lambda consumo: rx.table.row(
+                        rx.table.row_header_cell(consumo["cod_cobranza"]),
+                        rx.table.cell(consumo["cobranza"]),
+                        rx.table.cell(consumo["lineas"]),
+                        rx.table.cell(consumo["equipos"]),
+                        rx.table.cell(consumo["consumos_neto"]),
+                        rx.table.cell(consumo["consumos_impuestos"]),
+                        rx.table.cell(consumo["consumos_bruto"]),
+                        rx.table.cell(consumo["cuotas_neto"]),
+                        rx.table.cell(consumo["cuotas_impuestos"]),
+                        rx.table.cell(consumo["cuotas_bruto"]),
+                    ),
+                ),
+            ),
+            width="100%",
+        ),
+        width="100%",
+        overflow_x="auto",
+    )
+
+
 def ciclo_detalle_vista_consumos() -> rx.Component:
-    """Combo Por línea / Por concepto de la pestaña Consumos."""
+    """Combo Por línea / Por concepto / Por cobranza de la pestaña Consumos."""
     return rx.segmented_control.root(
         rx.segmented_control.item(
             "Por línea", value=CONSUMOS_SUBVISTA_POR_LINEA
@@ -1172,18 +1246,99 @@ def ciclo_detalle_vista_consumos() -> rx.Component:
         rx.segmented_control.item(
             "Por concepto", value=CONSUMOS_SUBVISTA_POR_CONCEPTO
         ),
+        rx.segmented_control.item(
+            "Por cobranza", value=CONSUMOS_SUBVISTA_POR_COBRANZA
+        ),
         value=CicloDetalleState.consumos_vista,
         on_change=CicloDetalleState.set_vista_consumos,
         size="2",
     )
 
 
+def ciclo_detalle_filtro_cobranza_consumos() -> rx.Component:
+    """Combo multi-selección de cobranza reutilizable (patrón de Equipos/Líneas)."""
+    return multiselect_combo(
+        resumen=CicloDetalleState.consumos_cobranza_filtro_resumen,
+        opciones=CicloDetalleState.consumos_cobranza_filtro_opciones,
+        busqueda=CicloDetalleState.consumos_cobranza_busqueda,
+        seleccion=CicloDetalleState.consumos_filtro_cobranzas,
+        on_busqueda=CicloDetalleState.set_consumos_cobranza_busqueda,
+        on_toggle=CicloDetalleState.toggle_consumos_cobranza,
+        on_limpiar=CicloDetalleState.limpiar_consumos_cobranzas,
+        icon="wallet",
+        placeholder="Buscar cobranza…",
+        unidad="cobranzas",
+    )
+
+
+def ciclo_detalle_filtros_consumos() -> rx.Component:
+    """Búsqueda de texto + selects por vista de la pestaña Consumos."""
+    return rx.hstack(
+        rx.input(
+            placeholder="Buscar…",
+            value=CicloDetalleState.consumos_busqueda,
+            on_change=CicloDetalleState.set_consumos_busqueda,
+            size="2",
+            width="240px",
+        ),
+        rx.cond(
+            CicloDetalleState.consumos_vista == CONSUMOS_SUBVISTA_POR_LINEA,
+            rx.hstack(
+                rx.box(
+                    opciones_select(
+                        CicloDetalleState.consumos_opciones_condicion,
+                        CicloDetalleState.consumos_filtro_condicion,
+                        CicloDetalleState.set_consumos_filtro_condicion,
+                    ),
+                    width="180px",
+                ),
+                ciclo_detalle_filtro_cobranza_consumos(),
+                spacing="2",
+            ),
+            rx.cond(
+                CicloDetalleState.consumos_vista == CONSUMOS_SUBVISTA_POR_CONCEPTO,
+                rx.hstack(
+                    rx.box(
+                        opciones_select(
+                            CicloDetalleState.consumos_opciones_plan,
+                            CicloDetalleState.consumos_filtro_plan,
+                            CicloDetalleState.set_consumos_filtro_plan,
+                        ),
+                        width="200px",
+                    ),
+                    rx.box(
+                        opciones_select(
+                            CicloDetalleState.consumos_opciones_concepto,
+                            CicloDetalleState.consumos_filtro_concepto,
+                            CicloDetalleState.set_consumos_filtro_concepto,
+                        ),
+                        width="220px",
+                    ),
+                    spacing="2",
+                ),
+                ciclo_detalle_filtro_cobranza_consumos(),
+            ),
+        ),
+        spacing="2",
+        width="100%",
+        align="center",
+        wrap="wrap",
+    )
+
+
 def ciclo_detalle_tab_consumos() -> rx.Component:
-    """Pestaña Consumos: resumen por línea y detalle por concepto."""
+    """Pestaña Consumos: filtros, Excel y las tres vistas conmutables."""
     return rx.vstack(
         rx.hstack(
             ciclo_detalle_vista_consumos(),
             rx.spacer(),
+            rx.button(
+                rx.icon("file-spreadsheet", size=16),
+                "Excel",
+                on_click=CicloDetalleState.descargar_consumos_excel,
+                variant="soft",
+                size="2",
+            ),
             ciclo_detalle_boton_actualizar(
                 CicloDetalleState.cargar_consumos,
                 CicloDetalleState.consumos_cargando,
@@ -1193,6 +1348,7 @@ def ciclo_detalle_tab_consumos() -> rx.Component:
             align="center",
             wrap="wrap",
         ),
+        ciclo_detalle_filtros_consumos(),
         rx.cond(
             CicloDetalleState.consumos_cargando,
             rx.center(rx.spinner(size="3"), width="100%", padding="2em"),
@@ -1203,7 +1359,12 @@ def ciclo_detalle_tab_consumos() -> rx.Component:
                         CicloDetalleState.consumos_vista
                         == CONSUMOS_SUBVISTA_POR_CONCEPTO,
                         ciclo_detalle_tabla_consumos_detalle(),
-                        ciclo_detalle_tabla_consumos_resumen(),
+                        rx.cond(
+                            CicloDetalleState.consumos_vista
+                            == CONSUMOS_SUBVISTA_POR_COBRANZA,
+                            ciclo_detalle_tabla_consumos_cobranza(),
+                            ciclo_detalle_tabla_consumos_resumen(),
+                        ),
                     ),
                     paginacion_detalle(
                         CicloDetalleState.consumos_pagina,
@@ -1419,24 +1580,18 @@ def ciclo_detalle_tabs() -> rx.Component:
     """Pestañas del hub del ciclo (el encabezado queda fuera)."""
     return rx.tabs.root(
         rx.tabs.list(
-            rx.tabs.trigger("Resumen", value=TAB_RESUMEN),
             rx.tabs.trigger("Cierres", value=TAB_CIERRES),
             rx.tabs.trigger("Consumos", value=TAB_CONSUMOS),
             rx.tabs.trigger("Importes", value=TAB_IMPORTES),
             rx.tabs.trigger("Equipos y cuotas", value=TAB_CUOTAS),
-            rx.tabs.trigger("Archivos", value=TAB_ARCHIVOS),
-            rx.tabs.trigger("Exportación", value=TAB_EXPORTACION),
+            rx.tabs.trigger("Archivos del ciclo", value=TAB_ARCHIVOS),
         ),
-        rx.tabs.content(ciclo_detalle_tab_resumen(), value=TAB_RESUMEN),
         rx.tabs.content(ciclo_detalle_tab_cierres(), value=TAB_CIERRES),
         rx.tabs.content(ciclo_detalle_tab_consumos(), value=TAB_CONSUMOS),
         rx.tabs.content(ciclo_detalle_tab_importes(), value=TAB_IMPORTES),
         rx.tabs.content(ciclo_detalle_tab_cuotas(), value=TAB_CUOTAS),
         rx.tabs.content(ciclo_detalle_tab_archivos(), value=TAB_ARCHIVOS),
-        rx.tabs.content(
-            ciclo_detalle_tab_exportacion(), value=TAB_EXPORTACION
-        ),
-        default_value=TAB_RESUMEN,
+        default_value=TAB_CIERRES,
         width="100%",
     )
 

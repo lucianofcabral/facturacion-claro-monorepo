@@ -815,6 +815,23 @@ async def list_ciclo_consumos_detalle(
     return response.json()
 
 
+async def list_ciclo_consumos_cobranza(
+    token: str, ciclo_id: int
+) -> list[dict[str, Any]]:
+    """Consumos del ciclo consolidados por cobranza (tabla viva)."""
+    try:
+        async with _new_client() as client:
+            response = await client.get(
+                f"/ciclos/{ciclo_id}/consumos/cobranza",
+                headers=auth_headers(token),
+            )
+    except httpx.HTTPError as exc:
+        raise ApiError("No se pudo conectar con la API.") from exc
+    if response.status_code != httpx.codes.OK:
+        raise ApiError(_error_detail(response), response.status_code)
+    return response.json()
+
+
 async def list_usuarios(token: str) -> list[dict[str, Any]]:
     """Llama a ``GET /usuarios`` (solo admin) y devuelve la lista."""
     try:

@@ -297,11 +297,15 @@ name = "fact-claro-frontend"
 version = "0.1.0"
 source = { virtual = "frontend" }
 dependencies = [
+    { name = "openpyxl" },
     { name = "reflex" },
 ]
 
 [package.metadata]
-requires-dist = [{ name = "reflex", specifier = ">=0.11.0" }]
+requires-dist = [
+    { name = "openpyxl", specifier = ">=3.1.5" },
+    { name = "reflex", specifier = ">=0.11.0" },
+]
 
 [[package]]
 name = "fastapi"
