@@ -49,11 +49,13 @@ montos (bruto = neto × 1.375) y generación de cuotas uniformes en el alta.
 - **T5** — Verificación integral (pytest + ruff + reflex export + smoke CDP).
   Route: verificación.
 - **T6** (frontend) — autocompletar condición+cobranza desde la línea (S7) y
-  campo "Impuestos %" editable (S2). Route: frontend.
+  campo "Impuestos %" editable (S2). Route: frontend. Commits `2d5f614`,
+  `be549fc`, `c1fcfc2`.
 - **T7** (backend+frontend) — recalcular cuotas no pagadas en edición (S8).
-  Route: backend + frontend.
+  Route: backend + frontend. Commits `8f096bb` (api), `550df63` (frontend).
 - **T8** (backend+frontend) — stagear cuotas: Guardar/Cancelar consistentes
-  (S9). Route: backend + frontend.
+  (S9). Route: backend + frontend. Commits `d456a22` (api), `d501bfb`
+  (frontend).
 
 ## Contrato entre backend y frontend
 
@@ -96,3 +98,7 @@ centavos:
 - **L7** — "Ahora para edición, debemos poder recalcular las cuotas, pero sólo aquellas que no están pagadas. Planea"
 - **L8** — "dale" (confirma D1–D4 del plan).
 - **L9** — "Hay una cosa, si yo le doy cancelar añ formuñarpo, por qué se guardan los cambios de las cuotas?" → decisión: "Guardar/Cancelar consistentes" (stage).
+- **L10** — Verificación integral del ciclo S7→S9: pytest 472 passed (1
+  skipped), ruff backend (`src` + `tests`) All checks passed, ruff frontend 37
+  RUF012 preexistentes, reflex export EXIT 0. Commits: T6 `2d5f614` `be549fc`
+  `c1fcfc2`, T7 `8f096bb` `550df63`, T8 `d456a22` `d501bfb`.
