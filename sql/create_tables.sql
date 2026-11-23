@@ -275,3 +275,8 @@ CREATE INDEX idx_consumo_linea_concepto ON consumo_linea (concepto_id);
 CREATE INDEX idx_consumo_linea_plan ON consumo_linea (plan_id);
 CREATE INDEX idx_cargo_ciclo_factura ON cargo_ciclo (factura_id);
 CREATE INDEX idx_cargo_ciclo_concepto ON cargo_ciclo (concepto_id);
+
+-- Índices de performance adicionales (ver add_performance_indexes.sql).
+CREATE INDEX idx_consumo_linea_linea ON consumo_linea (linea_id);
+CREATE INDEX idx_cuota_equipo_ciclo ON cuota_equipo (ciclo_id);
+CREATE INDEX idx_documento_ciclo ON documento (ciclo_id);

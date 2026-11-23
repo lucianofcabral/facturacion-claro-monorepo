@@ -150,6 +150,7 @@ class DocumentoOrm(Base):
         CheckConstraint("tamanio >= 0", name="documento_size_nonneg"),
         PrimaryKeyConstraint("document_hash", name="documento_pkey"),
         Index("idx_documento_cierre", "cierre_id"),
+        Index("idx_documento_ciclo", "ciclo_id"),
     )
 
     document_hash: Mapped[str] = mapped_column(CHAR(64), primary_key=True)
@@ -224,6 +225,7 @@ class FacturaOrm(Base):
         ),
         PrimaryKeyConstraint("id", name="factura_pkey"),
         UniqueConstraint("nro_factura", "ciclo_id", name="uq_nro_factura_ciclo"),
+        Index("idx_factura_ciclo", "ciclo_id"),
     )
 
     id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
@@ -310,6 +312,8 @@ class CargoCicloOrm(Base):
             name="fk_factura",
         ),
         PrimaryKeyConstraint("id", name="cargo_ciclo_pkey"),
+        Index("idx_cargo_ciclo_factura", "factura_id"),
+        Index("idx_cargo_ciclo_concepto", "concepto_id"),
     )
 
     id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
@@ -374,6 +378,10 @@ class ConsumoLineaOrm(Base):
         ),
         PrimaryKeyConstraint("id", name="consumo_linea_pkey"),
         Index("idx_consumo_linea_equipo", "equipo_id"),
+        Index("idx_consumo_linea_factura", "factura_id"),
+        Index("idx_consumo_linea_concepto", "concepto_id"),
+        Index("idx_consumo_linea_plan", "plan_id"),
+        Index("idx_consumo_linea_linea", "linea_id"),
     )
 
     id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
@@ -489,6 +497,7 @@ class CuotaEquipoOrm(Base):
         PrimaryKeyConstraint(
             "equipo_id", "ciclo_id", "nro_cuota", name="uq_cuota_equipo"
         ),
+        Index("idx_cuota_equipo_ciclo", "ciclo_id"),
     )
 
     ciclo_id: Mapped[int] = mapped_column(Integer, primary_key=True)
