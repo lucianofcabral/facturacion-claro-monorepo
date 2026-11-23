@@ -1,8 +1,9 @@
 """Páginas de ciclos: listado de cards y detalle de un ciclo.
 
 El detalle es el "hub" del ciclo: encabezado con las acciones globales
-(factura y asiento) y pestañas para el resumen por línea, el cierre, los
-consumos, las cuotas de equipos, los archivos y la exportación por condición.
+(factura y asiento) y pestañas para el resumen por línea, los cierres (con su
+historial y la acción de cerrar/reabrir), los consumos, los importes del
+ciclo, las cuotas de equipos, los archivos y la exportación por condición.
 """
 
 import reflex as rx
@@ -20,8 +21,9 @@ from .resumen import resumen_checkboxes, resumen_tabla
 
 # Valores de las pestañas del hub del ciclo (rx.tabs.trigger/content).
 TAB_RESUMEN = "resumen"
-TAB_CIERRE = "cierre"
+TAB_CIERRES = "cierres"
 TAB_CONSUMOS = "consumos"
+TAB_IMPORTES = "importes"
 TAB_CUOTAS = "cuotas"
 TAB_ARCHIVOS = "archivos"
 TAB_EXPORTACION = "exportacion"
@@ -399,62 +401,352 @@ def ciclo_detalle_boton_reabrir() -> rx.Component:
     )
 
 
-def ciclo_detalle_tab_cierre() -> rx.Component:
-    """Pestaña Cierre: estado del cierre vigente y acción de cerrar."""
-    return rx.card(
-        rx.vstack(
-            rx.text("Cierre del ciclo", size="2", weight="medium"),
-            rx.hstack(
-                rx.text(
-                    "Fecha de cierre:",
-                    size="2",
-                    color=rx.color("gray", 11),
-                ),
-                rx.text(
-                    CicloDetalleState.cierre_fecha,
-                    size="2",
-                    weight="medium",
-                ),
-                spacing="2",
-                align="center",
-                wrap="wrap",
-                width="100%",
-            ),
-            rx.hstack(
-                rx.text("Estado:", size="2", color=rx.color("gray", 11)),
-                rx.badge(
-                    CicloDetalleState.cierre_estado_texto,
-                    color_scheme=rx.cond(
-                        CicloDetalleState.hay_cierre, "green", "gray"
+def ciclo_detalle_tab_cierres() -> rx.Component:
+    """Pestaña Cierres: historial en tarjetas + acción de cerrar/reabrir.
+
+    Arriba quedan las acciones del ciclo y el estado del cierre vigente; abajo
+    las tarjetas del historial, con el cierre oficial destacado y el resto en
+    segundo plano. Al abrir una tarjeta se ve el detalle del cierre (metadata,
+    planillas con totales y documentos descargables).
+    """
+    return rx.vstack(
+        rx.card(
+            rx.vstack(
+                rx.text("Cierre del ciclo", size="2", weight="medium"),
+                rx.hstack(
+                    rx.text(
+                        "Fecha de cierre:",
+                        size="2",
+                        color=rx.color("gray", 11),
                     ),
-                    variant="soft",
+                    rx.text(
+                        CicloDetalleState.cierre_fecha,
+                        size="2",
+                        weight="medium",
+                    ),
+                    spacing="2",
+                    align="center",
+                    wrap="wrap",
+                    width="100%",
                 ),
-                spacing="2",
-                align="center",
-                wrap="wrap",
-                width="100%",
-            ),
-            rx.hstack(
-                ciclo_detalle_boton_cerrar(),
-                ciclo_detalle_boton_reabrir(),
-                rx.button(
-                    rx.icon("refresh-cw", size=16),
-                    "Actualizar estado",
-                    on_click=CicloDetalleState.cargar_cierre,
-                    variant="soft",
-                    color_scheme="gray",
-                    size="3",
+                rx.hstack(
+                    rx.text("Estado:", size="2", color=rx.color("gray", 11)),
+                    rx.badge(
+                        CicloDetalleState.cierre_estado_texto,
+                        color_scheme=rx.cond(
+                            CicloDetalleState.hay_cierre, "green", "gray"
+                        ),
+                        variant="soft",
+                    ),
+                    spacing="2",
+                    align="center",
+                    wrap="wrap",
+                    width="100%",
+                ),
+                rx.hstack(
+                    ciclo_detalle_boton_cerrar(),
+                    ciclo_detalle_boton_reabrir(),
+                    ciclo_detalle_boton_actualizar(
+                        CicloDetalleState.cargar_cierre,
+                        CicloDetalleState.cierre_cargando,
+                    ),
+                    spacing="3",
+                    wrap="wrap",
+                    width="100%",
+                    justify="start",
                 ),
                 spacing="3",
-                wrap="wrap",
                 width="100%",
-                justify="start",
+                align="start",
+            ),
+            width="100%",
+        ),
+        rx.hstack(
+            rx.text("Historial de cierres", size="2", weight="medium"),
+            rx.spacer(),
+            ciclo_detalle_boton_actualizar(
+                CicloDetalleState.cargar_cierres,
+                CicloDetalleState.cierres_cargando,
+            ),
+            spacing="2",
+            width="100%",
+            align="center",
+            wrap="wrap",
+        ),
+        rx.cond(
+            CicloDetalleState.cierres_cargando,
+            rx.center(rx.spinner(size="3"), width="100%", padding="2em"),
+            rx.cond(
+                CicloDetalleState.hay_cierres,
+                rx.grid(
+                    rx.foreach(
+                        CicloDetalleState.cierres_tarjetas,
+                        ciclo_detalle_card_cierre,
+                    ),
+                    columns=rx.breakpoints(initial="1", md="2"),
+                    spacing="4",
+                    width="100%",
+                    align="start",
+                ),
+                ciclo_detalle_sin_datos("Este ciclo todavía no tiene cierres."),
+            ),
+        ),
+        ciclo_detalle_dialogo_cierre(),
+        spacing="4",
+        width="100%",
+    )
+
+
+def ciclo_detalle_card_cierre(cierre) -> rx.Component:
+    """Tarjeta de un cierre del historial.
+
+    El cierre oficial (``vigente``) se destaca con borde y badge verde; los
+    históricos quedan con badge gris. El botón abre el detalle del cierre.
+    """
+    return rx.card(
+        rx.vstack(
+            rx.hstack(
+                rx.vstack(
+                    rx.text("Cierre del ", cierre["fecha"], size="2", weight="medium"),
+                    rx.text(
+                        cierre["cant_planillas"].to_string(),
+                        " planillas · ",
+                        cierre["cant_documentos"].to_string(),
+                        " documentos",
+                        size="2",
+                        color=rx.color("gray", 11),
+                    ),
+                    spacing="1",
+                    align="start",
+                ),
+                rx.spacer(),
+                rx.badge(
+                    cierre["estado"],
+                    color_scheme=rx.cond(cierre["vigente"], "green", "gray"),
+                    variant=rx.cond(cierre["vigente"], "solid", "soft"),
+                ),
+                spacing="3",
+                align="center",
+                width="100%",
+                wrap="wrap",
+            ),
+            rx.button(
+                rx.icon("eye", size=16),
+                rx.cond(cierre["vigente"], "Ver datos oficiales", "Ver datos"),
+                on_click=CicloDetalleState.ver_cierre(cierre["id"]),
+                variant="soft",
+                color_scheme=rx.cond(cierre["vigente"], "green", "gray"),
+                size="2",
+                width="100%",
             ),
             spacing="3",
             width="100%",
             align="start",
         ),
+        variant=rx.cond(cierre["vigente"], "surface", "ghost"),
+        border=rx.cond(
+            cierre["vigente"],
+            f"2px solid {rx.color('green', 8)}",
+            f"1px solid {rx.color('gray', 5)}",
+        ),
         width="100%",
+    )
+
+
+def ciclo_detalle_dialogo_cierre() -> rx.Component:
+    """Diálogo con la vista de datos del cierre abierto.
+
+    Metadata (fecha y estado), planillas del snapshot con sus totales y los
+    documentos del cierre. Cada planilla tiene su botón de descarga Excel y
+    cada documento su botón de descarga (PDF de factura y asiento).
+    """
+    return rx.dialog.root(
+        rx.dialog.content(
+            rx.dialog.title(
+                "Cierre del ", CicloDetalleState.cierre_detalle_titulo
+            ),
+            rx.vstack(
+                rx.hstack(
+                    rx.text("Estado:", size="2", color=rx.color("gray", 11)),
+                    rx.badge(
+                        CicloDetalleState.cierre_detalle_estado_texto,
+                        color_scheme=rx.cond(
+                            CicloDetalleState.cierre_detalle_estado_texto
+                            == "Oficial",
+                            "green",
+                            "gray",
+                        ),
+                        variant="soft",
+                    ),
+                    spacing="2",
+                    align="center",
+                    wrap="wrap",
+                    width="100%",
+                ),
+                rx.separator(width="100%"),
+                rx.cond(
+                    CicloDetalleState.cierre_detalle_cargando,
+                    rx.center(rx.spinner(size="3"), width="100%", padding="2em"),
+                    rx.fragment(
+                        ciclo_detalle_dialogo_planillas(),
+                        ciclo_detalle_dialogo_documentos(),
+                    ),
+                ),
+                rx.hstack(
+                    rx.dialog.close(
+                        rx.button(
+                            "Cerrar",
+                            variant="soft",
+                            color_scheme="gray",
+                            on_click=CicloDetalleState.cerrar_detalle_cierre,
+                        ),
+                    ),
+                    spacing="3",
+                    justify="end",
+                    width="100%",
+                    margin_top="1em",
+                ),
+                spacing="3",
+                width="100%",
+                align="start",
+            ),
+            max_width="46em",
+        ),
+        open=CicloDetalleState.cierre_detalle_abierto > 0,
+        on_open_change=CicloDetalleState.set_cierre_detalle_abierto,
+    )
+
+
+def ciclo_detalle_dialogo_planillas() -> rx.Component:
+    """Planillas del cierre abierto: totales por columna y descarga Excel."""
+    return rx.vstack(
+        rx.text("Planillas del cierre", size="2", weight="medium"),
+        rx.cond(
+            CicloDetalleState.cierre_detalle_planillas.length() > 0,
+            rx.foreach(
+                CicloDetalleState.cierre_detalle_planillas,
+                lambda planilla: rx.card(
+                    rx.vstack(
+                        rx.hstack(
+                            rx.vstack(
+                                rx.text(
+                                    planilla["nombre"],
+                                    size="2",
+                                    weight="medium",
+                                ),
+                                rx.cond(
+                                    planilla["descripcion"] != "",
+                                    rx.text(
+                                        planilla["descripcion"],
+                                        size="1",
+                                        color=rx.color("gray", 11),
+                                    ),
+                                    rx.fragment(),
+                                ),
+                                spacing="1",
+                                align="start",
+                            ),
+                            rx.spacer(),
+                            rx.button(
+                                rx.cond(
+                                    CicloDetalleState.descargando_planilla
+                                    == planilla["planilla_id"].to_string(),
+                                    rx.spinner(size="1"),
+                                    rx.icon("download", size=16),
+                                ),
+                                "Excel",
+                                on_click=CicloDetalleState.descargar_planilla_cierre(
+                                    planilla["planilla_id"]
+                                ),
+                                disabled=CicloDetalleState.descargando_planilla
+                                != "",
+                                variant="soft",
+                                color_scheme="gray",
+                                size="1",
+                            ),
+                            spacing="2",
+                            align="center",
+                            width="100%",
+                            wrap="wrap",
+                        ),
+                        rx.foreach(
+                            planilla["totales"],
+                            lambda fila: rx.hstack(
+                                rx.text(
+                                    fila["label"],
+                                    size="1",
+                                    color=rx.color("gray", 11),
+                                ),
+                                rx.spacer(),
+                                rx.text(fila["valor"], size="1", weight="medium"),
+                                spacing="2",
+                                align="center",
+                                width="100%",
+                            ),
+                        ),
+                        spacing="2",
+                        width="100%",
+                        align="start",
+                    ),
+                    width="100%",
+                ),
+            ),
+            ciclo_detalle_sin_datos(
+                "Este cierre no tiene planillas guardadas."
+            ),
+        ),
+        spacing="2",
+        width="100%",
+        align="start",
+    )
+
+
+def ciclo_detalle_dialogo_documentos() -> rx.Component:
+    """Documentos del cierre abierto (factura y asiento PDF) con descarga."""
+    return rx.vstack(
+        rx.text("Documentos del cierre", size="2", weight="medium"),
+        rx.cond(
+            CicloDetalleState.cierre_detalle_documentos.length() > 0,
+            rx.foreach(
+                CicloDetalleState.cierre_detalle_documentos,
+                lambda documento: rx.hstack(
+                    rx.icon("file-text", size=16),
+                    rx.vstack(
+                        rx.text(documento["nombre"], size="2", weight="medium"),
+                        rx.text(
+                            documento["tamanio"],
+                            size="1",
+                            color=rx.color("gray", 11),
+                        ),
+                        spacing="1",
+                        align="start",
+                    ),
+                    rx.spacer(),
+                    rx.button(
+                        rx.cond(
+                            CicloDetalleState.descargando_documento
+                            == documento["document_hash"],
+                            rx.spinner(size="1"),
+                            rx.icon("download", size=16),
+                        ),
+                        "Descargar",
+                        on_click=CicloDetalleState.descargar_documento(documento),
+                        disabled=CicloDetalleState.descargando_documento != "",
+                        variant="soft",
+                        color_scheme="gray",
+                        size="1",
+                    ),
+                    spacing="2",
+                    align="center",
+                    width="100%",
+                    wrap="wrap",
+                ),
+            ),
+            ciclo_detalle_sin_datos("Este cierre no tiene documentos."),
+        ),
+        spacing="2",
+        width="100%",
+        align="start",
     )
 
 
@@ -930,6 +1222,86 @@ def ciclo_detalle_tab_consumos() -> rx.Component:
     )
 
 
+# --- Pestaña "Importes" ------------------------------------------------------
+
+
+def ciclo_detalle_card_importes(titulo: str, descripcion: str, filas) -> rx.Component:
+    """Card de un desglose de importes: etiqueta a la izquierda y monto a la
+    derecha (los montos ya vienen formateados desde el estado).
+    """
+    return rx.card(
+        rx.vstack(
+            rx.heading(titulo, size="4", as_="h3"),
+            rx.text(descripcion, size="2", color=rx.color("gray", 11)),
+            rx.foreach(
+                filas,
+                lambda fila: rx.hstack(
+                    rx.text(
+                        fila["label"],
+                        size="2",
+                        color=rx.color("gray", 11),
+                    ),
+                    rx.spacer(),
+                    rx.text(fila["valor"], size="2", weight="medium"),
+                    spacing="2",
+                    align="center",
+                    width="100%",
+                ),
+            ),
+            spacing="2",
+            width="100%",
+            align="start",
+        ),
+        width="100%",
+    )
+
+
+def ciclo_detalle_tab_importes() -> rx.Component:
+    """Pestaña Importes: desglose de la factura y del asiento del ciclo."""
+    return rx.vstack(
+        rx.hstack(
+            rx.text("Importes del ciclo", size="2", weight="medium"),
+            rx.spacer(),
+            ciclo_detalle_boton_actualizar(
+                CicloDetalleState.cargar_importes,
+                CicloDetalleState.importes_cargando,
+            ),
+            spacing="2",
+            width="100%",
+            align="center",
+            wrap="wrap",
+        ),
+        rx.cond(
+            CicloDetalleState.importes_cargando,
+            rx.center(rx.spinner(size="3"), width="100%", padding="2em"),
+            rx.cond(
+                CicloDetalleState.hay_importes,
+                rx.grid(
+                    ciclo_detalle_card_importes(
+                        "Factura",
+                        "Desglose de la factura de Claro del ciclo.",
+                        CicloDetalleState.importes_factura_filas,
+                    ),
+                    ciclo_detalle_card_importes(
+                        "Asiento",
+                        "Desglose del asiento contable del ciclo.",
+                        CicloDetalleState.importes_asiento_filas,
+                    ),
+                    columns=rx.breakpoints(initial="1", lg="2"),
+                    spacing="4",
+                    width="100%",
+                    align="start",
+                ),
+                ciclo_detalle_sin_datos(
+                    "Este ciclo no tiene importes para mostrar."
+                ),
+            ),
+        ),
+        spacing="4",
+        width="100%",
+    )
+
+
 # --- Pestaña "Equipos y cuotas" ----------------------------------------------
 
 
@@ -1048,15 +1420,17 @@ def ciclo_detalle_tabs() -> rx.Component:
     return rx.tabs.root(
         rx.tabs.list(
             rx.tabs.trigger("Resumen", value=TAB_RESUMEN),
-            rx.tabs.trigger("Cierre", value=TAB_CIERRE),
+            rx.tabs.trigger("Cierres", value=TAB_CIERRES),
             rx.tabs.trigger("Consumos", value=TAB_CONSUMOS),
+            rx.tabs.trigger("Importes", value=TAB_IMPORTES),
             rx.tabs.trigger("Equipos y cuotas", value=TAB_CUOTAS),
             rx.tabs.trigger("Archivos", value=TAB_ARCHIVOS),
             rx.tabs.trigger("Exportación", value=TAB_EXPORTACION),
         ),
         rx.tabs.content(ciclo_detalle_tab_resumen(), value=TAB_RESUMEN),
-        rx.tabs.content(ciclo_detalle_tab_cierre(), value=TAB_CIERRE),
+        rx.tabs.content(ciclo_detalle_tab_cierres(), value=TAB_CIERRES),
         rx.tabs.content(ciclo_detalle_tab_consumos(), value=TAB_CONSUMOS),
+        rx.tabs.content(ciclo_detalle_tab_importes(), value=TAB_IMPORTES),
         rx.tabs.content(ciclo_detalle_tab_cuotas(), value=TAB_CUOTAS),
         rx.tabs.content(ciclo_detalle_tab_archivos(), value=TAB_ARCHIVOS),
         rx.tabs.content(

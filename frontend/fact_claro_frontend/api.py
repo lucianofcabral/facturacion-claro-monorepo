@@ -480,6 +480,25 @@ async def get_resumen(
     return response.json()
 
 
+async def get_importes(token: str, ciclo_id: int) -> dict[str, Any]:
+    """Llama a ``GET /ciclos/{id}/importes`` y devuelve ``{factura, asiento}``.
+
+    Cada desglose es un dict con los montos como string (la API serializa los
+    ``Decimal`` así); la UI los formatea con ``_formatear_monto``.
+    """
+    try:
+        async with _new_client() as client:
+            response = await client.get(
+                f"/ciclos/{ciclo_id}/importes",
+                headers=auth_headers(token),
+            )
+    except httpx.HTTPError as exc:
+        raise ApiError("No se pudo conectar con la API.") from exc
+    if response.status_code != httpx.codes.OK:
+        raise ApiError(_error_detail(response), response.status_code)
+    return response.json()
+
+
 async def get_factura_pdf(token: str, ciclo_id: int) -> bytes:
     """Llama a ``POST /ciclos/{id}/factura`` y devuelve los bytes del PDF.
 
@@ -675,6 +694,69 @@ async def exportar_excel(token: str, ciclo_id: int, tipo: str) -> bytes:
         async with _new_client() as client:
             response = await client.get(
                 f"/ciclos/{ciclo_id}/exportar/{tipo}",
+                headers=auth_headers(token),
+            )
+    except httpx.HTTPError as exc:
+        raise ApiError("No se pudo conectar con la API.") from exc
+    if response.status_code != httpx.codes.OK:
+        raise ApiError(_error_detail(response), response.status_code)
+    return response.content
+
+
+async def list_cierres(token: str, ciclo_id: int) -> list[dict[str, Any]]:
+    """Historial de cierres del ciclo (``GET /ciclos/{id}/cierres``).
+
+    Cada item trae ``id``, ``fecha_cierre``, ``vigente``, ``cant_planillas`` y
+    ``cant_documentos``; el backend los ordena del más reciente al más viejo.
+    """
+    try:
+        async with _new_client() as client:
+            response = await client.get(
+                f"/ciclos/{ciclo_id}/cierres",
+                headers=auth_headers(token),
+            )
+    except httpx.HTTPError as exc:
+        raise ApiError("No se pudo conectar con la API.") from exc
+    if response.status_code != httpx.codes.OK:
+        raise ApiError(_error_detail(response), response.status_code)
+    return response.json()
+
+
+async def get_cierre_detalle(
+    token: str, ciclo_id: int, cierre_id: int
+) -> dict[str, Any]:
+    """Vista de datos de un cierre (``GET /ciclos/{id}/cierres/{cierre_id}``).
+
+    Devuelve ``{id, fecha_cierre, vigente, planillas, documentos}``: cada
+    planilla del snapshot con sus ``totales`` por columna numérica y los
+    documentos del cierre (factura y asiento PDF).
+    """
+    try:
+        async with _new_client() as client:
+            response = await client.get(
+                f"/ciclos/{ciclo_id}/cierres/{cierre_id}",
+                headers=auth_headers(token),
+            )
+    except httpx.HTTPError as exc:
+        raise ApiError("No se pudo conectar con la API.") from exc
+    if response.status_code != httpx.codes.OK:
+        raise ApiError(_error_detail(response), response.status_code)
+    return response.json()
+
+
+async def exportar_cierre_excel(
+    token: str, ciclo_id: int, cierre_id: int, planilla_id: int
+) -> bytes:
+    """Excel de una planilla del snapshot de ese cierre (``bytes``).
+
+    La planilla se identifica por su ``id`` (los nombres son descriptivos:
+    "Planilla General - Linea", ...), no por una clave corta. El archivo
+    sale de la data congelada al cerrar el ciclo.
+    """
+    try:
+        async with _new_client() as client:
+            response = await client.get(
+                f"/ciclos/{ciclo_id}/cierres/{cierre_id}/exportar/{planilla_id}",
                 headers=auth_headers(token),
             )
     except httpx.HTTPError as exc:

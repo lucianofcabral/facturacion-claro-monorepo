@@ -55,6 +55,17 @@ class SqlAlchemyCierreRepository:
         cierres = self.session.execute(stmt).scalars().all()
         return [to_cierre_entity(cierre) for cierre in cierres]
 
+    def get_cierres_x_ciclo(self, ciclo_id: int) -> list[CierreEntity]:
+        """Historial de cierres de un ciclo (del más reciente al más viejo)."""
+        stmt = (
+            select(CierreOrm)
+            .options(selectinload(CierreOrm.ciclo))
+            .where(CierreOrm.ciclo_id == ciclo_id)
+            .order_by(CierreOrm.id.desc())
+        )
+        cierres = self.session.execute(stmt).scalars().all()
+        return [to_cierre_entity(cierre) for cierre in cierres]
+
     # setters
     def delete_x_id(self, id: int) -> None:
         cierre = self.get_cierre_x_id(id)

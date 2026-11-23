@@ -18,7 +18,7 @@ from openpyxl import load_workbook
 
 from fact_claro_api.application.use_cases.datasets import COLUMNAS_DATASET_GENERAL
 from fact_claro_api.domain.domain_enums import CondicionEnum, TipoFacturaEnum
-from fact_claro_api.domain.dto.create import DocumentoCreate
+from fact_claro_api.domain.dto.create import DatasetCreate, DocumentoCreate
 from fact_claro_api.domain.entities import (
     CicloEntity,
     ConceptoEntity,
@@ -28,6 +28,7 @@ from fact_claro_api.domain.entities import (
     FacturaEntity,
     LineaEntity,
     PlanEntity,
+    PlanillaEntity,
     UsuarioEntity,
 )
 from fact_claro_api.presentation.deps import get_uow
@@ -167,6 +168,28 @@ def _raw_asiento() -> dict:
     }
 
 
+def _raw_factura() -> dict:
+    return {
+        "nro_factura": "910476",
+        "consumo_movil": 5000,
+        "consumo_fijo": 300,
+        "cargo_neto": -7500,
+        "cargo_imp": -1575,
+        "cargo_bruto": -9075,
+        "iva27_neto": 0,
+        "iva21_neto": 1000,
+        "iva10_5_neto": 0,
+        "imint": 100,
+        "cuota_equipos_bruto": 900,
+        "cuota_equipos_neto": 850,
+        "cuota_equipos_imp": 50,
+        "cuota_smm_bruto": 600,
+        "cuota_smm_neto": 550,
+        "cuota_smm_imp": 50,
+        "total_s_factura": -720,
+    }
+
+
 # --- GET/POST /ciclos/{id}/cierre -------------------------------------------
 
 
@@ -281,6 +304,54 @@ def test_post_asiento_sin_cierre_vigente_devuelve_422() -> None:
 
     assert resp.status_code == 422
     assert resp.json() == {"detail": "El ciclo no tiene un cierre vigente"}
+
+
+# --- GET /ciclos/{id}/importes ----------------------------------------------
+
+
+def test_get_importes_devuelve_factura_y_asiento() -> None:
+    uow = _uow()
+    uow.datasets.seed_asiento(_raw_asiento())
+    uow.datasets.seed_factura(_raw_factura())
+
+    resp = _client(uow).get(f"/ciclos/{CICLO_ID}/importes")
+
+    assert resp.status_code == 200
+    body = resp.json()
+    assert set(body) == {"factura", "asiento"}
+    assert body["factura"]["nro_factura"] == "910476"
+    assert body["factura"]["total_final"] == "-720.00"
+    assert body["asiento"]["total_iva"] == "210.00"
+    assert body["asiento"]["haber"] == "325.00"
+
+
+def test_get_importes_no_requiere_cierre_vigente() -> None:
+    uow = _uow()
+    uow.datasets.seed_asiento(_raw_asiento())
+    uow.datasets.seed_factura(_raw_factura())
+
+    resp = _client(uow).get(f"/ciclos/{CICLO_ID}/importes")
+
+    assert resp.status_code == 200
+    assert uow.cierres.get_cierre_vigente(CICLO_ID) is None
+
+
+def test_get_importes_toma_el_no_computable_de_la_factura_del_asiento() -> None:
+    uow = _uow()
+    uow.datasets.seed_asiento(_raw_asiento())
+    uow.datasets.seed_factura(_raw_factura())
+
+    body = _client(uow).get(f"/ciclos/{CICLO_ID}/importes").json()
+
+    assert body["asiento"]["no_computable"] == "147.00"
+    assert body["factura"]["no_computable"] == body["asiento"]["no_computable"]
+
+
+def test_get_importes_de_ciclo_inexistente_devuelve_404() -> None:
+    resp = _client(_uow()).get("/ciclos/999/importes")
+
+    assert resp.status_code == 404
+    assert resp.json() == {"detail": "No existe el ciclo 999"}
 
 
 # --- /ciclos/{id}/documentos ------------------------------------------------
@@ -557,14 +628,243 @@ def test_get_consumos_de_ciclo_inexistente_devuelve_404() -> None:
     assert client.get("/ciclos/999/consumos/detalle").status_code == 404
 
 
+def _snapshot_general(uow: FakeUnitOfWork, cierre, *, neto: float = 100.0):
+    """Snapshot del cierre para la planilla "general" (como CerrarCiclo).
+
+    Usa el mismo nombre descriptivo que la planilla real de la base: el
+    nombre no es la clave de la planilla, lo es su id.
+    """
+    planilla = uow.planillas.seed(
+        PlanillaEntity(
+            id=1,
+            nombre="Planilla General - Linea",
+            descripcion="Planilla general por linea",
+        )
+    )
+    return uow.datasets.add(
+        DatasetCreate(
+            cierre_id=cierre.id,
+            planilla_id=planilla.id,
+            datos={
+                "columnas": ["Nro Linea", "Cobranza", "Monto Neto", "Monto Total"],
+                "filas": [
+                    {
+                        "Nro Linea": "1122334455",
+                        "Cobranza": "Cobranza 1",
+                        "Monto Neto": neto,
+                        "Monto Total": neto * 1.21,
+                    },
+                    {
+                        "Nro Linea": "9988776655",
+                        "Cobranza": "Cobranza 2",
+                        "Monto Neto": 50.5,
+                        "Monto Total": 61.11,
+                    },
+                ],
+            },
+        )
+    )
+
+
+# --- GET /ciclos/{id}/cierres -----------------------------------------------
+
+
+def test_get_cierres_lista_el_historial_del_mas_reciente_al_mas_viejo() -> None:
+    uow = _uow()
+    ciclo = uow.ciclos.get_x_id(CICLO_ID)
+    viejo = uow.cierres.seed(ciclo, vigente=False)
+    nuevo = uow.cierres.seed(ciclo, vigente=True)
+    _snapshot_general(uow, nuevo)
+    _documento(
+        uow, CICLO_ID, contenido=b"%PDF-1.4 factura", nombre="factura.pdf",
+        cierre_id=nuevo.id,
+    )
+
+    resp = _client(uow).get(f"/ciclos/{CICLO_ID}/cierres")
+
+    assert resp.status_code == 200
+    assert resp.json() == [
+        {
+            "id": nuevo.id,
+            "fecha_cierre": nuevo.fecha_cierre.isoformat(),
+            "vigente": True,
+            "cant_planillas": 1,
+            "cant_documentos": 1,
+        },
+        {
+            "id": viejo.id,
+            "fecha_cierre": viejo.fecha_cierre.isoformat(),
+            "vigente": False,
+            "cant_planillas": 0,
+            "cant_documentos": 0,
+        },
+    ]
+
+
+def test_get_cierres_sin_cierres_devuelve_lista_vacia() -> None:
+    resp = _client(_uow()).get(f"/ciclos/{CICLO_ID}/cierres")
+
+    assert resp.status_code == 200
+    assert resp.json() == []
+
+
+def test_get_cierres_de_ciclo_inexistente_devuelve_404() -> None:
+    resp = _client(_uow()).get("/ciclos/999/cierres")
+
+    assert resp.status_code == 404
+    assert resp.json() == {"detail": "No existe el ciclo 999"}
+
+
+# --- GET /ciclos/{id}/cierres/{cierre_id} -----------------------------------
+
+
+def test_get_cierre_detalle_devuelve_planillas_totales_y_documentos() -> None:
+    uow = _uow()
+    ciclo = uow.ciclos.get_x_id(CICLO_ID)
+    cierre = uow.cierres.seed(ciclo, vigente=True)
+    _snapshot_general(uow, cierre)
+    documento = _documento(
+        uow, CICLO_ID, contenido=b"%PDF-1.4 factura", nombre="factura.pdf",
+        cierre_id=cierre.id,
+    )
+
+    resp = _client(uow).get(f"/ciclos/{CICLO_ID}/cierres/{cierre.id}")
+
+    assert resp.status_code == 200
+    assert resp.json() == {
+        "id": cierre.id,
+        "fecha_cierre": cierre.fecha_cierre.isoformat(),
+        "vigente": True,
+        "planillas": [
+            {
+                "planilla_id": 1,
+                "nombre": "Planilla General - Linea",
+                "descripcion": "Planilla general por linea",
+                "totales": {"Monto Neto": "150.50", "Monto Total": "182.11"},
+            }
+        ],
+        "documentos": [
+            {
+                "document_hash": documento.document_hash,
+                "ciclo_id": CICLO_ID,
+                "cierre_id": cierre.id,
+                "tipo": "pdf",
+                "nombre": "factura.pdf",
+                "tamanio": documento.tamanio,
+                "mime": "application/pdf",
+                "descripcion": "",
+                "creado": documento.creado.isoformat(),
+            }
+        ],
+    }
+
+
+def test_get_cierre_detalle_de_cierre_ajeno_devuelve_404() -> None:
+    uow = _uow()
+    otro = uow.ciclos.seed(2026, 11)
+    cierre_ajeno = uow.cierres.seed(otro, vigente=True)
+
+    resp = _client(uow).get(f"/ciclos/{CICLO_ID}/cierres/{cierre_ajeno.id}")
+
+    assert resp.status_code == 404
+    assert resp.json() == {"detail": f"El cierre id={cierre_ajeno.id} no existe"}
+
+
+def test_get_cierre_detalle_inexistente_devuelve_404() -> None:
+    resp = _client(_uow()).get(f"/ciclos/{CICLO_ID}/cierres/999")
+
+    assert resp.status_code == 404
+    assert resp.json() == {"detail": "El cierre id=999 no existe"}
+
+
+# --- GET /ciclos/{id}/cierres/{cierre_id}/exportar/{planilla_id} -----------
+
+
+def test_get_cierre_exportar_devuelve_el_xlsx_del_snapshot() -> None:
+    uow = _uow()
+    ciclo = uow.ciclos.get_x_id(CICLO_ID)
+    cierre = uow.cierres.seed(ciclo, vigente=True)
+    _snapshot_general(uow, cierre)
+
+    resp = _client(uow).get(
+        f"/ciclos/{CICLO_ID}/cierres/{cierre.id}/exportar/1"
+    )
+
+    assert resp.status_code == 200
+    assert (
+        resp.headers["content-type"]
+        == "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
+    )
+    assert (
+        resp.headers["content-disposition"]
+        == 'attachment; filename="Planilla_General_-_Linea_202610.xlsx"'
+    )
+    ws = load_workbook(BytesIO(resp.content))["Planilla General - Linea_202610"]
+    assert [celda.value for celda in ws[1]] == [
+        "Nro Linea",
+        "Cobranza",
+        "Monto Neto",
+        "Monto Total",
+    ]
+    assert ws["A2"].value == "1122334455"
+    assert ws.max_row == 3
+
+
+def test_get_cierre_exportar_planilla_ausente_devuelve_404() -> None:
+    uow = _uow()
+    cierre = uow.cierres.seed(uow.ciclos.get_x_id(CICLO_ID), vigente=True)
+    _snapshot_general(uow, cierre)
+
+    resp = _client(uow).get(
+        f"/ciclos/{CICLO_ID}/cierres/{cierre.id}/exportar/99"
+    )
+
+    assert resp.status_code == 404
+    assert resp.json() == {
+        "detail": f"El cierre id={cierre.id} no tiene la planilla id=99"
+    }
+
+
+def test_get_cierre_exportar_cierre_ajeno_devuelve_404() -> None:
+    uow = _uow()
+    otro = uow.ciclos.seed(2026, 11)
+    cierre_ajeno = uow.cierres.seed(otro, vigente=True)
+
+    resp = _client(uow).get(
+        f"/ciclos/{CICLO_ID}/cierres/{cierre_ajeno.id}/exportar/1"
+    )
+
+    assert resp.status_code == 404
+    assert resp.json() == {"detail": f"El cierre id={cierre_ajeno.id} no existe"}
+
+
+# --- comportamiento previo preservado ---------------------------------------
+
+
+def test_el_cierre_vigente_sigue_siendo_el_ultimo_de_la_historia() -> None:
+    """Agregar el historial no cambia ``GET /cierre`` (solo el vigente)."""
+    uow = _uow()
+    ciclo = uow.ciclos.get_x_id(CICLO_ID)
+    uow.cierres.seed(ciclo, vigente=False)
+    vigente = uow.cierres.seed(ciclo, vigente=True)
+    client = _client(uow)
+
+    assert client.get(f"/ciclos/{CICLO_ID}/cierre").json()["id"] == vigente.id
+    assert len(client.get(f"/ciclos/{CICLO_ID}/cierres").json()) == 2
+
+
 # --- autenticación ----------------------------------------------------------
 
 _PATHS_GET = [
     f"/ciclos/{CICLO_ID}/cierre",
+    f"/ciclos/{CICLO_ID}/cierres",
+    f"/ciclos/{CICLO_ID}/cierres/1",
+    f"/ciclos/{CICLO_ID}/cierres/1/exportar/1",
     f"/ciclos/{CICLO_ID}/documentos",
     f"/ciclos/{CICLO_ID}/documentos/{'a' * 64}",
     f"/ciclos/{CICLO_ID}/exportar/general",
     f"/ciclos/{CICLO_ID}/cuotas",
+    f"/ciclos/{CICLO_ID}/importes",
     f"/ciclos/{CICLO_ID}/consumos/resumen",
     f"/ciclos/{CICLO_ID}/consumos/detalle",
 ]

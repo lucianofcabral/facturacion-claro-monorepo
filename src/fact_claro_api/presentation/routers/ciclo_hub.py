@@ -1,14 +1,21 @@
-"""Endpoints del hub de un ciclo: cierre, asiento, documentos, exportación
-Excel, cuotas y consumos. Todo bajo ``/ciclos/{ciclo_id}/...``.
+"""Endpoints del hub de un ciclo: cierre, historial de cierres, asiento,
+importes, documentos, exportación Excel, cuotas y consumos. Todo bajo
+``/ciclos/{ciclo_id}/...``.
 
 Las respuestas de lectura reutilizan entidades/DTOs de dominio ya existentes;
-solo se define ``DocumentoResumen`` (metadatos sin el contenido binario) en
-``presentation/schemas/ciclo_hub.py``.
+solo se definen en ``presentation/schemas/ciclo_hub.py`` el resumen de
+documentos (metadatos sin el contenido binario) y el envoltorio de los
+importes del ciclo.
 """
 
-from fastapi import APIRouter, Depends, File, Form, Response, UploadFile
+from fastapi import APIRouter, Depends, File, Form, HTTPException, Response, UploadFile
 
 from fact_claro_api.application.use_cases.asiento import GenerarAsientoPdfUseCase
+from fact_claro_api.application.use_cases.cierres_ciclo import (
+    DetalleCierreCicloUseCase,
+    ExportarCierreExcelUseCase,
+    ListarCierresCicloUseCase,
+)
 from fact_claro_api.application.use_cases.cobranzas import CuotasCicloUseCase
 from fact_claro_api.application.use_cases.consumos import CicloConsumosUseCase
 from fact_claro_api.application.use_cases.datasets import (
@@ -18,6 +25,7 @@ from fact_claro_api.application.use_cases.datasets import (
     ReabrirCicloUseCase,
 )
 from fact_claro_api.application.use_cases.documentos import DocumentosCicloUseCase
+from fact_claro_api.application.use_cases.importes import ImportesCicloUseCase
 from fact_claro_api.domain.dto.consultas import (
     CobranzaCuotaDetalle,
     ConsumoCicloDetalle,
@@ -26,7 +34,13 @@ from fact_claro_api.domain.dto.consultas import (
 from fact_claro_api.domain.entities import CierreEntity, DocumentoEntity
 from fact_claro_api.domain.ports.uow import UnitOfWorkPort
 from fact_claro_api.presentation.deps import get_uow
-from fact_claro_api.presentation.schemas.ciclo_hub import DocumentoResumen
+from fact_claro_api.presentation.schemas.ciclo_hub import (
+    CierreDetalle,
+    CierreResumen,
+    DocumentoResumen,
+    ImportesCicloResponse,
+    PlanillaCierreResumen,
+)
 from fact_claro_api.presentation.security import get_current_user
 
 router = APIRouter(prefix="/ciclos/{ciclo_id}", tags=["ciclo-hub"])
@@ -97,6 +111,26 @@ def generar_asiento(
     )
 
 
+# --- Importes ----------------------------------------------------------------
+
+
+@router.get("/importes", response_model=ImportesCicloResponse)
+def importes_ciclo(
+    ciclo_id: int,
+    uow: UnitOfWorkPort = Depends(get_uow),
+    _: object = Depends(get_current_user),
+) -> ImportesCicloResponse:
+    """Importes del ciclo: desglose de la factura y del asiento.
+
+    Lectura pura: no requiere cierre vigente ni escribe nada. Los valores se
+    calculan igual que en los PDF de factura y asiento.
+    """
+    importes = ImportesCicloUseCase(uow).execute(ciclo_id)
+    return ImportesCicloResponse(
+        factura=importes.factura, asiento=importes.asiento
+    )
+
+
 # --- Documentos ---------------------------------------------------------------
 
 
@@ -160,6 +194,85 @@ def exportar_excel(
 ) -> Response:
     """Genera el Excel de una planilla del ciclo (por condición)."""
     contenido, nombre = ExportarDatasetExcelUseCase(uow).execute(ciclo_id, tipo)
+    return Response(
+        content=contenido,
+        media_type=(
+            "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
+        ),
+        headers={"Content-Disposition": f'attachment; filename="{nombre}"'},
+    )
+
+
+# --- Cierres (historial) ------------------------------------------------------
+
+
+@router.get("/cierres", response_model=list[CierreResumen])
+def listar_cierres(
+    ciclo_id: int,
+    uow: UnitOfWorkPort = Depends(get_uow),
+    _: object = Depends(get_current_user),
+) -> list[CierreResumen]:
+    """Historial de cierres del ciclo, del más reciente al más viejo."""
+    return [
+        CierreResumen(
+            id=cierre.id,
+            fecha_cierre=cierre.fecha_cierre,
+            vigente=cierre.vigente,
+            cant_planillas=cierre.cant_planillas,
+            cant_documentos=cierre.cant_documentos,
+        )
+        for cierre in ListarCierresCicloUseCase(uow).execute(ciclo_id)
+    ]
+
+
+@router.get("/cierres/{cierre_id}", response_model=CierreDetalle)
+def detalle_cierre(
+    ciclo_id: int,
+    cierre_id: int,
+    uow: UnitOfWorkPort = Depends(get_uow),
+    _: object = Depends(get_current_user),
+) -> CierreDetalle:
+    """Vista de datos de un cierre: metadata, planillas y documentos."""
+    detalle = DetalleCierreCicloUseCase(uow).execute(ciclo_id, cierre_id)
+    return CierreDetalle(
+        id=detalle.id,
+        fecha_cierre=detalle.fecha_cierre,
+        vigente=detalle.vigente,
+        planillas=[
+            PlanillaCierreResumen(
+                planilla_id=planilla.planilla_id,
+                nombre=planilla.nombre,
+                descripcion=planilla.descripcion,
+                totales=planilla.totales,
+            )
+            for planilla in detalle.planillas
+        ],
+        documentos=[
+            _resumen_documento(documento) for documento in detalle.documentos
+        ],
+    )
+
+
+@router.get("/cierres/{cierre_id}/exportar/{planilla_id}")
+def exportar_cierre_excel(
+    ciclo_id: int,
+    cierre_id: int,
+    planilla_id: int,
+    uow: UnitOfWorkPort = Depends(get_uow),
+    _: object = Depends(get_current_user),
+) -> Response:
+    """Genera el Excel de una planilla del snapshot de ese cierre.
+
+    La planilla se identifica por su ``id`` (los nombres son descriptivos y
+    cambian entre instalaciones) y el archivo sale del snapshot, no de la
+    consulta viva. Un ``id`` que no está en ese cierre responde 404.
+    """
+    try:
+        contenido, nombre = ExportarCierreExcelUseCase(uow).execute(
+            ciclo_id, cierre_id, planilla_id
+        )
+    except ValueError as exc:
+        raise HTTPException(status_code=404, detail=str(exc)) from exc
     return Response(
         content=contenido,
         media_type=(

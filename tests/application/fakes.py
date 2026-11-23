@@ -591,6 +591,14 @@ class FakeCierreRepo:
             and (vigente is None or c.vigente == vigente)
         ]
 
+    def get_cierres_x_ciclo(self, ciclo_id: int) -> list[CierreEntity]:
+        # Mismo orden que el adapter: más reciente primero (id DESC).
+        return sorted(
+            (c for c in self._por_id.values() if c.ciclo.id == ciclo_id),
+            key=lambda c: c.id,
+            reverse=True,
+        )
+
     def seed(self, ciclo: CicloEntity, vigente: bool = True) -> CierreEntity:
         cierre = CierreEntity(
             id=self._next_id,
@@ -750,8 +758,29 @@ class FakeDatasetRepo:
     ) -> DatasetEntity | None:
         return self._por_clave.get((cierre_id, planilla_id))
 
-    def get_datasets(self, **kwargs) -> list[DatasetEntity]:
-        return list(self._por_clave.values())
+    def get_datasets(
+        self,
+        anio: int | None = None,
+        mes: int | None = None,
+        cierre_id: int | None = None,
+        planilla_id: int | None = None,
+        vigente: bool | None = None,
+    ) -> list[DatasetEntity]:
+        result = []
+        for (dataset_cierre_id, dataset_planilla_id), dataset in self._por_clave.items():
+            if cierre_id is not None and dataset_cierre_id != cierre_id:
+                continue
+            if planilla_id is not None and dataset_planilla_id != planilla_id:
+                continue
+            cierre = dataset.cierre
+            if vigente is not None and (cierre is None or cierre.vigente != vigente):
+                continue
+            if anio is not None and (cierre is None or cierre.ciclo.anio != anio):
+                continue
+            if mes is not None and (cierre is None or cierre.ciclo.mes != mes):
+                continue
+            result.append(dataset)
+        return result
 
     def add(self, model: DatasetCreate) -> DatasetEntity:
         cierre = self.cierres.get_cierre_x_id(model.cierre_id) if self.cierres else None

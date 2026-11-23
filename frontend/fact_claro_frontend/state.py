@@ -6,6 +6,7 @@ adjunta como ``Authorization: Bearer <token>`` en las llamadas a la API.
 
 from datetime import date
 from decimal import Decimal, InvalidOperation
+from typing import TypedDict
 
 import reflex as rx
 
@@ -164,6 +165,98 @@ EXPORTACION_TIPOS = [
     {"tipo": "segurometal", "label": "Segurometal"},
     {"tipo": "productores_otros", "label": "Productores y otros"},
 ]
+
+# Desgloses de la pestaña "Importes" del hub: (etiqueta legible, clave del
+# DTO, es_monto). Se listan todos los campos de ``FacturaValores`` y de
+# ``AsientoValores``; el nro de factura es el único campo de texto.
+IMPORTES_FACTURA_CAMPOS = [
+    ("Nro. de factura", "nro_factura", False),
+    ("Consumo móvil", "consumo_movil", True),
+    ("Consumo fijo", "consumo_fijo", True),
+    ("Consumo neto", "consumo_neto", True),
+    ("Cargo neto", "cargo_neto", True),
+    ("Cargo impuestos", "cargo_imp", True),
+    ("Cargo bruto", "cargo_bruto", True),
+    ("Total sin impuestos", "total_sin_imp", True),
+    ("IVA 27%", "iva27", True),
+    ("IVA 21%", "iva21", True),
+    ("IVA 10,5%", "iva10_5", True),
+    ("IMINT", "imint", True),
+    ("Total impuestos", "impuestos", True),
+    ("Total factura", "total_factura", True),
+    ("Cuotas de equipos", "cuota_equipos", True),
+    ("Cuotas de equipos (neto)", "cuota_equipos_neto", True),
+    ("Cuotas de equipos (impuestos)", "cuota_equipos_imp", True),
+    ("Cuotas SMM", "cuota_smm", True),
+    ("Cuotas SMM (neto)", "cuota_smm_neto", True),
+    ("Cuotas SMM (impuestos)", "cuota_smm_imp", True),
+    ("Cuotas otros", "cuota_otros", True),
+    ("Cuotas otros (neto)", "cuota_otros_neto", True),
+    ("Cuotas otros (impuestos)", "cuota_otros_imp", True),
+    ("Consumo SM (neto)", "consumo_sm_neto", True),
+    ("Consumo SM (impuestos)", "consumo_sm_imp", True),
+    ("Consumo SM (bruto)", "consumo_sm_bruto", True),
+    ("Consumo otro (neto)", "consumo_otro_neto", True),
+    ("Consumo otro (impuestos)", "consumo_otro_imp", True),
+    ("Consumo otro (bruto)", "consumo_otro_bruto", True),
+    ("Total final", "total_final", True),
+    ("IVA no computable", "no_computable", True),
+]
+
+IMPORTES_ASIENTO_CAMPOS = [
+    ("Servicios de teléfonos", "servicios_telefonos", True),
+    ("IVA 27%", "iva27", True),
+    ("IVA 21%", "iva21", True),
+    ("IVA 10,5%", "iva10_5", True),
+    ("IIBB", "iibb", True),
+    ("Total IVA", "total_iva", True),
+    ("SM equipos", "sm_equipos", True),
+    ("SM líneas", "sm_lineas", True),
+    ("SM total", "sm_total", True),
+    ("IVA no computable", "no_computable", True),
+    ("Haber", "haber", True),
+]
+
+
+def _filas_importes(campos: list[tuple[str, str, bool]], valores: dict) -> list[dict]:
+    """Filas ``label``/``valor`` de un desglose de importes del ciclo.
+
+    ``campos`` fija la etiqueta y el orden de cada fila; los montos se
+    formatean con ``_formatear_monto``. Un valor ausente se muestra como
+    ``—`` para que el render no rompa si la API devuelve un DTO parcial.
+    """
+    return [
+        {
+            "label": etiqueta,
+            "valor": (
+                _formatear_monto(valores.get(clave))
+                if es_monto
+                else str(valores.get(clave) or "—")
+            ),
+        }
+        for etiqueta, clave, es_monto in campos
+    ]
+
+
+class TotalColumna(TypedDict):
+    """Fila etiqueta/valor de un total por columna del snapshot del cierre."""
+
+    label: str
+    valor: str
+
+
+class PlanillaCierreVista(TypedDict):
+    """Planilla de un cierre con sus totales ya formateados.
+
+    ``planilla_id`` es la clave estable de la planilla (el nombre es
+    descriptivo: "Planilla General - Linea", ...) y es lo que se pasa al
+    handler que descarga su Excel del snapshot.
+    """
+
+    planilla_id: int
+    nombre: str
+    descripcion: str
+    totales: list[TotalColumna]
 
 
 class AuthState(rx.State):
@@ -2532,7 +2625,7 @@ class ResumenState(rx.State):
 
 class CicloDetalleState(rx.State):
     """Detalle de un ciclo como hub: encabezado, factura y asiento PDF,
-    resumen por línea y estado/cierre del ciclo.
+    resumen por línea, estado/cierre, importes y cuotas del ciclo.
 
     El ``ciclo_id`` de la URL llega como var de ruta (``self.ciclo_id``, str);
     se parsea a ``id_ciclo`` (int) para hablar con la API.
@@ -2550,12 +2643,23 @@ class CicloDetalleState(rx.State):
     error: str = ""
     descargando: bool = False
 
-    # Cierre del ciclo (pestaña "Cierre"): el cierre vigente llega como
+    # Cierre del ciclo (pestaña "Cierres"): el cierre vigente llega como
     # ``None`` cuando el ciclo todavía no fue cerrado.
     cierre_estado: dict | None = None
     cerrando: bool = False
     reabriendo: bool = False
+    cierre_cargando: bool = False
     descargando_asiento: bool = False
+
+    # Historial de cierres del ciclo (pestaña "Cierres"): una tarjeta por
+    # cierre, con el vigente destacado como "Oficial". El detalle de cada
+    # tarjeta se carga on-demand (`GET /ciclos/{id}/cierres/{cierre_id}`).
+    cierres: list[dict] = rx.field(default_factory=list)
+    cierres_cargando: bool = False
+    cierre_detalle: dict | None = None
+    cierre_detalle_abierto: int = 0
+    cierre_detalle_cargando: bool = False
+    descargando_planilla: str = ""
 
     # Archivos del ciclo (pestaña "Archivos"): metadatos, sin el contenido.
     documentos: list[dict] = []
@@ -2594,6 +2698,13 @@ class CicloDetalleState(rx.State):
     cuotas_por_pagina: int = 10
     cuotas_sort_col: str = ""
     cuotas_sort_dir: str = "asc"
+
+    # Importes del ciclo (pestaña "Importes"): desglose de la factura y del
+    # asiento, tal como los devuelve ``GET /ciclos/{id}/importes``.
+    # ``rx.field`` clona el default por instancia de estado.
+    importes_factura: dict = rx.field(default_factory=dict)
+    importes_asiento: dict = rx.field(default_factory=dict)
+    importes_cargando: bool = False
 
     # Orden por columna: la clave es el nombre de la columna clickeada.
     sort_col: str = ""
@@ -2652,6 +2763,81 @@ class CicloDetalleState(rx.State):
         if not self.cierre_estado:
             return "No hay cierre"
         return "Vigente" if self.cierre_estado.get("vigente") else "No vigente"
+
+    @rx.var
+    def hay_cierres(self) -> bool:
+        """True si el ciclo tiene algún cierre en el historial."""
+        return bool(self.cierres)
+
+    @rx.var
+    def cierres_tarjetas(self) -> list[dict]:
+        """Tarjetas del historial: fecha, estado y conteos ya formateados.
+
+        El cierre vigente se rotula "Oficial"; los demás, "Histórico".
+        """
+        return [
+            {
+                "id": int(cierre.get("id") or 0),
+                "fecha": _formatear_fecha(cierre.get("fecha_cierre")),
+                "vigente": bool(cierre.get("vigente")),
+                "estado": "Oficial" if cierre.get("vigente") else "Histórico",
+                "cant_planillas": int(cierre.get("cant_planillas") or 0),
+                "cant_documentos": int(cierre.get("cant_documentos") or 0),
+            }
+            for cierre in self.cierres
+        ]
+
+    @rx.var
+    def cierre_detalle_titulo(self) -> str:
+        """Fecha del cierre cuyo detalle está abierto."""
+        detalle = self.cierre_detalle or {}
+        return _formatear_fecha(detalle.get("fecha_cierre"))
+
+    @rx.var
+    def cierre_detalle_estado_texto(self) -> str:
+        """Estado legible del cierre abierto (oficial / histórico)."""
+        detalle = self.cierre_detalle or {}
+        return "Oficial" if detalle.get("vigente") else "Histórico"
+
+    @rx.var
+    def cierre_detalle_planillas(self) -> list[PlanillaCierreVista]:
+        """Planillas del cierre abierto con sus totales como filas de tabla.
+
+        Cada planilla trae su ``planilla_id`` (clave para descargar su Excel),
+        el ``nombre`` del snapshot, su descripción y los totales por columna ya
+        formateados como ``label``/``valor``.
+        """
+        detalle = self.cierre_detalle or {}
+        return [
+            {
+                "planilla_id": int(planilla.get("planilla_id") or 0),
+                "nombre": str(planilla.get("nombre") or "—"),
+                "descripcion": str(planilla.get("descripcion") or ""),
+                "totales": [
+                    {
+                        "label": str(columna),
+                        "valor": _formatear_monto(valor),
+                    }
+                    for columna, valor in (planilla.get("totales") or {}).items()
+                ],
+            }
+            for planilla in detalle.get("planillas") or []
+        ]
+
+    @rx.var
+    def cierre_detalle_documentos(self) -> list[dict]:
+        """Documentos del cierre abierto (factura y asiento) para descargar."""
+        detalle = self.cierre_detalle or {}
+        return [
+            {
+                "document_hash": str(documento.get("document_hash") or ""),
+                "nombre": str(documento.get("nombre") or "—"),
+                "tipo": str(documento.get("tipo") or "—"),
+                "tamanio": _formatear_tamanio(documento.get("tamanio")),
+                "mime": str(documento.get("mime") or "application/octet-stream"),
+            }
+            for documento in detalle.get("documentos") or []
+        ]
 
     # --- Archivos -----------------------------------------------------------
 
@@ -2803,6 +2989,23 @@ class CicloDetalleState(rx.State):
         inicio = (self.cuotas_pagina - 1) * self.cuotas_por_pagina
         return self.cuotas_filas[inicio : inicio + self.cuotas_por_pagina]
 
+    # --- Importes -----------------------------------------------------------
+
+    @rx.var
+    def importes_factura_filas(self) -> list[dict]:
+        """Desglose de la factura como filas etiqueta/valor formateadas."""
+        return _filas_importes(IMPORTES_FACTURA_CAMPOS, self.importes_factura)
+
+    @rx.var
+    def importes_asiento_filas(self) -> list[dict]:
+        """Desglose del asiento como filas etiqueta/valor formateadas."""
+        return _filas_importes(IMPORTES_ASIENTO_CAMPOS, self.importes_asiento)
+
+    @rx.var
+    def hay_importes(self) -> bool:
+        """True si la API ya devolvió los importes del ciclo."""
+        return bool(self.importes_factura) or bool(self.importes_asiento)
+
     def _reset(self):
         """Helper (no event): limpia el detalle antes de cargar otro ciclo."""
         self.id_ciclo = 0
@@ -2818,7 +3021,10 @@ class CicloDetalleState(rx.State):
         self.cierre_estado = None
         self.cerrando = False
         self.reabriendo = False
+        self.cierre_cargando = False
         self.descargando_asiento = False
+        self.cierres = []
+        self._limpiar_detalle_cierre()
         self.documentos = []
         self.documentos_pagina = 1
         self.documentos_sort_col = ""
@@ -2840,6 +3046,8 @@ class CicloDetalleState(rx.State):
         self.cuotas_pagina = 1
         self.cuotas_sort_col = ""
         self.cuotas_sort_dir = "asc"
+        self.importes_factura = {}
+        self.importes_asiento = {}
 
     async def _cargar_cierre(self, token: str):
         """Helper (no event): trae el cierre vigente del ciclo (puede ser None)."""
@@ -2851,6 +3059,24 @@ class CicloDetalleState(rx.State):
         except api.ApiError as exc:
             self.cierre_estado = None
             self.error = exc.detail
+
+    async def _cargar_cierres(self, token: str):
+        """Helper (no event): trae el historial de cierres del ciclo."""
+        if not self.id_ciclo:
+            self.cierres = []
+            return
+        try:
+            self.cierres = await api.list_cierres(token, self.id_ciclo)
+        except api.ApiError as exc:
+            self.cierres = []
+            self.error = exc.detail
+
+    def _limpiar_detalle_cierre(self):
+        """Helper (no event): cierra el detalle de cierre y limpia su estado."""
+        self.cierre_detalle = None
+        self.cierre_detalle_abierto = 0
+        self.cierre_detalle_cargando = False
+        self.descargando_planilla = ""
 
     async def _cargar_cobranzas(self, token: str):
         """Helper (no event): trae las cobranzas del snapshot del ciclo."""
@@ -2913,8 +3139,9 @@ class CicloDetalleState(rx.State):
         """Carga el ciclo pedido (URL o argumento) y los datos de sus pestañas.
 
         Primero el encabezado, las cobranzas y el cierre (pestaña Resumen);
-        después los archivos, los consumos y las cuotas, cada uno con su propio
-        spinner porque tienen su propia pestaña.
+        después los archivos, los consumos, las cuotas, los importes y el
+        historial de cierres, cada uno con su propio spinner porque tienen su
+        propia pestaña.
         """
         auth = await self.get_state(AuthState)
         if not auth.token:
@@ -2942,15 +3169,21 @@ class CicloDetalleState(rx.State):
         self.documentos_cargando = True
         self.consumos_cargando = True
         self.cuotas_cargando = True
+        self.importes_cargando = True
+        self.cierres_cargando = True
         yield
         # El resto de las pestañas tiene su propio spinner: se cargan después
         # de liberar el de la pestaña Resumen (la que se muestra por defecto).
         await self._cargar_documentos(auth.token)
         await self._cargar_consumos(auth.token)
         await self._cargar_cuotas(auth.token)
+        await self._cargar_importes(auth.token)
+        await self._cargar_cierres(auth.token)
         self.documentos_cargando = False
         self.consumos_cargando = False
         self.cuotas_cargando = False
+        self.importes_cargando = False
+        self.cierres_cargando = False
 
     @rx.event
     async def toggle_cobranza(self, cod_cobranza: str, value: bool):
@@ -3007,8 +3240,119 @@ class CicloDetalleState(rx.State):
         if not self.id_ciclo:
             self.error = "No hay ciclo seleccionado."
             return
+        self.cierre_cargando = True
         self.error = ""
-        await self._cargar_cierre(auth.token)
+        yield  # muestra el spinner antes de la llamada HTTP
+        try:
+            await self._cargar_cierre(auth.token)
+        finally:
+            self.cierre_cargando = False
+
+    @rx.event
+    async def cargar_cierres(self):
+        """Refresca el historial de cierres (``GET /ciclos/{id}/cierres``)."""
+        auth = await self.get_state(AuthState)
+        if not auth.token:
+            self.error = "Sesión no iniciada."
+            return
+        if not self.id_ciclo:
+            self.error = "No hay ciclo seleccionado."
+            return
+        self.cierres_cargando = True
+        self.error = ""
+        yield  # muestra el spinner antes de la llamada HTTP
+        try:
+            await self._cargar_cierres(auth.token)
+        finally:
+            self.cierres_cargando = False
+
+    @rx.event
+    async def ver_cierre(self, cierre_id: int):
+        """Abre el detalle de un cierre (o lo cierra si ya estaba abierto).
+
+        El detalle se pide on-demand: ``GET /ciclos/{id}/cierres/{cierre_id}``
+        devuelve las planillas del snapshot con sus totales y los documentos
+        del cierre.
+        """
+        auth = await self.get_state(AuthState)
+        if not auth.token:
+            self.error = "Sesión no iniciada."
+            return
+        if not self.id_ciclo:
+            self.error = "No hay ciclo seleccionado."
+            return
+        id_cierre = int(cierre_id or 0)
+        if not id_cierre:
+            self.error = "No hay cierre seleccionado."
+            return
+        if self.cierre_detalle_abierto == id_cierre:
+            self._limpiar_detalle_cierre()
+            return
+        self.cierre_detalle_abierto = id_cierre
+        self.cierre_detalle = None
+        self.descargando_planilla = ""
+        self.cierre_detalle_cargando = True
+        self.error = ""
+        yield  # spinner en el diálogo
+        try:
+            self.cierre_detalle = await api.get_cierre_detalle(
+                auth.token, self.id_ciclo, id_cierre
+            )
+        except api.ApiError as exc:
+            self.cierre_detalle = None
+            self.error = exc.detail
+        finally:
+            self.cierre_detalle_cargando = False
+
+    @rx.event
+    def cerrar_detalle_cierre(self):
+        """Cierra el detalle del cierre abierto."""
+        self._limpiar_detalle_cierre()
+
+    @rx.event
+    def set_cierre_detalle_abierto(self, abierto: bool):
+        """Handler de ``on_open_change`` del diálogo del cierre.
+
+        Radix avisa también al abrir, pero el detalle lo abre
+        ``ver_cierre``: acá solo se cierra si el diálogo se cerró.
+        """
+        if not abierto:
+            self._limpiar_detalle_cierre()
+
+    @rx.event
+    async def descargar_planilla_cierre(self, planilla_id: int):
+        """Baja el Excel de una planilla del cierre desde su snapshot.
+
+        La planilla se pide por ``id`` (los nombres son descriptivos y no son
+        una clave estable). El archivo lo arma el backend con la data
+        congelada al cerrar
+        (``GET /ciclos/{id}/cierres/{cierre_id}/exportar/{planilla_id}``).
+        """
+        auth = await self.get_state(AuthState)
+        if not auth.token:
+            self.error = "Sesión no iniciada."
+            return
+        if not self.id_ciclo or not self.cierre_detalle_abierto:
+            self.error = "No hay cierre seleccionado."
+            return
+        id_planilla = int(planilla_id or 0)
+        if not id_planilla:
+            self.error = "No hay planilla seleccionada."
+            return
+        self.descargando_planilla = str(id_planilla)
+        self.error = ""
+        yield  # spinner en el botón de la planilla
+        try:
+            excel = await api.exportar_cierre_excel(
+                auth.token, self.id_ciclo, self.cierre_detalle_abierto, id_planilla
+            )
+        except api.ApiError as exc:
+            self.error = exc.detail
+            self.descargando_planilla = ""
+            return
+        self.descargando_planilla = ""
+        nombre = f"planilla_{id_planilla}_{self.periodo or self.id_ciclo}.xlsx"
+        yield rx.download(data=excel, filename=nombre, mime_type=XLSX_MIME)
 
     @rx.event
     async def cerrar_ciclo(self):
@@ -3040,6 +3384,9 @@ class CicloDetalleState(rx.State):
         # El cierre genera la factura y el asiento: se persisten como
         # documentos del ciclo y la pestaña "Archivos" debe mostrarlos.
         await self._cargar_documentos(auth.token)
+        # El cierre nuevo entra al historial como oficial (y desmarca el previo).
+        self._limpiar_detalle_cierre()
+        await self._cargar_cierres(auth.token)
 
     @rx.event
     async def reabrir_ciclo(self):
@@ -3067,6 +3414,9 @@ class CicloDetalleState(rx.State):
         self.reabriendo = False
         await self._cargar_cierre(auth.token)
         await self._resolver_encabezado(auth.token)
+        # Reabrir solo desmarca el vigente: el cierre queda en el historial.
+        self._limpiar_detalle_cierre()
+        await self._cargar_cierres(auth.token)
 
     @rx.event
     async def descargar_asiento(self):
@@ -3396,6 +3746,42 @@ class CicloDetalleState(rx.State):
             await self._cargar_cuotas(auth.token)
         finally:
             self.cuotas_cargando = False
+
+    # --- Importes -----------------------------------------------------------
+
+    async def _cargar_importes(self, token: str):
+        """Helper (no event): trae los importes de factura y asiento."""
+        if not self.id_ciclo:
+            self.importes_factura = {}
+            self.importes_asiento = {}
+            return
+        try:
+            data = await api.get_importes(token, self.id_ciclo)
+        except api.ApiError as exc:
+            self.importes_factura = {}
+            self.importes_asiento = {}
+            self.error = exc.detail
+            return
+        self.importes_factura = data.get("factura") or {}
+        self.importes_asiento = data.get("asiento") or {}
+
+    @rx.event
+    async def cargar_importes(self):
+        """Refresca los importes (``GET /ciclos/{id}/importes``)."""
+        auth = await self.get_state(AuthState)
+        if not auth.token:
+            self.error = "Sesión no iniciada."
+            return
+        if not self.id_ciclo:
+            self.error = "No hay ciclo seleccionado."
+            return
+        self.importes_cargando = True
+        self.error = ""
+        yield  # muestra el spinner antes de la llamada HTTP
+        try:
+            await self._cargar_importes(auth.token)
+        finally:
+            self.importes_cargando = False
 
     @rx.event
     def set_sort_cuotas(self, columna: str):
