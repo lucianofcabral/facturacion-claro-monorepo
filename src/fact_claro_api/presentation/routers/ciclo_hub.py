@@ -28,6 +28,7 @@ from fact_claro_api.application.use_cases.documentos import DocumentosCicloUseCa
 from fact_claro_api.application.use_cases.importes import ImportesCicloUseCase
 from fact_claro_api.domain.dto.consultas import (
     CobranzaCuotaDetalle,
+    ConsumoCicloCobranza,
     ConsumoCicloDetalle,
     ConsumoCicloResumen,
 )
@@ -313,3 +314,13 @@ def consumos_detalle(
 ) -> list[ConsumoCicloDetalle]:
     """Consumos del ciclo desglosados por línea, plan y concepto."""
     return CicloConsumosUseCase(uow).detalle(ciclo_id)
+
+
+@router.get("/consumos/cobranza", response_model=list[ConsumoCicloCobranza])
+def consumos_cobranza(
+    ciclo_id: int,
+    uow: UnitOfWorkPort = Depends(get_uow),
+    _: object = Depends(get_current_user),
+) -> list[ConsumoCicloCobranza]:
+    """Consumos del ciclo consolidados por cobranza (tabla viva)."""
+    return CicloConsumosUseCase(uow).por_cobranza(ciclo_id)

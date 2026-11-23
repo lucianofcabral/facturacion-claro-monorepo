@@ -1,5 +1,6 @@
 from fact_claro_api.domain.dto.consultas import (
     ConsumoCandidato,
+    ConsumoCicloCobranza,
     ConsumoCicloDetalle,
     ConsumoCicloResumen,
     ConsumoLineaDetalle,
@@ -291,6 +292,10 @@ class CicloConsumosUseCase:
                     linea.nro_linea,
                     {
                         "nro_linea": linea.nro_linea,
+                        "cod_cobranza": (
+                            linea.cobranza.cod_cobranza if linea.cobranza else None
+                        ),
+                        "cobranza": linea.cobranza.cobranza if linea.cobranza else None,
                         "condicion": linea.condicion.value if linea.condicion else None,
                         "propietario": linea.propietario,
                         "usuario": linea.usuario,
@@ -305,6 +310,8 @@ class CicloConsumosUseCase:
             resultado = [
                 ConsumoCicloResumen(
                     nro_linea=f["nro_linea"],
+                    cod_cobranza=f["cod_cobranza"],
+                    cobranza=f["cobranza"],
                     condicion=f["condicion"],
                     propietario=f["propietario"],
                     usuario=f["usuario"],
@@ -315,6 +322,78 @@ class CicloConsumosUseCase:
                 for f in agrupado.values()
             ]
             resultado.sort(key=lambda r: r.nro_linea)
+            return resultado
+
+    def por_cobranza(self, ciclo_id: int) -> list[ConsumoCicloCobranza]:
+        """Consumo del ciclo consolidado por cobranza (una fila por cobranza).
+
+        Agrega, sin filtrar por condición, las mismas métricas que el listado
+        de productores: líneas, equipos con cuotas, y los importes de consumos
+        (solo los que van al cobrador, ``equipo_id IS NULL``) y de cuotas por
+        separado. Las líneas sin cobranza se agrupan bajo ``cod_cobranza="—"``.
+        """
+        with self.uow as uow:
+            ciclo = uow.ciclos.get_x_id(ciclo_id)
+            if ciclo is None:
+                raise EntidadNoEncontradaError(f"No existe el ciclo {ciclo_id}")
+            consumos = uow.consumo_lineas.get_consumos(
+                anio=ciclo.anio, mes=ciclo.mes, sin_equipo=True
+            )
+            cuotas = uow.cuota_equipos.get_cuotas(anio=ciclo.anio, mes=ciclo.mes)
+
+            agrupado: dict[tuple[str, str | None], dict] = {}
+
+            def fila(cobranza) -> dict:
+                cod = cobranza.cod_cobranza if cobranza else "—"
+                nombre = cobranza.cobranza if cobranza else None
+                return agrupado.setdefault(
+                    (cod, nombre),
+                    {
+                        "cod_cobranza": cod,
+                        "cobranza": nombre,
+                        "lineas": set(),
+                        "equipos": set(),
+                        "consumos_neto": 0.0,
+                        "consumos_impuestos": 0.0,
+                        "consumos_bruto": 0.0,
+                        "cuotas_neto": 0.0,
+                        "cuotas_impuestos": 0.0,
+                        "cuotas_bruto": 0.0,
+                    },
+                )
+
+            for c in consumos:
+                f = fila(c.linea.cobranza)
+                f["lineas"].add(c.linea.nro_linea)
+                f["consumos_neto"] += float(c.monto_neto or 0.0)
+                f["consumos_impuestos"] += float(c.monto_impuestos or 0.0)
+                f["consumos_bruto"] += float(c.monto_bruto or 0.0)
+
+            for cuota in cuotas:
+                f = fila(cuota.equipo.cobranza)
+                if cuota.equipo.linea is not None:
+                    f["lineas"].add(cuota.equipo.linea.nro_linea)
+                f["equipos"].add(cuota.equipo.id)
+                f["cuotas_neto"] += float(cuota.monto_cuota_neto or 0.0)
+                f["cuotas_impuestos"] += float(cuota.monto_cuota_impuestos or 0.0)
+                f["cuotas_bruto"] += float(cuota.monto_cuota_bruto or 0.0)
+
+            resultado = [
+                ConsumoCicloCobranza(
+                    cod_cobranza=f["cod_cobranza"],
+                    cobranza=f["cobranza"],
+                    lineas=len(f["lineas"]),
+                    equipos=len(f["equipos"]),
+                    consumos_neto=round(f["consumos_neto"], 2),
+                    consumos_impuestos=round(f["consumos_impuestos"], 2),
+                    consumos_bruto=round(f["consumos_bruto"], 2),
+                    cuotas_neto=round(f["cuotas_neto"], 2),
+                    cuotas_impuestos=round(f["cuotas_impuestos"], 2),
+                    cuotas_bruto=round(f["cuotas_bruto"], 2),
+                )
+                for f in agrupado.values()
+            ]
+            resultado.sort(key=lambda r: r.cod_cobranza)
             return resultado
 
     def detalle(self, ciclo_id: int) -> list[ConsumoCicloDetalle]:

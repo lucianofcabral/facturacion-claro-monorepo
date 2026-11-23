@@ -21,6 +21,7 @@ from fact_claro_api.domain.domain_enums import CondicionEnum, TipoFacturaEnum
 from fact_claro_api.domain.dto.create import DatasetCreate, DocumentoCreate
 from fact_claro_api.domain.entities import (
     CicloEntity,
+    CobranzaEntity,
     ConceptoEntity,
     ConsumoLineaEntity,
     CuotaEquipoEntity,
@@ -571,6 +572,8 @@ def test_get_consumos_resumen_consolida_por_linea() -> None:
     assert resp.json() == [
         {
             "nro_linea": "1122334455",
+            "cod_cobranza": None,
+            "cobranza": None,
             "condicion": "SM",
             "propietario": "Acme SA",
             "usuario": "Juan Perez",
@@ -621,11 +624,49 @@ def test_get_consumos_detalle_desglosa_por_plan_y_concepto() -> None:
     ]
 
 
+def test_get_consumos_cobranza_consolida_por_cobranza() -> None:
+    uow = _uow()
+    ciclo = uow.ciclos.get_x_id(CICLO_ID)
+    cobranza = CobranzaEntity(id=1, cod_cobranza="CB1", cobranza="Cobranza Uno")
+    linea_sm = LineaEntity(
+        id=1, nro_linea="1122334455", condicion=CondicionEnum.SM, cobranza=cobranza
+    )
+    linea_prod = LineaEntity(
+        id=2,
+        nro_linea="9988776655",
+        condicion=CondicionEnum.PRODUCTORES,
+        cobranza=cobranza,
+    )
+    plan = PlanEntity(id=1, id_plan="P001", descripcion="Plan A")
+    concepto = ConceptoEntity(id=1, id_concepto="C01")
+    _consumo(uow, 1, linea_sm, ciclo, plan=plan, concepto=concepto)
+    _consumo(uow, 2, linea_prod, ciclo, plan=plan, concepto=concepto)
+
+    resp = _client(uow).get(f"/ciclos/{CICLO_ID}/consumos/cobranza")
+
+    assert resp.status_code == 200
+    assert resp.json() == [
+        {
+            "cod_cobranza": "CB1",
+            "cobranza": "Cobranza Uno",
+            "lineas": 2,
+            "equipos": 0,
+            "consumos_neto": 20.0,
+            "consumos_impuestos": 4.0,
+            "consumos_bruto": 24.0,
+            "cuotas_neto": 0.0,
+            "cuotas_impuestos": 0.0,
+            "cuotas_bruto": 0.0,
+        }
+    ]
+
+
 def test_get_consumos_de_ciclo_inexistente_devuelve_404() -> None:
     client = _client(_uow())
 
     assert client.get("/ciclos/999/consumos/resumen").status_code == 404
     assert client.get("/ciclos/999/consumos/detalle").status_code == 404
+    assert client.get("/ciclos/999/consumos/cobranza").status_code == 404
 
 
 def _snapshot_general(uow: FakeUnitOfWork, cierre, *, neto: float = 100.0):

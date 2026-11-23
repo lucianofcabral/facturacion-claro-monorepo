@@ -360,12 +360,36 @@ class ConsumoCicloResumen(BaseModel):
     """
 
     nro_linea: str
+    cod_cobranza: str | None
+    cobranza: str | None
     condicion: str | None
     propietario: str | None
     usuario: str | None
     neto: float
     impuestos: float
     bruto: float
+
+
+class ConsumoCicloCobranza(BaseModel):
+    """Consumos de un ciclo consolidados por cobranza (tabla viva, no snapshot).
+
+    Una fila por cobranza, con las mismas métricas que el listado de
+    productores: cantidad de líneas, cantidad de equipos con cuotas, y los
+    importes de consumos y de cuotas por separado. Los consumos solo incluyen
+    los que van al cobrador (``equipo_id IS NULL``). Las líneas sin cobranza
+    se agrupan bajo ``cod_cobranza="—"``.
+    """
+
+    cod_cobranza: str
+    cobranza: str | None
+    lineas: int
+    equipos: int
+    consumos_neto: float
+    consumos_impuestos: float
+    consumos_bruto: float
+    cuotas_neto: float
+    cuotas_impuestos: float
+    cuotas_bruto: float
 
 
 class ConsumoCicloDetalle(BaseModel):

@@ -32,12 +32,14 @@ from fact_claro_api.application.use_cases.documentos import DocumentosCicloUseCa
 from fact_claro_api.domain.domain_enums import CondicionEnum, TipoFacturaEnum
 from fact_claro_api.domain.dto.consultas import (
     CobranzaCuotaDetalle,
+    ConsumoCicloCobranza,
     ConsumoCicloDetalle,
     ConsumoCicloResumen,
 )
 from fact_claro_api.domain.dto.create import DocumentoCreate
 from fact_claro_api.domain.entities import (
     CicloEntity,
+    CobranzaEntity,
     ConceptoEntity,
     ConsumoLineaEntity,
     CuotaEquipoEntity,
@@ -72,6 +74,7 @@ def _linea(
     condicion: CondicionEnum | None = None,
     propietario: str | None = None,
     usuario: str | None = None,
+    cobranza: CobranzaEntity | None = None,
 ) -> LineaEntity:
     return LineaEntity(
         id=linea_id,
@@ -79,6 +82,7 @@ def _linea(
         condicion=condicion,
         propietario=propietario,
         usuario=usuario,
+        cobranza=cobranza,
     )
 
 
@@ -93,6 +97,7 @@ def _consumo(
     neto: float = 10.0,
     impuestos: float = 2.0,
     bruto: float = 12.0,
+    equipo_id: int | None = None,
 ) -> ConsumoLineaEntity:
     factura = FacturaEntity(
         id=consumo_id,
@@ -107,6 +112,7 @@ def _consumo(
             linea=linea,
             concepto=concepto,
             plan=plan,
+            equipo_id=equipo_id,
             cantidad=1.0,
             monto_neto=neto,
             monto_impuestos=impuestos,
@@ -382,12 +388,14 @@ class TestCuotasCiclo:
 class TestCicloConsumosResumen:
     def test_agrupa_por_linea_y_suma_neto_impuestos_y_bruto(self, uow):
         ciclo = uow.ciclos.seed(2026, 10)
+        cobranza = CobranzaEntity(id=1, cod_cobranza="CB1", cobranza="Cobranza Uno")
         linea_concejo = _linea(
             1,
             "0011223344",
             condicion=CondicionEnum.CONCEJO,
             propietario="Concejo Deliberante",
             usuario="Maria Diaz",
+            cobranza=cobranza,
         )
         linea_sm = _linea(
             2,
@@ -418,6 +426,8 @@ class TestCicloConsumosResumen:
         assert resumen == [
             ConsumoCicloResumen(
                 nro_linea="0011223344",
+                cod_cobranza="CB1",
+                cobranza="Cobranza Uno",
                 condicion="Concejo",
                 propietario="Concejo Deliberante",
                 usuario="Maria Diaz",
@@ -427,6 +437,8 @@ class TestCicloConsumosResumen:
             ),
             ConsumoCicloResumen(
                 nro_linea="1122334455",
+                cod_cobranza=None,
+                cobranza=None,
                 condicion="SM",
                 propietario="Acme SA",
                 usuario="Juan Perez",
@@ -436,6 +448,8 @@ class TestCicloConsumosResumen:
             ),
             ConsumoCicloResumen(
                 nro_linea="5566778899",
+                cod_cobranza=None,
+                cobranza=None,
                 condicion=None,
                 propietario=None,
                 usuario=None,
@@ -558,6 +572,166 @@ class TestCicloConsumosDetalle:
     def test_ciclo_inexistente_lanza_error(self, uow):
         with pytest.raises(EntidadNoEncontradaError, match="No existe el ciclo 999"):
             CicloConsumosUseCase(uow).detalle(999)
+
+
+class TestCicloConsumosCobranza:
+    @staticmethod
+    def _cuota(
+        uow: FakeUnitOfWork,
+        ciclo: CicloEntity,
+        *,
+        equipo_id: int,
+        nro_linea: str,
+        nro_cuota: int,
+        cobranza: CobranzaEntity,
+        neto: float = 50.0,
+        impuestos: float = 10.0,
+        bruto: float = 60.0,
+    ) -> CuotaEquipoEntity:
+        equipo = EquipoEntity(
+            id=equipo_id,
+            linea=LineaEntity(id=equipo_id, nro_linea=nro_linea, cobranza=cobranza),
+            cobranza=cobranza,
+            descripcion="Equipo de prueba",
+            aniomes_primera_cuota=202501,
+            cant_cuotas=12,
+        )
+        cuota = CuotaEquipoEntity(
+            equipo=equipo,
+            ciclo=ciclo,
+            nro_cuota=nro_cuota,
+            condicion=CondicionEnum.SM,
+            monto_cuota_neto=neto,
+            monto_cuota_impuestos=impuestos,
+            monto_cuota_bruto=bruto,
+        )
+        uow.cuota_equipos._por_clave[(equipo_id, ciclo.id)] = cuota
+        return cuota
+
+    def test_agrupa_por_cobranza_consumos_y_cuotas_separados(self, uow):
+        ciclo = uow.ciclos.seed(2026, 10)
+        cobranza_a = CobranzaEntity(id=1, cod_cobranza="CB1", cobranza="Cobranza Uno")
+        cobranza_b = CobranzaEntity(id=2, cod_cobranza="CB2", cobranza="Cobranza Dos")
+        # Dos líneas de distinta condición en la misma cobranza suman consumos.
+        linea_sm = _linea(1, "1122334455", condicion=CondicionEnum.SM, cobranza=cobranza_a)
+        linea_prod = _linea(
+            2, "9988776655", condicion=CondicionEnum.PRODUCTORES, cobranza=cobranza_a
+        )
+        linea_concejo = _linea(3, "5566778899", condicion=CondicionEnum.CONCEJO, cobranza=cobranza_b)
+        _consumo(uow, 1, linea_sm, ciclo, neto=10.0, impuestos=2.0, bruto=12.0)
+        _consumo(uow, 2, linea_prod, ciclo, neto=100.0, impuestos=21.0, bruto=121.0)
+        _consumo(uow, 3, linea_concejo, ciclo, neto=1.0, impuestos=0.21, bruto=1.21)
+        # Cuotas: un equipo en cada cobranza.
+        self._cuota(
+            uow, ciclo, equipo_id=10, nro_linea="1122334455", nro_cuota=1,
+            cobranza=cobranza_a,
+        )
+        self._cuota(
+            uow, ciclo, equipo_id=11, nro_linea="5566778899", nro_cuota=1,
+            cobranza=cobranza_b, neto=30.0, impuestos=6.0, bruto=36.0,
+        )
+
+        por_cobranza = CicloConsumosUseCase(uow).por_cobranza(ciclo.id)
+
+        assert por_cobranza == [
+            ConsumoCicloCobranza(
+                cod_cobranza="CB1",
+                cobranza="Cobranza Uno",
+                lineas=2,
+                equipos=1,
+                consumos_neto=110.0,
+                consumos_impuestos=23.0,
+                consumos_bruto=133.0,
+                cuotas_neto=50.0,
+                cuotas_impuestos=10.0,
+                cuotas_bruto=60.0,
+            ),
+            ConsumoCicloCobranza(
+                cod_cobranza="CB2",
+                cobranza="Cobranza Dos",
+                lineas=1,
+                equipos=1,
+                consumos_neto=1.0,
+                consumos_impuestos=0.21,
+                consumos_bruto=1.21,
+                cuotas_neto=30.0,
+                cuotas_impuestos=6.0,
+                cuotas_bruto=36.0,
+            ),
+        ]
+
+    def test_consumos_de_equipo_no_van_al_cobrador(self, uow):
+        ciclo = uow.ciclos.seed(2026, 10)
+        cobranza = CobranzaEntity(id=1, cod_cobranza="CB1", cobranza="Cobranza Uno")
+        linea = _linea(1, "1122334455", condicion=CondicionEnum.SM, cobranza=cobranza)
+        _consumo(uow, 1, linea, ciclo, neto=10.0, impuestos=2.0, bruto=12.0)
+        # Consumo asociado a un equipo: no suma a los consumos del cobrador.
+        _consumo(
+            uow, 2, linea, ciclo, neto=1000.0, impuestos=210.0, bruto=1210.0,
+            equipo_id=99,
+        )
+
+        por_cobranza = CicloConsumosUseCase(uow).por_cobranza(ciclo.id)
+
+        assert por_cobranza == [
+            ConsumoCicloCobranza(
+                cod_cobranza="CB1",
+                cobranza="Cobranza Uno",
+                lineas=1,
+                equipos=0,
+                consumos_neto=10.0,
+                consumos_impuestos=2.0,
+                consumos_bruto=12.0,
+                cuotas_neto=0.0,
+                cuotas_impuestos=0.0,
+                cuotas_bruto=0.0,
+            )
+        ]
+
+    def test_lineas_sin_cobranza_se_agrupan_bajo_guion(self, uow):
+        ciclo = uow.ciclos.seed(2026, 10)
+        linea_sin_cobranza = _linea(1, "1122334455", condicion=CondicionEnum.SM)
+        _consumo(uow, 1, linea_sin_cobranza, ciclo, neto=10.0, impuestos=2.0, bruto=12.0)
+
+        por_cobranza = CicloConsumosUseCase(uow).por_cobranza(ciclo.id)
+
+        assert por_cobranza == [
+            ConsumoCicloCobranza(
+                cod_cobranza="—",
+                cobranza=None,
+                lineas=1,
+                equipos=0,
+                consumos_neto=10.0,
+                consumos_impuestos=2.0,
+                consumos_bruto=12.0,
+                cuotas_neto=0.0,
+                cuotas_impuestos=0.0,
+                cuotas_bruto=0.0,
+            )
+        ]
+
+    def test_solo_incluye_consumos_del_ciclo(self, uow):
+        ciclo = uow.ciclos.seed(2026, 10)
+        otro = uow.ciclos.seed(2026, 11)
+        cobranza = CobranzaEntity(id=1, cod_cobranza="CB1", cobranza="Cobranza Uno")
+        linea = _linea(1, "1122334455", condicion=CondicionEnum.SM, cobranza=cobranza)
+        _consumo(uow, 1, linea, ciclo, neto=10.0, impuestos=2.0, bruto=12.0)
+        _consumo(uow, 2, linea, otro, neto=1000.0, impuestos=210.0, bruto=1210.0)
+
+        por_cobranza = CicloConsumosUseCase(uow).por_cobranza(ciclo.id)
+
+        assert [(r.cod_cobranza, r.consumos_bruto) for r in por_cobranza] == [
+            ("CB1", 12.0)
+        ]
+
+    def test_ciclo_sin_consumos_devuelve_lista_vacia(self, uow):
+        ciclo = uow.ciclos.seed(2026, 10)
+
+        assert CicloConsumosUseCase(uow).por_cobranza(ciclo.id) == []
+
+    def test_ciclo_inexistente_lanza_error(self, uow):
+        with pytest.raises(EntidadNoEncontradaError, match="No existe el ciclo 999"):
+            CicloConsumosUseCase(uow).por_cobranza(999)
 
 
 _EXPORTACIONES = [
