@@ -3158,6 +3158,7 @@ class CicloDetalleState(rx.State):
                 "nro_linea": str(cuota.get("nro_linea") or "—"),
                 "condicion": str(cuota.get("condicion") or "—"),
                 "bruto": _formatear_monto(cuota.get("bruto")),
+                "equipo_id": int(cuota.get("equipo_id") or 0),
             }
             for cuota in self.cuotas_ordenadas
         ]
@@ -5915,6 +5916,366 @@ class EquiposState(rx.State):
         self.edit_cuotas = filas
         self.recalcular_guardando = False
         self.recalcular_confirmando = False
+
+
+class AsociarState(rx.State):
+    """Pantalla de asociación manual de consumos con equipos.
+
+    Dos tablas: consumos (paginados server-side, con estado sin/con equipo) y
+    equipos (resumen). Asociar = seleccionar consumos + un equipo; desasociar =
+    seleccionar consumos ya asociados.
+    """
+
+    ESTADO_SIN_EQUIPO = "sin_equipo"
+    ESTADO_CON_EQUIPO = "con_equipo"
+
+    # --- Consumos (paginación server-side) ---
+    consumos: list[dict] = []
+    consumos_total: int = 0
+    consumos_pagina: int = 1
+    consumos_por_pagina: int = 20
+    consumos_cargando: bool = False
+    estado: str = ESTADO_SIN_EQUIPO
+    filtro_nro_linea: str = ""
+    filtro_concepto: str = ""
+    filtro_ciclo: str = ""  # anio_mes (AAAAMM) o "" para todos
+    ciclos: list[dict] = []  # alimenta los combos de ciclo
+
+    # --- Equipos ---
+    equipos: list[dict] = []
+    equipos_cargando: bool = False
+    filtro_equipo_nro_linea: str = ""
+    filtro_equipo_primera_cuota: str = ""  # anio_mes (AAAAMM) o "" para todos
+
+    # --- Selección y feedback ---
+    seleccion_consumos: list[int] = []
+    equipo_seleccionado_id: int = 0
+    guardando: bool = False
+    mensaje: str = ""
+    error: str = ""
+
+    @rx.var
+    def consumos_total_paginas(self) -> int:
+        if self.consumos_por_pagina <= 0:
+            return 1
+        return max(1, -(-self.consumos_total // self.consumos_por_pagina))
+
+    @rx.var
+    def consumos_filas(self) -> list[dict]:
+        """Filas de consumos con montos formateados para la tabla."""
+        return [
+            {
+                "id": int(c.get("id") or 0),
+                "nro_linea": str(c.get("nro_linea") or "—"),
+                "id_concepto": str(c.get("id_concepto") or "—"),
+                "concepto": str(c.get("concepto") or "—"),
+                "monto_bruto": _formatear_monto(c.get("monto_bruto")),
+                "equipo_id": int(c.get("equipo_id") or 0),
+                "equipo_descripcion": str(c.get("equipo_descripcion") or "—"),
+            }
+            for c in self.consumos
+        ]
+
+    @rx.var
+    def equipos_filas(self) -> list[dict]:
+        """Filas de equipos resumen con montos formateados para la tabla."""
+        return [
+            {
+                "id": int(e.get("id") or 0),
+                "nro_linea": str(e.get("nro_linea") or "—"),
+                "descripcion": str(e.get("descripcion") or "—"),
+                "aniomes_primera_cuota": str(e.get("aniomes_primera_cuota") or "—"),
+                "valor_bruto": _formatear_monto(e.get("valor_bruto")),
+                "valor_cuota_bruto": _formatear_monto(e.get("valor_cuota_bruto")),
+            }
+            for e in self.equipos
+        ]
+
+    @rx.var
+    def ciclo_opciones(self) -> list[dict]:
+        """Opciones de ciclo (value = anio_mes AAAAMM) para los combos."""
+        return [
+            {
+                "value": str(c.get("anio_mes") or ""),
+                "label": f"{int(c.get('anio') or 0)}-{int(c.get('mes') or 0):02d}",
+            }
+            for c in sorted(
+                self.ciclos, key=lambda c: int(c.get("anio_mes") or 0), reverse=True
+            )
+            if c.get("anio_mes")
+        ]
+
+    def _filtro_ciclo_anio_mes(self) -> tuple[int | None, int | None]:
+        """Convierte ``filtro_ciclo`` (AAAAMM) en (anio, mes)."""
+        if not self.filtro_ciclo:
+            return None, None
+        try:
+            anio_mes = int(self.filtro_ciclo)
+        except ValueError:
+            return None, None
+        return anio_mes // 100, anio_mes % 100
+
+    async def _fetch_consumos(self, token: str):
+        """Helper (no event): trae la página actual de consumos."""
+        try:
+            anio, mes = self._filtro_ciclo_anio_mes()
+            pagina = await api.list_consumos_asociacion(
+                token,
+                nro_linea=self.filtro_nro_linea or None,
+                concepto=self.filtro_concepto or None,
+                anio=anio,
+                mes=mes,
+                estado=self.estado,
+                page=self.consumos_pagina,
+                page_size=self.consumos_por_pagina,
+            )
+            self.consumos = pagina.get("filas") or []
+            self.consumos_total = int(pagina.get("total") or 0)
+            self.error = ""
+        except api.ApiError as exc:
+            self.error = exc.detail
+            self.consumos = []
+            self.consumos_total = 0
+
+    async def _fetch_equipos(self, token: str):
+        """Helper (no event): trae los equipos en formato resumen."""
+        try:
+            aniomes = (
+                int(self.filtro_equipo_primera_cuota)
+                if self.filtro_equipo_primera_cuota
+                else None
+            )
+            self.equipos = await api.list_equipos_resumen(
+                token,
+                nro_linea=self.filtro_equipo_nro_linea or None,
+                aniomes_primera_cuota=aniomes,
+            )
+            self.error = ""
+        except api.ApiError as exc:
+            self.error = exc.detail
+            self.equipos = []
+
+    async def _fetch_ciclos(self, token: str):
+        """Helper (no event): trae los ciclos para los combos de filtro."""
+        try:
+            # La API limita por_pagina a 100; pedir 200 devuelve 422 y deja los
+            # combos de ciclo vacíos (solo "Todos").
+            data = await api.list_ciclos(token, 1, 100)
+            self.ciclos = data.get("items") or []
+        except api.ApiError:
+            self.ciclos = []
+
+    @rx.event
+    async def load(self):
+        """Carga consumos, equipos y ciclos (on_load de la página)."""
+        auth = await self.get_state(AuthState)
+        if not auth.token:
+            self.error = "Sesión no iniciada."
+            return
+        self.consumos_cargando = True
+        self.equipos_cargando = True
+        yield
+        await self._fetch_ciclos(auth.token)
+        await self._fetch_consumos(auth.token)
+        await self._fetch_equipos(auth.token)
+        self.consumos_cargando = False
+        self.equipos_cargando = False
+
+    @rx.event
+    async def set_estado(self, value: str):
+        """Alterna sin_equipo/con_equipo y recarga la primera página."""
+        if value not in (self.ESTADO_SIN_EQUIPO, self.ESTADO_CON_EQUIPO):
+            return
+        self.estado = value
+        self.seleccion_consumos = []
+        self.consumos_pagina = 1
+        auth = await self.get_state(AuthState)
+        if not auth.token:
+            return
+        yield
+        await self._fetch_consumos(auth.token)
+
+    @rx.event
+    async def set_filtro_nro_linea(self, value: str):
+        self.filtro_nro_linea = value
+        self.consumos_pagina = 1
+        auth = await self.get_state(AuthState)
+        if not auth.token:
+            return
+        yield
+        await self._fetch_consumos(auth.token)
+
+    @rx.event
+    async def set_filtro_concepto(self, value: str):
+        self.filtro_concepto = value
+        self.consumos_pagina = 1
+        auth = await self.get_state(AuthState)
+        if not auth.token:
+            return
+        yield
+        await self._fetch_consumos(auth.token)
+
+    @rx.event
+    async def set_filtro_ciclo(self, value: str):
+        self.filtro_ciclo = value
+        self.consumos_pagina = 1
+        auth = await self.get_state(AuthState)
+        if not auth.token:
+            return
+        yield
+        await self._fetch_consumos(auth.token)
+
+    @rx.event
+    async def set_filtro_equipo_nro_linea(self, value: str):
+        self.filtro_equipo_nro_linea = value
+        auth = await self.get_state(AuthState)
+        if not auth.token:
+            return
+        yield
+        await self._fetch_equipos(auth.token)
+
+    @rx.event
+    async def set_filtro_equipo_primera_cuota(self, value: str):
+        self.filtro_equipo_primera_cuota = value
+        auth = await self.get_state(AuthState)
+        if not auth.token:
+            return
+        yield
+        await self._fetch_equipos(auth.token)
+
+    @rx.event
+    async def usar_consumo(self, consumo_id: int):
+        """Traslada nro de línea y ciclo del consumo a los filtros de equipos."""
+        consumo = next(
+            (c for c in self.consumos if int(c.get("id") or 0) == consumo_id),
+            None,
+        )
+        if consumo is None:
+            return
+        self.filtro_equipo_nro_linea = str(consumo.get("nro_linea") or "")
+        anio = int(consumo.get("anio") or 0)
+        mes = int(consumo.get("mes") or 0)
+        self.filtro_equipo_primera_cuota = (
+            str(anio * 100 + mes) if anio and mes else ""
+        )
+        auth = await self.get_state(AuthState)
+        if not auth.token:
+            return
+        yield
+        await self._fetch_equipos(auth.token)
+
+    @rx.event
+    async def usar_equipo(self, equipo_id: int):
+        """Traslada nro de línea y primera cuota del equipo a los filtros de
+        consumos (cross-filter inverso a ``usar_consumo``).
+
+        La tabla de consumos queda en "Sin equipo" para mostrar los candidatos
+        a asociar a ese equipo (asociar solo aplica sobre consumos sin equipo).
+        """
+        equipo = next(
+            (e for e in self.equipos if int(e.get("id") or 0) == equipo_id),
+            None,
+        )
+        if equipo is None:
+            return
+        self.filtro_nro_linea = str(equipo.get("nro_linea") or "")
+        self.filtro_ciclo = str(equipo.get("aniomes_primera_cuota") or "")
+        self.estado = self.ESTADO_SIN_EQUIPO
+        self.consumos_pagina = 1
+        self.seleccion_consumos = []
+        auth = await self.get_state(AuthState)
+        if not auth.token:
+            return
+        yield
+        await self._fetch_consumos(auth.token)
+
+    @rx.event
+    async def consumos_pagina_anterior(self):
+        if self.consumos_pagina <= 1:
+            return
+        self.consumos_pagina -= 1
+        auth = await self.get_state(AuthState)
+        if not auth.token:
+            return
+        yield
+        await self._fetch_consumos(auth.token)
+
+    @rx.event
+    async def consumos_pagina_siguiente(self):
+        if self.consumos_pagina >= self.consumos_total_paginas:
+            return
+        self.consumos_pagina += 1
+        auth = await self.get_state(AuthState)
+        if not auth.token:
+            return
+        yield
+        await self._fetch_consumos(auth.token)
+
+    @rx.event
+    def toggle_consumo(self, consumo_id: int, checked: bool):
+        """Agrega/quita un consumo de la selección."""
+        seleccion = [c for c in self.seleccion_consumos if c != consumo_id]
+        if checked:
+            seleccion.append(consumo_id)
+        self.seleccion_consumos = seleccion
+        self.mensaje = ""
+        self.error = ""
+
+    @rx.event
+    def seleccionar_equipo(self, equipo_id: int):
+        self.equipo_seleccionado_id = equipo_id
+        self.mensaje = ""
+        self.error = ""
+
+    @rx.event
+    async def asociar(self):
+        """Asocia la selección de consumos al equipo elegido."""
+        if not self.seleccion_consumos:
+            self.error = "Seleccioná al menos un consumo."
+            return
+        if not self.equipo_seleccionado_id:
+            self.error = "Seleccioná un equipo."
+            return
+        auth = await self.get_state(AuthState)
+        if not auth.token:
+            self.error = "Sesión no iniciada."
+            return
+        self.guardando = True
+        yield
+        try:
+            await api.asociar_consumos(
+                auth.token, self.seleccion_consumos, self.equipo_seleccionado_id
+            )
+            self.mensaje = f"{len(self.seleccion_consumos)} consumo(s) asociado(s)."
+            self.seleccion_consumos = []
+            self.equipo_seleccionado_id = 0
+            await self._fetch_consumos(auth.token)
+        except api.ApiError as exc:
+            self.error = exc.detail
+        finally:
+            self.guardando = False
+
+    @rx.event
+    async def desasociar(self):
+        """Quita la relación de los consumos seleccionados."""
+        if not self.seleccion_consumos:
+            self.error = "Seleccioná al menos un consumo."
+            return
+        auth = await self.get_state(AuthState)
+        if not auth.token:
+            self.error = "Sesión no iniciada."
+            return
+        self.guardando = True
+        yield
+        try:
+            await api.desasociar_consumos(auth.token, self.seleccion_consumos)
+            self.mensaje = f"{len(self.seleccion_consumos)} consumo(s) desasociado(s)."
+            self.seleccion_consumos = []
+            await self._fetch_consumos(auth.token)
+        except api.ApiError as exc:
+            self.error = exc.detail
+        finally:
+            self.guardando = False
 
 
 # Import al final a propósito: ``components/__init__`` importa ``layout``, que a

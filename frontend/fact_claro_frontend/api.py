@@ -1044,3 +1044,107 @@ async def delete_equipo_cuota(token: str, equipo_id: int, ciclo_id: int) -> None
     if response.status_code != httpx.codes.NO_CONTENT:
         raise ApiError(_error_detail(response), response.status_code)
     return None
+
+
+# --- Asociación de consumos con equipos -------------------------------------
+
+
+async def list_consumos_asociacion(
+    token: str,
+    *,
+    nro_linea: str | None = None,
+    concepto: str | None = None,
+    anio: int | None = None,
+    mes: int | None = None,
+    estado: str = "sin_equipo",
+    page: int = 1,
+    page_size: int = 20,
+) -> dict[str, Any]:
+    """Consumos paginados para asociar/desasociar (``GET /asociacion/consumos``).
+
+    Devuelve ``{"filas": [...], "total": N}``.
+    """
+    params: dict[str, Any] = {"estado": estado, "page": page, "page_size": page_size}
+    if nro_linea:
+        params["nro_linea"] = nro_linea
+    if concepto:
+        params["concepto"] = concepto
+    if anio is not None:
+        params["anio"] = anio
+    if mes is not None:
+        params["mes"] = mes
+    try:
+        async with _new_client() as client:
+            response = await client.get(
+                "/asociacion/consumos",
+                params=params,
+                headers=auth_headers(token),
+            )
+    except httpx.HTTPError as exc:
+        raise ApiError("No se pudo conectar con la API.") from exc
+    if response.status_code != httpx.codes.OK:
+        raise ApiError(_error_detail(response), response.status_code)
+    return response.json()
+
+
+async def list_equipos_resumen(
+    token: str,
+    *,
+    nro_linea: str | None = None,
+    descripcion: str | None = None,
+    aniomes_primera_cuota: int | None = None,
+) -> list[dict[str, Any]]:
+    """Equipos en formato resumen (``GET /asociacion/equipos``)."""
+    params: dict[str, Any] = {}
+    if nro_linea:
+        params["nro_linea"] = nro_linea
+    if descripcion:
+        params["descripcion"] = descripcion
+    if aniomes_primera_cuota is not None:
+        params["aniomes_primera_cuota"] = aniomes_primera_cuota
+    try:
+        async with _new_client() as client:
+            response = await client.get(
+                "/asociacion/equipos",
+                params=params,
+                headers=auth_headers(token),
+            )
+    except httpx.HTTPError as exc:
+        raise ApiError("No se pudo conectar con la API.") from exc
+    if response.status_code != httpx.codes.OK:
+        raise ApiError(_error_detail(response), response.status_code)
+    return response.json()
+
+
+async def asociar_consumos(
+    token: str, consumo_ids: list[int], equipo_id: int
+) -> None:
+    """Asocia varios consumos a un equipo (``POST /asociacion/asociar``)."""
+    try:
+        async with _new_client() as client:
+            response = await client.post(
+                "/asociacion/asociar",
+                json={"consumo_ids": consumo_ids, "equipo_id": equipo_id},
+                headers=auth_headers(token),
+            )
+    except httpx.HTTPError as exc:
+        raise ApiError("No se pudo conectar con la API.") from exc
+    if response.status_code != httpx.codes.NO_CONTENT:
+        raise ApiError(_error_detail(response), response.status_code)
+    return None
+
+
+async def desasociar_consumos(token: str, consumo_ids: list[int]) -> None:
+    """Desasocia varios consumos (``POST /asociacion/desasociar``)."""
+    try:
+        async with _new_client() as client:
+            response = await client.post(
+                "/asociacion/desasociar",
+                json={"consumo_ids": consumo_ids},
+                headers=auth_headers(token),
+            )
+    except httpx.HTTPError as exc:
+        raise ApiError("No se pudo conectar con la API.") from exc
+    if response.status_code != httpx.codes.NO_CONTENT:
+        raise ApiError(_error_detail(response), response.status_code)
+    return None
