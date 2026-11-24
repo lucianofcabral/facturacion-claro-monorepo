@@ -353,6 +353,7 @@ class TestCuotasCiclo:
                 nro_linea="1122334455",
                 condicion="SM",
                 bruto=121.0,
+                equipo_id=2,
             ),
             CobranzaCuotaDetalle(
                 nro_cuota=2,
@@ -362,6 +363,7 @@ class TestCuotasCiclo:
                 nro_linea="9988776655",
                 condicion="SM",
                 bruto=242.0,
+                equipo_id=1,
             ),
         ]
 

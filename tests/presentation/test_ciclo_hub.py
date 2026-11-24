@@ -528,6 +528,7 @@ def test_get_cuotas_devuelve_las_cuotas_del_ciclo() -> None:
             "nro_linea": "1122334455",
             "condicion": "SM",
             "bruto": 121.0,
+            "equipo_id": 2,
         },
         {
             "nro_cuota": 2,
@@ -537,6 +538,7 @@ def test_get_cuotas_devuelve_las_cuotas_del_ciclo() -> None:
             "nro_linea": "9988776655",
             "condicion": "SM",
             "bruto": 121.0,
+            "equipo_id": 1,
         },
     ]
 

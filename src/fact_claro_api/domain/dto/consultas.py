@@ -261,6 +261,8 @@ class CobranzaCuotaDetalle(BaseModel):
 
     `cant_cuotas` es el total de cuotas del equipo (para mostrar
     "nro_cuota de cant_cuotas"); `ciclo` es el `anio_mes` del ciclo.
+    `equipo_id` identifica al equipo de la cuota: es la clave del link
+    form→form para abrir su formulario desde la tabla de cuotas.
     """
 
     nro_cuota: int
@@ -270,6 +272,7 @@ class CobranzaCuotaDetalle(BaseModel):
     nro_linea: str
     condicion: str | None
     bruto: float
+    equipo_id: int
 
 
 class EquipoCuotaDetalle(BaseModel):

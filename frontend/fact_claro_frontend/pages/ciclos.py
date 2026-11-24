@@ -1466,6 +1466,17 @@ def ciclo_detalle_tab_importes() -> rx.Component:
 # --- Pestaña "Equipos y cuotas" ----------------------------------------------
 
 
+def _href_equipo_cuota(cuota) -> rx.Var:
+    """URL del equipo de una cuota (form→form) para abrir su formulario.
+
+    Misma convención que la apertura de equipos desde el detalle de cobranza
+    (``/equipos?equipo_id=<id>``): la página de Equipos lee ``?equipo_id=`` en
+    su ``on_load`` y abre el diálogo de edición. ``use_json=False`` evita las
+    comillas que ``to_string()`` agrega a los strings.
+    """
+    return "/equipos?equipo_id=" + cuota["equipo_id"].to_string(use_json=False)
+
+
 def ciclo_detalle_tabla_cuotas() -> rx.Component:
     """Cuotas de los equipos del ciclo."""
     return rx.box(
@@ -1514,6 +1525,7 @@ def ciclo_detalle_tabla_cuotas() -> rx.Component:
                         CicloDetalleState.cuotas_sort_dir,
                         CicloDetalleState.set_sort_cuotas,
                     ),
+                    rx.table.column_header_cell(""),
                 ),
             ),
             rx.table.body(
@@ -1526,6 +1538,22 @@ def ciclo_detalle_tabla_cuotas() -> rx.Component:
                         rx.table.cell(cuota["nro_linea"]),
                         rx.table.cell(cuota["condicion"]),
                         rx.table.cell(cuota["bruto"]),
+                        rx.table.cell(
+                            rx.cond(
+                                cuota["equipo_id"],
+                                rx.link(
+                                    rx.button(
+                                        rx.icon("external-link", size=14),
+                                        "Abrir",
+                                        size="1",
+                                        variant="soft",
+                                    ),
+                                    href=_href_equipo_cuota(cuota),
+                                    underline="none",
+                                ),
+                                rx.text("—", size="2", color=rx.color("gray", 11)),
+                            ),
+                        ),
                     ),
                 ),
             ),

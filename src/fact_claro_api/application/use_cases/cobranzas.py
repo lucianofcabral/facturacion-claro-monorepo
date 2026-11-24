@@ -176,6 +176,7 @@ class CobranzaDetalleUseCase:
                     nro_linea=cuota.equipo.linea.nro_linea,
                     condicion=cuota.condicion.value if cuota.condicion else None,
                     bruto=float(cuota.monto_cuota_bruto),
+                    equipo_id=cuota.equipo.id,
                 )
                 for cuota in uow.cobranzas.get_cuotas_equipos(cod_cobranza)
             ]
@@ -203,6 +204,7 @@ class CuotasCicloUseCase:
                     nro_linea=cuota.equipo.linea.nro_linea,
                     condicion=cuota.condicion.value if cuota.condicion else None,
                     bruto=float(cuota.monto_cuota_bruto),
+                    equipo_id=cuota.equipo.id,
                 )
                 for cuota in cuotas
             ]
