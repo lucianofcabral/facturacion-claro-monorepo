@@ -56,10 +56,7 @@ def nav_items() -> rx.Component:
         nav_link("Líneas", "smartphone", "/catalogos/lineas"),
         nav_link("Equipos", "hard-drive", "/equipos"),
         nav_section("Operación"),
-        nav_link("Ciclos", "calendar", "/ciclos"),
         nav_link("Asociar consumos", "link", "/asociar"),
-        nav_link("Resumen por línea", "chart-column", "/resumen"),
-        nav_link("Importar", "upload", "/importar"),
         rx.cond(
             AuthState.es_admin,
             rx.fragment(

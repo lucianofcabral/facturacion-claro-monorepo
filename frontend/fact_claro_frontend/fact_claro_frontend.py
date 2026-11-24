@@ -11,10 +11,7 @@ from .pages import (
     catalogos,
     ciclos,
     equipos,
-    home,
-    importar,
     login,
-    resumen,
     usuarios,
 )
 from .state import (
@@ -27,7 +24,6 @@ from .state import (
     EquiposState,
     LineasState,
     PlanesState,
-    ResumenState,
     UsuariosState,
 )
 
@@ -42,11 +38,13 @@ app.add_page(
 )
 
 # Privadas: layout + guard de sesión.
+# Inicio = grilla de ciclos (el "Ciclos" del menú dejó de existir como item
+# separado: la home lo reemplaza).
 app.add_page(
-    home.home_page,
+    ciclos.ciclos_page,
     route="/",
     title="Inicio · Fact Claro",
-    on_load=AuthState.check_auth,
+    on_load=[AuthState.check_auth, CiclosState.load],
 )
 app.add_page(
     catalogos.conceptos_page,
@@ -96,18 +94,6 @@ app.add_page(
     route="/ciclos",
     title="Ciclos · Fact Claro",
     on_load=[AuthState.check_auth, CiclosState.load],
-)
-app.add_page(
-    importar.importar_page,
-    route="/importar",
-    title="Importar ciclo · Fact Claro",
-    on_load=[AuthState.check_auth],
-)
-app.add_page(
-    resumen.resumen_page,
-    route="/resumen",
-    title="Resumen por línea · Fact Claro",
-    on_load=[AuthState.check_auth, ResumenState.load],
 )
 app.add_page(
     usuarios.usuarios_page,

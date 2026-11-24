@@ -2,7 +2,6 @@
 
 import reflex as rx
 
-from ..components.layout import shell
 from ..state import ImportarState
 
 UPLOAD_ID = "importar_ciclo"
@@ -117,32 +116,18 @@ def importar_resultado() -> rx.Component:
     )
 
 
-def importar_page() -> rx.Component:
-    return shell(
-        rx.vstack(
-            rx.heading("Importar ciclo", size="7", as_="h1"),
-            rx.text(
-                "Subí el CSV comprimido de un ciclo para cargar sus facturas, "
-                "líneas y consumos.",
-                size="3",
-                color=rx.color("gray", 11),
-            ),
-            spacing="2",
-            width="100%",
-            align="start",
-        ),
-        rx.cond(
-            ImportarState.error != "",
-            rx.text(
-                ImportarState.error,
-                size="2",
-                color=rx.color("red", 11),
-                width="100%",
-            ),
-            rx.fragment(),
-        ),
-        rx.card(
+def importar_dialog() -> rx.Component:
+    """Diálogo de importación de un ciclo, abierto desde Inicio."""
+    return rx.dialog.root(
+        rx.dialog.content(
+            rx.dialog.title("Importar ciclo"),
             rx.vstack(
+                rx.text(
+                    "Subí el CSV comprimido (.gz) de un ciclo para cargar sus "
+                    "facturas, líneas y consumos.",
+                    size="2",
+                    color=rx.color("gray", 11),
+                ),
                 importar_dropzone(),
                 importar_opciones(),
                 rx.button(
@@ -158,15 +143,33 @@ def importar_page() -> rx.Component:
                     disabled=ImportarState.importando,
                     size="3",
                 ),
+                rx.cond(
+                    ImportarState.error != "",
+                    rx.text(
+                        ImportarState.error,
+                        size="2",
+                        color=rx.color("red", 11),
+                        width="100%",
+                    ),
+                    rx.fragment(),
+                ),
+                rx.cond(
+                    ImportarState.resultado_items.length() > 0,
+                    importar_resultado(),
+                    rx.fragment(),
+                ),
+                rx.hstack(
+                    rx.dialog.close(
+                        rx.button("Cerrar", variant="soft", color_scheme="gray")
+                    ),
+                    justify="end",
+                    width="100%",
+                ),
                 spacing="4",
                 width="100%",
                 align="start",
             ),
-            width="100%",
         ),
-        rx.cond(
-            ImportarState.resultado_items.length() > 0,
-            importar_resultado(),
-            rx.fragment(),
-        ),
+        open=ImportarState.importar_abierto,
+        on_open_change=ImportarState.set_importar_abierto,
     )

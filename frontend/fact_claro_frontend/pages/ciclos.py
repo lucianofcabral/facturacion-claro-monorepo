@@ -17,8 +17,10 @@ from ..state import (
     CONSUMOS_SUBVISTA_POR_LINEA,
     CicloDetalleState,
     CiclosState,
+    ImportarState,
 )
 from .catalogos import paginacion_detalle
+from .importar import importar_dialog
 
 # Valores de las pestañas del hub del ciclo (rx.tabs.trigger/content).
 TAB_CIERRES = "cierres"
@@ -144,17 +146,28 @@ def ciclos_paginacion() -> rx.Component:
 
 def ciclos_page() -> rx.Component:
     return shell(
-        rx.vstack(
-            rx.heading("Ciclos", size="7", as_="h1"),
-            rx.text(
-                "Ciclos de facturación y sus cierres.",
-                size="3",
-                color=rx.color("gray", 11),
+        rx.hstack(
+            rx.vstack(
+                rx.heading("Ciclos", size="7", as_="h1"),
+                rx.text(
+                    "Ciclos de facturación y sus cierres.",
+                    size="3",
+                    color=rx.color("gray", 11),
+                ),
+                spacing="2",
+                align="start",
             ),
-            spacing="2",
+            rx.spacer(),
+            rx.button(
+                rx.icon("upload", size=16),
+                "Importar ciclo",
+                on_click=ImportarState.abrir_importar,
+                variant="soft",
+            ),
             width="100%",
-            align="start",
+            align="center",
         ),
+        importar_dialog(),
         rx.cond(
             CiclosState.error != "",
             rx.text(

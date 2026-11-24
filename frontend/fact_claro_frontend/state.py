@@ -2501,183 +2501,6 @@ class CiclosState(rx.State):
         return CiclosState.load(self.pagina + 1)
 
 
-class ResumenState(rx.State):
-    """Resumen por línea de un ciclo, filtrado por cobranzas (solo lectura)."""
-
-    ciclos_activos: list[dict] = []
-    ciclo_id: int = 0
-    cobranzas: list[dict] = []
-    seleccionadas: list[str] = []
-    columnas: list[str] = []
-    filas: list[dict] = []
-    cargando: bool = False
-    error: str = ""
-
-    # Orden por columna: la clave es el nombre de la columna clickeada.
-    sort_col: str = ""
-    sort_dir: str = "asc"
-
-    @rx.var
-    def ciclo_opciones(self) -> list[dict]:
-        """Opciones del select de ciclo: value = id (str), label YYYY-MM."""
-        return [
-            {
-                "value": str(ciclo.get("id")),
-                "label": (
-                    f"{ciclo.get('anio')}-{int(ciclo.get('mes') or 0):02d}"
-                    f" — {ciclo.get('nombre_largo') or ''}"
-                ),
-            }
-            for ciclo in self.ciclos_activos
-        ]
-
-    @rx.var
-    def cobranzas_opciones(self) -> list[dict]:
-        """Checkboxes de cobranza: código + etiqueta legible."""
-        return [
-            {
-                "cod_cobranza": str(c.get("cod_cobranza") or ""),
-                "label": (
-                    f"{c.get('cod_cobranza') or ''} — {c.get('cobranza') or ''}"
-                ),
-            }
-            for c in self.cobranzas
-        ]
-
-    @rx.var
-    def filas_ordenadas(self) -> list[dict]:
-        """Filas del resumen ordenadas por la columna activa.
-
-        ``filas`` viene de la API con los tipos reales (int/float/str), así que
-        el orden es el correcto antes de convertirlas a texto.
-        """
-        return ordenar_filas(self.filas, self.sort_col, self.sort_dir)
-
-    @rx.var
-    def resumen_celdas(self) -> list[list[str]]:
-        """Filas del resumen ya convertidas a texto, en el orden de ``columnas``."""
-        return [
-            [_formatear_celda(fila.get(columna)) for columna in self.columnas]
-            for fila in self.filas_ordenadas
-        ]
-
-    @rx.event
-    def set_sort(self, columna: str):
-        """Ordena por ``columna``; repetir la misma columna alterna asc/desc."""
-        if self.sort_col == columna:
-            self.sort_dir = "desc" if self.sort_dir == "asc" else "asc"
-        else:
-            self.sort_col = columna
-            self.sort_dir = "asc"
-
-    async def _cargar_cobranzas(self, token: str):
-        """Helper (no event): trae las cobranzas del snapshot del ciclo."""
-        if not self.ciclo_id:
-            self.cobranzas = []
-            return
-        try:
-            self.cobranzas = await api.list_resumen_cobranzas(token, self.ciclo_id)
-        except api.ApiError as exc:
-            self.cobranzas = []
-            self.error = exc.detail
-
-    async def _recargar_resumen(self, token: str):
-        """Helper (no event): pide el resumen con las cobranzas elegidas."""
-        if not self.ciclo_id or not self.seleccionadas:
-            self.columnas = []
-            self.filas = []
-            return
-        try:
-            data = await api.get_resumen(
-                token, self.ciclo_id, list(self.seleccionadas)
-            )
-        except api.ApiError as exc:
-            self.columnas = []
-            self.filas = []
-            self.error = exc.detail
-            return
-        self.columnas = data.get("columnas") or []
-        self.filas = data.get("filas") or []
-
-    @rx.event
-    async def load(self):
-        """Trae los ciclos activos y selecciona el primero con sus cobranzas."""
-        auth = await self.get_state(AuthState)
-        if not auth.token:
-            # Sin sesión no se llama a la API (check_auth ya redirige al login).
-            self.ciclos_activos = []
-            self.ciclo_id = 0
-            self.cobranzas = []
-            self.seleccionadas = []
-            self.columnas = []
-            self.filas = []
-            self.error = ""
-            return
-        self.cargando = True
-        self.error = ""
-        yield  # muestra el spinner antes de la llamada HTTP
-        try:
-            self.ciclos_activos = await api.list_ciclos_activos(auth.token)
-        except api.ApiError as exc:
-            self.ciclos_activos = []
-            self.ciclo_id = 0
-            self.cobranzas = []
-            self.seleccionadas = []
-            self.columnas = []
-            self.filas = []
-            self.error = exc.detail
-            self.cargando = False
-            return
-        self.seleccionadas = []
-        self.columnas = []
-        self.filas = []
-        if self.ciclos_activos:
-            self.ciclo_id = int(self.ciclos_activos[0].get("id") or 0)
-            await self._cargar_cobranzas(auth.token)
-        else:
-            self.ciclo_id = 0
-            self.cobranzas = []
-        self.cargando = False
-
-    @rx.event
-    async def seleccionar_ciclo(self, valor: str):
-        """Cambia de ciclo: limpia la selección y carga sus cobranzas."""
-        auth = await self.get_state(AuthState)
-        if not auth.token:
-            self.error = "Sesión no iniciada."
-            return
-        self.ciclo_id = int(valor or 0)
-        self.seleccionadas = []
-        self.columnas = []
-        self.filas = []
-        self.error = ""
-        self.cargando = True
-        yield
-        await self._cargar_cobranzas(auth.token)
-        self.cargando = False
-
-    @rx.event
-    async def toggle_cobranza(self, cod_cobranza: str, value: bool):
-        """Agrega/quita una cobranza de la selección y recarga el resumen.
-
-        ``value`` es el estado del checkbox (los argumentos no pasados al
-        handler los completa el trigger, ver "partial arguments").
-        """
-        auth = await self.get_state(AuthState)
-        if not auth.token:
-            self.error = "Sesión no iniciada."
-            return
-        seleccion = [c for c in self.seleccionadas if c != cod_cobranza]
-        if value:
-            seleccion.append(cod_cobranza)
-        self.seleccionadas = seleccion
-        self.error = ""
-        self.cargando = True
-        yield
-        await self._recargar_resumen(auth.token)
-        self.cargando = False
-
-
 class CicloDetalleState(rx.State):
     """Detalle de un ciclo como hub: encabezado, factura y asiento PDF,
     resumen por línea, estado/cierre, importes y cuotas del ciclo.
@@ -4191,6 +4014,7 @@ class ImportarState(AuthState):
     importando: bool = False
     resultado: dict = {}
     error: str = ""
+    importar_abierto: bool = False
 
     @rx.var
     def resultado_items(self) -> list[dict]:
@@ -4229,6 +4053,23 @@ class ImportarState(AuthState):
         if not nombre.lower().endswith(".gz"):
             return None, "El archivo debe ser un .gz (CSV comprimido)."
         return archivo, ""
+
+    @rx.event
+    def abrir_importar(self):
+        """Abre el diálogo de importación con el formulario limpio."""
+        self.importar_abierto = True
+        self.archivo_nombre = ""
+        self.forzar = False
+        self._limpiar_mensajes()
+
+    @rx.event
+    def set_importar_abierto(self, value: bool):
+        """Refleja el cierre del diálogo y limpia archivo/mensajes."""
+        self.importar_abierto = value
+        if not value:
+            self.archivo_nombre = ""
+            self.forzar = False
+            self._limpiar_mensajes()
 
     @rx.event
     async def handle_upload(self, files: list[rx.UploadFile]):
@@ -4281,6 +4122,8 @@ class ImportarState(AuthState):
             self.importando = False
             return
         self.importando = False
+        # Refresca la grilla de Inicio para que aparezca el ciclo importado.
+        yield CiclosState.load
 
 
 class UsuariosState(AuthState):
