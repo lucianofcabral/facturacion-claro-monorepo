@@ -137,6 +137,9 @@ def to_consumo_linea_entity(consumo: ConsumoLineaOrm) -> ConsumoLineaEntity:
         concepto=to_concepto_entity(consumo.concepto),
         plan=to_plan_entity(consumo.plan) if consumo.plan is not None else None,
         equipo_id=consumo.equipo_id,
+        equipo_descripcion=(
+            consumo.equipo.descripcion if consumo.equipo is not None else None
+        ),
         cantidad=consumo.cantidad,
         monto_neto=consumo.monto_neto,
         monto_impuestos=consumo.monto_impuestos,

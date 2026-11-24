@@ -12,6 +12,7 @@ from fact_claro_api.application.use_cases.equipos import (
     EliminarCuotaEquipoUseCase,
     GuardarCuotasEquipoUseCase,
     ListarCuotasEquipoUseCase,
+    ListarEquiposResumenUseCase,
     NuevoEquipoUseCase,
     RecalcularCuotasEquipoUseCase,
 )
@@ -1080,3 +1081,57 @@ class TestGuardarCuotasEquipo:
 
         assert uow.cuota_equipos.get_cuotas(equipo_id=EQUIPO_ID) == []
         assert uow.committed is False
+
+
+class TestListarEquiposResumenUseCase:
+    def test_resumen_con_nro_linea_y_valores(self, uow):
+        uow.equipos.set_directo(
+            EquipoEntity(
+                id=20,
+                linea=LineaEntity(id=2, nro_linea="1122334455"),
+                descripcion="iPhone 15",
+                aniomes_primera_cuota=202601,
+                valor_equipo_bruto=500.0,
+            )
+        )
+
+        resumenes = ListarEquiposResumenUseCase(uow).execute()
+
+        assert len(resumenes) == 1
+        r = resumenes[0]
+        assert r.nro_linea == "1122334455"
+        assert r.descripcion == "iPhone 15"
+        assert r.aniomes_primera_cuota == 202601
+        assert r.valor_bruto == 500.0
+        assert r.valor_cuota_bruto is None
+
+    def test_valor_cuota_bruto_del_primer_ciclo(self, uow):
+        _seed_equipo(uow)
+        ciclos = _seed_ciclos(uow, [202601])
+        _seed_cuota(uow, ciclos[202601].id, nro_cuota=1, bruto="150.00")
+
+        resumen = ListarEquiposResumenUseCase(uow).execute()[0]
+
+        assert resumen.valor_cuota_bruto == 150.0
+
+    def test_filtra_por_nro_linea_like(self, uow):
+        uow.equipos.set_directo(
+            EquipoEntity(
+                id=30,
+                linea=LineaEntity(id=3, nro_linea="1111111111"),
+                descripcion="Equipo A",
+                aniomes_primera_cuota=202601,
+            )
+        )
+        uow.equipos.set_directo(
+            EquipoEntity(
+                id=31,
+                linea=LineaEntity(id=4, nro_linea="2222222222"),
+                descripcion="Equipo B",
+                aniomes_primera_cuota=202601,
+            )
+        )
+
+        resumenes = ListarEquiposResumenUseCase(uow).execute(nro_linea_like="111")
+
+        assert [r.id for r in resumenes] == [30]

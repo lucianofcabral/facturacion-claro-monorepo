@@ -176,6 +176,7 @@ class ConsumoLineaEntity(BaseModel):
     concepto: ConceptoEntity
     plan: PlanEntity | None
     equipo_id: int | None = None
+    equipo_descripcion: str | None = None
     cantidad: float | None = 0.0
     monto_neto: float | None = 0
     monto_impuestos: float | None = 0

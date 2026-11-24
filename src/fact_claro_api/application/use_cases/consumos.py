@@ -49,6 +49,7 @@ def _a_candidato(consumo) -> ConsumoCandidato:
     return ConsumoCandidato(
         id=consumo.id,
         nro_linea=consumo.linea.nro_linea,
+        id_concepto=consumo.concepto.id_concepto if consumo.concepto else None,
         concepto=(
             consumo.concepto.concepto or consumo.concepto.id_concepto
             if consumo.concepto
@@ -56,6 +57,7 @@ def _a_candidato(consumo) -> ConsumoCandidato:
         ),
         monto_bruto=float(consumo.monto_bruto or 0.0),
         equipo_id=consumo.equipo_id,
+        equipo_descripcion=consumo.equipo_descripcion,
         nro_serie=None,
         anio=ciclo.anio,
         mes=ciclo.mes,
@@ -74,6 +76,7 @@ class ListarConsumosParaAsociar:
         concepto_like: str | None = None,
         anio: int | None = None,
         mes: int | None = None,
+        solo_equipo: bool = False,
     ) -> list[ConsumoCandidato]:
         nro_linea_like = (nro_linea_like or "").strip() or None
         concepto_like = (concepto_like or "").strip() or None
@@ -83,7 +86,8 @@ class ListarConsumosParaAsociar:
                 mes=mes,
                 nro_linea_like=nro_linea_like,
                 concepto_like=concepto_like,
-                sin_equipo=True,
+                sin_equipo=not solo_equipo,
+                solo_equipo=solo_equipo,
             )
             return [_a_candidato(c) for c in consumos]
 
@@ -93,10 +97,11 @@ class ListarConsumosParaAsociar:
         concepto_like: str | None = None,
         anio: int | None = None,
         mes: int | None = None,
+        solo_equipo: bool = False,
         page: int = 1,
         page_size: int = 20,
     ) -> PaginaConsumos:
-        """Devuelve una página de consumos sin equipo + el total.
+        """Devuelve una página de consumos + el total.
 
         Pagina en la base (LIMIT/OFFSET + COUNT) para no traer todo a memoria.
         """
@@ -111,14 +116,16 @@ class ListarConsumosParaAsociar:
                 mes=mes,
                 nro_linea_like=nro_linea_like,
                 concepto_like=concepto_like,
-                sin_equipo=True,
+                sin_equipo=not solo_equipo,
+                solo_equipo=solo_equipo,
             )
             consumos = uow.consumo_lineas.get_consumos(
                 anio=anio,
                 mes=mes,
                 nro_linea_like=nro_linea_like,
                 concepto_like=concepto_like,
-                sin_equipo=True,
+                sin_equipo=not solo_equipo,
+                solo_equipo=solo_equipo,
                 limit=page_size,
                 offset=offset,
             )
@@ -157,6 +164,29 @@ class AsociarConsumosAEquipos:
             for consumo_id in consumo_ids:
                 uow.consumo_lineas.update(
                     ConsumoLineaEdit(id=consumo_id, equipo_id=equipo_id)
+                )
+            uow.commit()
+
+
+class DesasociarConsumos:
+    """Desasocia varios consumos (equipo_id=None) en una sola transacción.
+
+    Valida que cada consumo exista antes de tocar ninguno; si alguno no
+    existe, no desasocia ninguno (atómico).
+    """
+
+    def __init__(self, uow: UnitOfWorkPort):
+        self.uow = uow
+
+    def execute(self, consumo_ids: list[int]) -> None:
+        with self.uow as uow:
+            for consumo_id in consumo_ids:
+                if uow.consumo_lineas.get_x_id(consumo_id) is None:
+                    raise ConsumoLineaNoEncontradoError(consumo_id)
+
+            for consumo_id in consumo_ids:
+                uow.consumo_lineas.update(
+                    ConsumoLineaEdit(id=consumo_id, equipo_id=None)
                 )
             uow.commit()
 

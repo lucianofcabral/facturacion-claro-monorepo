@@ -421,6 +421,7 @@ class ConsumoRepoPort(Protocol):
         nro_linea_like: str | None = None,
         concepto_like: str | None = None,
         sin_equipo: bool = False,
+        solo_equipo: bool = False,
         limit: int | None = None,
         offset: int | None = None,
     ) -> list[ConsumoLineaEntity]: ...
@@ -435,6 +436,7 @@ class ConsumoRepoPort(Protocol):
         nro_linea_like: str | None = None,
         concepto_like: str | None = None,
         sin_equipo: bool = False,
+        solo_equipo: bool = False,
     ) -> int: ...
 
     def get_resumen_tipo_plan(self, anio_mes: int) -> list[ConsumoPorTipo]: ...

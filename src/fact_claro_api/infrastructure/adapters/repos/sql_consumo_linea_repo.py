@@ -56,6 +56,7 @@ class SqlAlchemyConsumoLineaRepository:
         nro_linea_like: str | None = None,
         concepto_like: str | None = None,
         sin_equipo: bool = False,
+        solo_equipo: bool = False,
     ):
         """SELECT base de consumos con joins y filtros (sin options/order/limit)."""
         stmt = select(ConsumoLineaOrm).join(FacturaOrm).join(CicloOrm)
@@ -98,6 +99,8 @@ class SqlAlchemyConsumoLineaRepository:
             stmt = stmt.where(LineaOrm.condicion == condicion.value)
         if sin_equipo:
             stmt = stmt.where(ConsumoLineaOrm.equipo_id.is_(None))
+        elif solo_equipo:
+            stmt = stmt.where(ConsumoLineaOrm.equipo_id.is_not(None))
         return stmt
 
     def get_consumos(
@@ -112,6 +115,7 @@ class SqlAlchemyConsumoLineaRepository:
         nro_linea_like: str | None = None,
         concepto_like: str | None = None,
         sin_equipo: bool = False,
+        solo_equipo: bool = False,
         limit: int | None = None,
         offset: int | None = None,
     ) -> list[ConsumoLineaEntity]:
@@ -127,12 +131,14 @@ class SqlAlchemyConsumoLineaRepository:
                 nro_linea_like=nro_linea_like,
                 concepto_like=concepto_like,
                 sin_equipo=sin_equipo,
+                solo_equipo=solo_equipo,
             )
             .options(
                 selectinload(ConsumoLineaOrm.factura).selectinload(FacturaOrm.ciclo),
                 selectinload(ConsumoLineaOrm.linea).selectinload(LineaOrm.cobranza),
                 selectinload(ConsumoLineaOrm.concepto),
                 selectinload(ConsumoLineaOrm.plan),
+                selectinload(ConsumoLineaOrm.equipo),
             )
             .order_by(ConsumoLineaOrm.id)
         )
@@ -155,6 +161,7 @@ class SqlAlchemyConsumoLineaRepository:
         nro_linea_like: str | None = None,
         concepto_like: str | None = None,
         sin_equipo: bool = False,
+        solo_equipo: bool = False,
     ) -> int:
         """Cantidad de consumos que matchean los filtros (sin limit/offset)."""
         stmt = self._base_consumos_stmt(
@@ -168,6 +175,7 @@ class SqlAlchemyConsumoLineaRepository:
             nro_linea_like=nro_linea_like,
             concepto_like=concepto_like,
             sin_equipo=sin_equipo,
+            solo_equipo=solo_equipo,
         )
         stmt = stmt.with_only_columns(func.count()).order_by(None)
         return self.session.execute(stmt).scalar_one()

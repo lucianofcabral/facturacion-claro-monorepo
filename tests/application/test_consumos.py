@@ -5,6 +5,7 @@ import pytest
 from fact_claro_api.application.use_cases.consumos import (
     AsociarConsumoAEquipo,
     AsociarConsumosAEquipos,
+    DesasociarConsumos,
     LineaConsumosUseCase,
     ListarConsumosParaAsociar,
 )
@@ -58,6 +59,7 @@ def _crear_consumo(
     linea: LineaEntity,
     *,
     equipo_id: int | None = None,
+    equipo_descripcion: str | None = None,
     monto_bruto: float = 121.0,
     anio: int = 2026,
     mes: int = 1,
@@ -86,6 +88,7 @@ def _crear_consumo(
         concepto=concepto,
         plan=None,
         equipo_id=equipo_id,
+        equipo_descripcion=equipo_descripcion,
         monto_bruto=monto_bruto,
     )
     return uow.consumo_lineas.seed(consumo)
@@ -177,6 +180,30 @@ class TestAsociarConsumosAEquipos:
             AsociarConsumosAEquipos(uow).execute([c1.id], 999)
 
 
+class TestDesasociarConsumos:
+    def test_desasocia_varios_consumos(self, uow):
+        linea = _crear_linea(uow)
+        equipo = _crear_equipo(uow, linea)
+        c1 = _crear_consumo(uow, linea, equipo_id=equipo.id, consumo_id=840)
+        c2 = _crear_consumo(uow, linea, equipo_id=equipo.id, consumo_id=841)
+
+        DesasociarConsumos(uow).execute([c1.id, c2.id])
+
+        assert uow.commit_count == 1
+        assert uow.consumo_lineas.get_x_id(840).equipo_id is None
+        assert uow.consumo_lineas.get_x_id(841).equipo_id is None
+
+    def test_consumo_inexistente_no_desasocia_ninguno(self, uow):
+        linea = _crear_linea(uow)
+        equipo = _crear_equipo(uow, linea)
+        c1 = _crear_consumo(uow, linea, equipo_id=equipo.id, consumo_id=850)
+
+        with pytest.raises(ConsumoLineaNoEncontradoError):
+            DesasociarConsumos(uow).execute([c1.id, 999])
+
+        assert uow.consumo_lineas.get_x_id(850).equipo_id == equipo.id
+
+
 class TestListarConsumosParaAsociar:
     def test_filtro_like_por_nro_linea(self, uow):
         linea_a = _crear_linea(uow, "1111111111")
@@ -234,6 +261,47 @@ class TestListarConsumosParaAsociar:
         ultima = ListarConsumosParaAsociar(uow).execute_paginado(page=3, page_size=10)
         assert ultima.total == 25
         assert [c.id for c in ultima.filas] == list(range(1020, 1025))
+
+    def test_solo_equipo_lista_asociados(self, uow):
+        linea = _crear_linea(uow, "1111111111")
+        equipo = _crear_equipo(uow, linea)
+        _crear_consumo(uow, linea, consumo_id=900)  # sin equipo
+        _crear_consumo(
+            uow,
+            linea,
+            equipo_id=equipo.id,
+            equipo_descripcion="iPhone 15",
+            consumo_id=901,
+        )
+        _crear_consumo(
+            uow,
+            linea,
+            equipo_id=equipo.id,
+            equipo_descripcion="iPhone 15",
+            consumo_id=902,
+        )
+
+        resultado = ListarConsumosParaAsociar(uow).execute(solo_equipo=True)
+
+        assert {c.id for c in resultado} == {901, 902}
+        assert all(c.equipo_id == equipo.id for c in resultado)
+
+    def test_candidato_expone_id_concepto_y_equipo(self, uow):
+        linea = _crear_linea(uow)
+        equipo = _crear_equipo(uow, linea)
+        _crear_consumo(
+            uow,
+            linea,
+            equipo_id=equipo.id,
+            equipo_descripcion="iPhone 15",
+            consumo_id=910,
+        )
+
+        candidato = ListarConsumosParaAsociar(uow).execute(solo_equipo=True)[0]
+
+        assert candidato.id_concepto == "DAT001"
+        assert candidato.concepto == "Datos"
+        assert candidato.equipo_descripcion == "iPhone 15"
 
 
 class TestLineaConsumos:

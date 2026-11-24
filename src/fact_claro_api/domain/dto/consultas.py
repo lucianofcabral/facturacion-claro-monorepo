@@ -161,13 +161,20 @@ class ConsumoPorTipo(BaseModel):
 
 
 class ConsumoCandidato(BaseModel):
-    """Un consumo individual con datos planos para la UI de detección."""
+    """Un consumo individual con datos planos para la UI de detección.
+
+    `concepto` es la descripción del concepto (o el `id_concepto` si no hay
+    descripción); `id_concepto` es el código del concepto; `equipo_descripcion`
+    es la descripción del equipo asociado (vacía si el consumo no tiene equipo).
+    """
 
     id: int
     nro_linea: str
+    id_concepto: str | None
     concepto: str | None
     monto_bruto: float
     equipo_id: int | None
+    equipo_descripcion: str | None = None
     nro_serie: str | None
     anio: int | None = None
     mes: int | None = None

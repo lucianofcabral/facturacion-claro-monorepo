@@ -1160,6 +1160,7 @@ class FakeConsumoLineaRepo:
         nro_linea_like = kwargs.get("nro_linea_like")
         concepto_like = kwargs.get("concepto_like")
         sin_equipo = kwargs.get("sin_equipo", False)
+        solo_equipo = kwargs.get("solo_equipo", False)
         result = []
         for c in self._por_id.values():
             if anio is not None and c.factura.ciclo.anio != anio:
@@ -1177,6 +1178,8 @@ class FakeConsumoLineaRepo:
                 if concepto_like.lower() not in texto.lower():
                     continue
             if sin_equipo and c.equipo_id is not None:
+                continue
+            if solo_equipo and c.equipo_id is None:
                 continue
             result.append(c)
         return result

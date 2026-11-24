@@ -10,6 +10,7 @@ from fastapi.middleware.cors import CORSMiddleware
 
 from fact_claro_api.presentation.errors import register_exception_handlers
 from fact_claro_api.presentation.routers import (
+    asociacion,
     auth,
     catalogos,
     ciclo_hub,
@@ -35,6 +36,7 @@ def create_app() -> FastAPI:
     register_exception_handlers(app)
 
     app.include_router(auth.router)
+    app.include_router(asociacion.router)
     app.include_router(ciclos.router)
     app.include_router(facturas.router)
     app.include_router(resumen.router)

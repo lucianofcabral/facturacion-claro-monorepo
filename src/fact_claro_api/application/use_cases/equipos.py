@@ -1,7 +1,7 @@
 from decimal import Decimal
 
 from fact_claro_api.domain.domain_enums import CondicionEnum
-from fact_claro_api.domain.dto.consultas import EquipoCuotaDetalle
+from fact_claro_api.domain.dto.consultas import EquipoCuotaDetalle, EquipoResumen
 from fact_claro_api.domain.dto.create import (
     CuotaEquipoCreate,
     CuotaEquipoGuardarItemCreate,
@@ -210,6 +210,33 @@ class ListarEquiposUseCase:
     def execute(self) -> list[EquipoEntity]:
         with self.uow as uow:
             return uow.equipos.get_equipos()
+
+
+class ListarEquiposResumenUseCase:
+    """Equipos en formato resumen para la tabla de asociación de consumos.
+
+    Trae el valor bruto del equipo y el monto bruto de su cuota del primer
+    ciclo (nro_cuota=1), con filtros opcionales de búsqueda por línea,
+    descripción y ciclo de primera cuota.
+    """
+
+    def __init__(self, uow: UnitOfWorkPort):
+        self.uow: UnitOfWorkPort = uow
+
+    def execute(
+        self,
+        nro_linea_like: str | None = None,
+        descripcion_like: str | None = None,
+        aniomes_primera_cuota: int | None = None,
+    ) -> list[EquipoResumen]:
+        nro_linea_like = (nro_linea_like or "").strip() or None
+        descripcion_like = (descripcion_like or "").strip() or None
+        with self.uow as uow:
+            return uow.equipos.get_equipos_resumen(
+                nro_linea_like=nro_linea_like,
+                descripcion_like=descripcion_like,
+                aniomes_primera_cuota=aniomes_primera_cuota,
+            )
 
 
 class EditarEquipoUseCase:
