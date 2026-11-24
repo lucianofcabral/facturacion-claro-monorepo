@@ -1599,6 +1599,9 @@ class LineasState(rx.State):
     editando: bool = False
     edit_id: int = 0
     edit_cobranza: str = TIPO_VACIO
+    # Buscador de cobranza de la edición (popover + filtro al tipear; única opción).
+    edit_cobranza_busqueda: str = ""
+    edit_cobranza_combo_abierto: bool = False
     edit_condicion: str = TIPO_VACIO
     edit_propietario: str = ""
     edit_usuario: str = ""
@@ -1635,6 +1638,9 @@ class LineasState(rx.State):
     nuevo_abierto: bool = False
     nuevo_nro_linea: str = ""
     nuevo_cobranza: str = TIPO_VACIO
+    # Buscador de cobranza del alta (popover + filtro al tipear; única opción).
+    nuevo_cobranza_busqueda: str = ""
+    nuevo_cobranza_combo_abierto: bool = False
     nuevo_condicion: str = TIPO_VACIO
     nuevo_propietario: str = ""
     nuevo_usuario: str = ""
@@ -1839,6 +1845,45 @@ class LineasState(rx.State):
             for c in self.cobranzas_opciones
         ]
 
+    @rx.var
+    def nuevo_cobranza_opciones(self) -> list[dict]:
+        """Opciones del buscador de cobranza del alta, filtradas al tipear."""
+        termino = self.nuevo_cobranza_busqueda.strip().lower()
+        if not termino:
+            return self.cobranza_opciones_select
+        return [
+            c for c in self.cobranza_opciones_select if termino in c["label"].lower()
+        ]
+
+    @rx.var
+    def edit_cobranza_opciones(self) -> list[dict]:
+        """Opciones del buscador de cobranza de la edición, filtradas al tipear."""
+        termino = self.edit_cobranza_busqueda.strip().lower()
+        if not termino:
+            return self.cobranza_opciones_select
+        return [
+            c for c in self.cobranza_opciones_select if termino in c["label"].lower()
+        ]
+
+    @rx.var
+    def nuevo_cobranza_etiqueta(self) -> str:
+        """Label de la cobranza elegida en el alta (texto del trigger)."""
+        return self._etiqueta_cobranza(self.nuevo_cobranza)
+
+    @rx.var
+    def edit_cobranza_etiqueta(self) -> str:
+        """Label de la cobranza elegida en la edición (texto del trigger)."""
+        return self._etiqueta_cobranza(self.edit_cobranza)
+
+    def _etiqueta_cobranza(self, valor: str) -> str:
+        """Label legible de un id de cobranza, o "" si no hay selección."""
+        if valor == TIPO_VACIO:
+            return ""
+        for opcion in self.cobranza_opciones_select:
+            if opcion["value"] == valor:
+                return opcion["label"]
+        return ""
+
     def _nro_linea_de_url(self) -> str:
         """Helper (no event): nro_linea pedido por query param de la URL.
 
@@ -2019,6 +2064,8 @@ class LineasState(rx.State):
         self.editando = False
         self.edit_id = 0
         self.edit_cobranza = TIPO_VACIO
+        self.edit_cobranza_busqueda = ""
+        self.edit_cobranza_combo_abierto = False
         self.edit_condicion = TIPO_VACIO
         self.edit_propietario = ""
         self.edit_usuario = ""
@@ -2071,6 +2118,22 @@ class LineasState(rx.State):
     @rx.event
     def set_edit_cobranza(self, value: str):
         self.edit_cobranza = value
+
+    @rx.event
+    def set_edit_cobranza_busqueda(self, value: str):
+        self.edit_cobranza_busqueda = value
+
+    @rx.event
+    def set_edit_cobranza_combo_abierto(self, value: bool):
+        self.edit_cobranza_combo_abierto = value
+        if not value:
+            self.edit_cobranza_busqueda = ""
+
+    @rx.event
+    def elegir_edit_cobranza(self, value: str):
+        self.edit_cobranza = value
+        self.edit_cobranza_busqueda = ""
+        self.edit_cobranza_combo_abierto = False
 
     @rx.event
     def set_edit_condicion(self, value: str):
@@ -2313,6 +2376,8 @@ class LineasState(rx.State):
         self.nuevo_abierto = False
         self.nuevo_nro_linea = ""
         self.nuevo_cobranza = TIPO_VACIO
+        self.nuevo_cobranza_busqueda = ""
+        self.nuevo_cobranza_combo_abierto = False
         self.nuevo_condicion = TIPO_VACIO
         self.nuevo_propietario = ""
         self.nuevo_usuario = ""
@@ -2347,6 +2412,22 @@ class LineasState(rx.State):
     @rx.event
     def set_nuevo_cobranza(self, value: str):
         self.nuevo_cobranza = value
+
+    @rx.event
+    def set_nuevo_cobranza_busqueda(self, value: str):
+        self.nuevo_cobranza_busqueda = value
+
+    @rx.event
+    def set_nuevo_cobranza_combo_abierto(self, value: bool):
+        self.nuevo_cobranza_combo_abierto = value
+        if not value:
+            self.nuevo_cobranza_busqueda = ""
+
+    @rx.event
+    def elegir_nuevo_cobranza(self, value: str):
+        self.nuevo_cobranza = value
+        self.nuevo_cobranza_busqueda = ""
+        self.nuevo_cobranza_combo_abierto = False
 
     @rx.event
     def set_nuevo_condicion(self, value: str):
@@ -4388,6 +4469,9 @@ class EquiposState(rx.State):
     nuevo_descripcion: str = ""
     nuevo_nro_serie: str = ""
     nuevo_cobranza: str = TIPO_VACIO
+    # Buscador de cobranza del alta (popover + filtro al tipear; única opción).
+    nuevo_cobranza_busqueda: str = ""
+    nuevo_cobranza_combo_abierto: bool = False
     nuevo_condicion: str = TIPO_VACIO
     # Primera cuota: ``value`` del combo de ciclos (el ``AAAAMM`` como string,
     # p. ej. "202601") o TIPO_VACIO. El payload lo manda como entero en
@@ -4415,6 +4499,9 @@ class EquiposState(rx.State):
     edit_descripcion: str = ""
     edit_nro_serie: str = ""
     edit_cobranza: str = TIPO_VACIO
+    # Buscador de cobranza de la edición (popover + filtro al tipear; única opción).
+    edit_cobranza_busqueda: str = ""
+    edit_cobranza_combo_abierto: bool = False
     edit_condicion: str = TIPO_VACIO
     edit_aniomes: str = TIPO_VACIO
     edit_valor_neto: str = ""
@@ -4515,6 +4602,45 @@ class EquiposState(rx.State):
             }
             for c in self.cobranzas_opciones
         ]
+
+    @rx.var
+    def nuevo_cobranza_opciones(self) -> list[dict]:
+        """Opciones del buscador de cobranza del alta, filtradas al tipear."""
+        termino = self.nuevo_cobranza_busqueda.strip().lower()
+        if not termino:
+            return self.cobranza_opciones_select
+        return [
+            c for c in self.cobranza_opciones_select if termino in c["label"].lower()
+        ]
+
+    @rx.var
+    def edit_cobranza_opciones(self) -> list[dict]:
+        """Opciones del buscador de cobranza de la edición, filtradas al tipear."""
+        termino = self.edit_cobranza_busqueda.strip().lower()
+        if not termino:
+            return self.cobranza_opciones_select
+        return [
+            c for c in self.cobranza_opciones_select if termino in c["label"].lower()
+        ]
+
+    @rx.var
+    def nuevo_cobranza_etiqueta(self) -> str:
+        """Label de la cobranza elegida en el alta (texto del trigger)."""
+        return self._etiqueta_cobranza(self.nuevo_cobranza)
+
+    @rx.var
+    def edit_cobranza_etiqueta(self) -> str:
+        """Label de la cobranza elegida en la edición (texto del trigger)."""
+        return self._etiqueta_cobranza(self.edit_cobranza)
+
+    def _etiqueta_cobranza(self, valor: str) -> str:
+        """Label legible de un id de cobranza, o "" si no hay selección."""
+        if valor == TIPO_VACIO:
+            return ""
+        for opcion in self.cobranza_opciones_select:
+            if opcion["value"] == valor:
+                return opcion["label"]
+        return ""
 
     @rx.var
     def cobranza_filtro_opciones(self) -> list[dict]:
@@ -4857,6 +4983,8 @@ class EquiposState(rx.State):
         self.nuevo_descripcion = ""
         self.nuevo_nro_serie = ""
         self.nuevo_cobranza = TIPO_VACIO
+        self.nuevo_cobranza_busqueda = ""
+        self.nuevo_cobranza_combo_abierto = False
         self.nuevo_condicion = TIPO_VACIO
         self.nuevo_aniomes = TIPO_VACIO
         self.nuevo_valor_neto = ""
@@ -4930,6 +5058,22 @@ class EquiposState(rx.State):
     @rx.event
     def set_nuevo_cobranza(self, value: str):
         self.nuevo_cobranza = value
+
+    @rx.event
+    def set_nuevo_cobranza_busqueda(self, value: str):
+        self.nuevo_cobranza_busqueda = value
+
+    @rx.event
+    def set_nuevo_cobranza_combo_abierto(self, value: bool):
+        self.nuevo_cobranza_combo_abierto = value
+        if not value:
+            self.nuevo_cobranza_busqueda = ""
+
+    @rx.event
+    def elegir_nuevo_cobranza(self, value: str):
+        self.nuevo_cobranza = value
+        self.nuevo_cobranza_busqueda = ""
+        self.nuevo_cobranza_combo_abierto = False
 
     @rx.event
     def set_nuevo_condicion(self, value: str):
@@ -5249,6 +5393,8 @@ class EquiposState(rx.State):
         self.edit_descripcion = ""
         self.edit_nro_serie = ""
         self.edit_cobranza = TIPO_VACIO
+        self.edit_cobranza_busqueda = ""
+        self.edit_cobranza_combo_abierto = False
         self.edit_condicion = TIPO_VACIO
         self.edit_aniomes = TIPO_VACIO
         self.edit_valor_neto = ""
@@ -5381,6 +5527,22 @@ class EquiposState(rx.State):
     @rx.event
     def set_edit_cobranza(self, value: str):
         self.edit_cobranza = value
+
+    @rx.event
+    def set_edit_cobranza_busqueda(self, value: str):
+        self.edit_cobranza_busqueda = value
+
+    @rx.event
+    def set_edit_cobranza_combo_abierto(self, value: bool):
+        self.edit_cobranza_combo_abierto = value
+        if not value:
+            self.edit_cobranza_busqueda = ""
+
+    @rx.event
+    def elegir_edit_cobranza(self, value: str):
+        self.edit_cobranza = value
+        self.edit_cobranza_busqueda = ""
+        self.edit_cobranza_combo_abierto = False
 
     @rx.event
     def set_edit_condicion(self, value: str):

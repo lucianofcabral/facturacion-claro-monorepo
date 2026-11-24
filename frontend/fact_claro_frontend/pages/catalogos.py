@@ -6,7 +6,11 @@ tienen pantallas reales consumiendo la API.
 
 import reflex as rx
 
-from ..components.filtros import enum_select, multiselect_combo, opciones_select
+from ..components.filtros import (
+    buscador_select,
+    enum_select,
+    multiselect_combo,
+)
 from ..components.layout import shell
 from ..components.tablas import cabecera_ordenable, celda_texto_largo, tabla_lineas
 from ..state import (
@@ -1859,10 +1863,19 @@ def lineas_dialogo_edicion() -> rx.Component:
             rx.vstack(
                 rx.vstack(
                     rx.text("Cobranza", size="2", weight="medium"),
-                    opciones_select(
-                        LineasState.cobranza_opciones_select,
-                        LineasState.edit_cobranza,
-                        LineasState.set_edit_cobranza,
+                    buscador_select(
+                        opciones=LineasState.edit_cobranza_opciones,
+                        value=LineasState.edit_cobranza,
+                        etiqueta=LineasState.edit_cobranza_etiqueta,
+                        busqueda=LineasState.edit_cobranza_busqueda,
+                        abierto=LineasState.edit_cobranza_combo_abierto,
+                        on_busqueda=LineasState.set_edit_cobranza_busqueda,
+                        on_elegir=LineasState.elegir_edit_cobranza,
+                        on_abierto=LineasState.set_edit_cobranza_combo_abierto,
+                        icon="wallet",
+                        placeholder="Buscar por código o nombre…",
+                        texto_vacio="Elegir cobranza…",
+                        unidad="cobranzas",
                     ),
                     spacing="1",
                     width="100%",
@@ -1952,10 +1965,19 @@ def lineas_dialogo_nuevo() -> rx.Component:
                 ),
                 rx.vstack(
                     rx.text("Cobranza", size="2", weight="medium"),
-                    opciones_select(
-                        LineasState.cobranza_opciones_select,
-                        LineasState.nuevo_cobranza,
-                        LineasState.set_nuevo_cobranza,
+                    buscador_select(
+                        opciones=LineasState.nuevo_cobranza_opciones,
+                        value=LineasState.nuevo_cobranza,
+                        etiqueta=LineasState.nuevo_cobranza_etiqueta,
+                        busqueda=LineasState.nuevo_cobranza_busqueda,
+                        abierto=LineasState.nuevo_cobranza_combo_abierto,
+                        on_busqueda=LineasState.set_nuevo_cobranza_busqueda,
+                        on_elegir=LineasState.elegir_nuevo_cobranza,
+                        on_abierto=LineasState.set_nuevo_cobranza_combo_abierto,
+                        icon="wallet",
+                        placeholder="Buscar por código o nombre…",
+                        texto_vacio="Elegir cobranza…",
+                        unidad="cobranzas",
                     ),
                     spacing="1",
                     width="100%",
