@@ -33,7 +33,6 @@ def importar_dropzone() -> rx.Component:
         },
         max_files=1,
         multiple=False,
-        on_drop=ImportarState.handle_upload(rx.upload_files(upload_id=UPLOAD_ID)),
         border=f"1px dashed {rx.color('gray', 7)}",
         border_radius="0.5em",
         padding="2.5em",
@@ -46,11 +45,11 @@ def importar_opciones() -> rx.Component:
     """Nombre del archivo elegido + checkbox de reemplazo (sólo admin)."""
     return rx.vstack(
         rx.cond(
-            ImportarState.archivo_nombre != "",
+            rx.selected_files(UPLOAD_ID).length() > 0,
             rx.text(
                 "Archivo: ",
                 rx.text(
-                    ImportarState.archivo_nombre,
+                    rx.selected_files(UPLOAD_ID)[0],
                     weight="bold",
                     as_="span",
                 ),

@@ -20,7 +20,7 @@ from ..state import (
     ImportarState,
 )
 from .catalogos import paginacion_detalle
-from .importar import importar_dialog
+from .importar import UPLOAD_ID, importar_dialog
 
 # Valores de las pestañas del hub del ciclo (rx.tabs.trigger/content).
 TAB_CIERRES = "cierres"
@@ -161,7 +161,10 @@ def ciclos_page() -> rx.Component:
             rx.button(
                 rx.icon("upload", size=16),
                 "Importar ciclo",
-                on_click=ImportarState.abrir_importar,
+                on_click=[
+                    ImportarState.abrir_importar,
+                    rx.clear_selected_files(UPLOAD_ID),
+                ],
                 variant="soft",
             ),
             width="100%",
@@ -847,9 +850,6 @@ def ciclo_detalle_upload_documento() -> rx.Component:
                 id=UPLOAD_DOCUMENTOS_ID,
                 max_files=1,
                 multiple=False,
-                on_drop=CicloDetalleState.handle_upload(
-                    rx.upload_files(upload_id=UPLOAD_DOCUMENTOS_ID)
-                ),
                 border=f"1px dashed {rx.color('gray', 7)}",
                 border_radius="0.5em",
                 padding="1.5em",
@@ -857,11 +857,11 @@ def ciclo_detalle_upload_documento() -> rx.Component:
                 cursor="pointer",
             ),
             rx.cond(
-                CicloDetalleState.subiendo_archivo != "",
+                rx.selected_files(UPLOAD_DOCUMENTOS_ID).length() > 0,
                 rx.text(
                     "Archivo: ",
                     rx.text(
-                        CicloDetalleState.subiendo_archivo,
+                        rx.selected_files(UPLOAD_DOCUMENTOS_ID)[0],
                         weight="bold",
                         as_="span",
                     ),

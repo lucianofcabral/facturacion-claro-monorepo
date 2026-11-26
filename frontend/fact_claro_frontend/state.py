@@ -2628,7 +2628,6 @@ class CicloDetalleState(rx.State):
     documentos_sort_col: str = ""
     documentos_sort_dir: str = "asc"
     subiendo: bool = False
-    subiendo_archivo: str = ""
     descripcion_documento: str = ""
     descargando_documento: str = ""
 
@@ -3120,7 +3119,6 @@ class CicloDetalleState(rx.State):
         self.documentos_sort_col = ""
         self.documentos_sort_dir = "asc"
         self.subiendo = False
-        self.subiendo_archivo = ""
         self.descripcion_documento = ""
         self.descargando_documento = ""
         self.exportando = ""
@@ -3603,13 +3601,6 @@ class CicloDetalleState(rx.State):
         self.documentos_pagina += 1
 
     @rx.event
-    async def handle_upload(self, files: list[rx.UploadFile]):
-        """Guarda el nombre del archivo elegido (drag & drop o selector)."""
-        archivo = files[0] if files else None
-        self.error = ""
-        self.subiendo_archivo = (archivo.name or "") if archivo is not None else ""
-
-    @rx.event
     def set_descripcion_documento(self, value: str):
         self.descripcion_documento = value
 
@@ -3658,9 +3649,10 @@ class CicloDetalleState(rx.State):
             self.subiendo = False
             return
         self.subiendo = False
-        self.subiendo_archivo = ""
         self.descripcion_documento = ""
         await self._cargar_documentos(auth.token)
+        # Limpia la selección del upload (mismo id que UPLOAD_DOCUMENTOS_ID).
+        yield rx.clear_selected_files("ciclo_documentos")
 
     @rx.event
     async def descargar_documento(self, documento: dict):
@@ -4090,7 +4082,6 @@ class ImportarState(AuthState):
     Es substate de ``AuthState`` para leer el token/rol sin round-trips.
     """
 
-    archivo_nombre: str = ""
     forzar: bool = False
     importando: bool = False
     resultado: dict = {}
@@ -4139,7 +4130,6 @@ class ImportarState(AuthState):
     def abrir_importar(self):
         """Abre el diálogo de importación con el formulario limpio."""
         self.importar_abierto = True
-        self.archivo_nombre = ""
         self.forzar = False
         self._limpiar_mensajes()
 
@@ -4148,20 +4138,8 @@ class ImportarState(AuthState):
         """Refleja el cierre del diálogo y limpia archivo/mensajes."""
         self.importar_abierto = value
         if not value:
-            self.archivo_nombre = ""
             self.forzar = False
             self._limpiar_mensajes()
-
-    @rx.event
-    async def handle_upload(self, files: list[rx.UploadFile]):
-        """Guarda el nombre del archivo elegido (drag & drop o selector)."""
-        archivo, error = self._validar_archivo(files)
-        if error:
-            self.archivo_nombre = ""
-            self.error = error
-            return
-        self.archivo_nombre = archivo.name or ""
-        self._limpiar_mensajes()
 
     @rx.event
     def set_forzar(self, value: bool):
@@ -4179,7 +4157,6 @@ class ImportarState(AuthState):
             self.error = error
             return
         nombre = archivo.name or "ciclo.csv.gz"
-        self.archivo_nombre = nombre
         self.importando = True
         self._limpiar_mensajes()
         yield  # spinner en el botón
