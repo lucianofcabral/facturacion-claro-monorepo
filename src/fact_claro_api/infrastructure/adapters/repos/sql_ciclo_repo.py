@@ -202,6 +202,7 @@ class SqlAlchemyCicloRepository:
                 selectinload(ConsumoLineaOrm.linea).selectinload(LineaOrm.cobranza),
                 selectinload(ConsumoLineaOrm.concepto),
                 selectinload(ConsumoLineaOrm.plan),
+                selectinload(ConsumoLineaOrm.equipo),
             )
             .join(FacturaOrm, ConsumoLineaOrm.factura_id == FacturaOrm.id)
             .join(CicloOrm, FacturaOrm.ciclo_id == CicloOrm.id)
