@@ -486,6 +486,200 @@ class TestConsumoLineaRepository:
         # Assert
         assert consumo_actualizado.equipo_id == equipo_orm.id
 
+    @staticmethod
+    def _seed_consumos_agregables(db_session):
+        """Dos ciclos, dos líneas (una con cobranza) y consumos con plan NULL."""
+        ciclo = CicloOrm(
+            anio=2026,
+            mes=1,
+            anio_mes=202601,
+            nombre_corto="202601",
+            nombre_largo="Enero 2026",
+        )
+        otro_ciclo = CicloOrm(
+            anio=2026,
+            mes=2,
+            anio_mes=202602,
+            nombre_corto="202602",
+            nombre_largo="Febrero 2026",
+        )
+        cobranza = CobranzaOrm(cod_cobranza="COB001", descripcion="Cobranza Uno")
+        db_session.add_all([ciclo, otro_ciclo, cobranza])
+        db_session.flush()
+
+        linea = LineaOrm(
+            nro_linea="1122334455",
+            cobranza_id=cobranza.id,
+            condicion=CondicionEnum.SM.value,
+            propietario="Acme SA",
+            usuario="Juan Perez",
+        )
+        otra_linea = LineaOrm(nro_linea="9988776655")
+        concepto_datos = ConceptoOrm(id_concepto="DAT001", descripcion="Datos")
+        concepto_voz = ConceptoOrm(id_concepto="VOZ001", descripcion="Voz")
+        plan_a = PlanOrm(
+            id_plan="PLAN001",
+            descripcion="Plan A",
+            tipo_plan=TipoPlanEnum.MOVILES.value,
+        )
+        db_session.add_all([linea, otra_linea, concepto_datos, concepto_voz, plan_a])
+        db_session.flush()
+
+        factura = FacturaOrm(
+            ciclo_id=ciclo.id,
+            nro_factura="F001",
+            tipo_factura=TipoFacturaEnum.CONSUMOS.value,
+        )
+        otra_factura = FacturaOrm(
+            ciclo_id=otro_ciclo.id,
+            nro_factura="F002",
+            tipo_factura=TipoFacturaEnum.CONSUMOS.value,
+        )
+        db_session.add_all([factura, otra_factura])
+        db_session.commit()
+
+        repo = SqlAlchemyConsumoLineaRepository(db_session)
+        filas = [
+            (factura, linea, concepto_datos, plan_a, "100.00", "21.00", "121.00"),
+            (factura, linea, concepto_datos, plan_a, "10.50", "2.20", "12.70"),
+            (factura, linea, concepto_voz, plan_a, "5.00", "1.05", "6.05"),
+            (factura, linea, concepto_datos, None, "2.00", "0.42", "2.42"),
+            (factura, otra_linea, concepto_datos, plan_a, "3.00", "0.63", "3.63"),
+            (
+                otra_factura,
+                linea,
+                concepto_datos,
+                plan_a,
+                "1000.00",
+                "210.00",
+                "1210.00",
+            ),
+            (otra_factura, otra_linea, concepto_datos, plan_a, "1.00", "0.21", "1.21"),
+        ]
+        for factura_orm, linea_orm, concepto_orm, plan_orm, neto, imp, bruto in filas:
+            repo.add(
+                ConsumoLineaCreate(
+                    factura_id=factura_orm.id,
+                    linea_id=linea_orm.id,
+                    concepto_id=concepto_orm.id,
+                    plan_id=plan_orm.id if plan_orm is not None else None,
+                    monto_neto=Decimal(neto),
+                    monto_impuestos=Decimal(imp),
+                    monto_bruto=Decimal(bruto),
+                )
+            )
+        db_session.commit()
+        return ciclo, linea, otra_linea
+
+    def test_agrega_consumos_por_ciclo_y_plan_en_sql(self, db_session):
+        self._seed_consumos_agregables(db_session)
+        repo = SqlAlchemyConsumoLineaRepository(db_session)
+
+        filas = repo.get_consumos_agrupados_por_ciclo_plan("1122334455")
+
+        por_clave = {(f.ciclo, f.id_plan): f for f in filas}
+        assert set(por_clave) == {
+            (202601, "PLAN001"),
+            (202601, None),
+            (202602, "PLAN001"),
+        }
+        enero = por_clave[(202601, "PLAN001")]
+        assert enero.plan == "Plan A"
+        assert (enero.neto, enero.impuestos, enero.bruto) == (115.50, 24.25, 139.75)
+        sin_plan = por_clave[(202601, None)]
+        assert sin_plan.plan is None
+        assert (sin_plan.neto, sin_plan.impuestos, sin_plan.bruto) == (
+            2.00,
+            0.42,
+            2.42,
+        )
+        febrero = por_clave[(202602, "PLAN001")]
+        assert (febrero.neto, febrero.impuestos, febrero.bruto) == (
+            1000.00,
+            210.00,
+            1210.00,
+        )
+
+    def test_agrega_consumos_por_ciclo_plan_y_concepto_en_sql(self, db_session):
+        ciclo, _, _ = self._seed_consumos_agregables(db_session)
+        repo = SqlAlchemyConsumoLineaRepository(db_session)
+
+        filas = repo.get_consumos_agrupados_por_ciclo_plan_concepto("1122334455")
+
+        por_clave = {(f.ciclo, f.id_plan, f.id_concepto): f for f in filas}
+        assert set(por_clave) == {
+            (202601, "PLAN001", "DAT001"),
+            (202601, "PLAN001", "VOZ001"),
+            (202601, None, "DAT001"),
+            (202602, "PLAN001", "DAT001"),
+        }
+        datos = por_clave[(202601, "PLAN001", "DAT001")]
+        assert (datos.plan, datos.concepto) == ("Plan A", "Datos")
+        assert (datos.neto, datos.impuestos, datos.bruto) == (110.50, 23.20, 133.70)
+        voz = por_clave[(202601, "PLAN001", "VOZ001")]
+        assert voz.concepto == "Voz"
+        assert (voz.neto, voz.impuestos, voz.bruto) == (5.00, 1.05, 6.05)
+
+        solo_enero = repo.get_consumos_agrupados_por_ciclo_plan_concepto(
+            "1122334455", ciclo_id=ciclo.id
+        )
+        assert {f.ciclo for f in solo_enero} == {202601}
+        assert len(solo_enero) == 3
+
+    def test_agrega_consumos_por_linea_en_sql(self, db_session):
+        ciclo, _, _ = self._seed_consumos_agregables(db_session)
+        repo = SqlAlchemyConsumoLineaRepository(db_session)
+
+        filas = repo.get_consumos_agrupados_por_linea(ciclo.anio, ciclo.mes)
+
+        por_linea = {f.nro_linea: f for f in filas}
+        assert set(por_linea) == {"1122334455", "9988776655"}
+        con_datos = por_linea["1122334455"]
+        assert con_datos.cod_cobranza == "COB001"
+        assert con_datos.cobranza == "Cobranza Uno"
+        assert con_datos.condicion == "SM"
+        assert con_datos.propietario == "Acme SA"
+        assert con_datos.usuario == "Juan Perez"
+        assert (con_datos.neto, con_datos.impuestos, con_datos.bruto) == (
+            117.50,
+            24.67,
+            142.17,
+        )
+        sin_datos = por_linea["9988776655"]
+        assert sin_datos.condicion is None
+        assert sin_datos.cod_cobranza is None
+        assert (sin_datos.neto, sin_datos.impuestos, sin_datos.bruto) == (
+            3.00,
+            0.63,
+            3.63,
+        )
+
+    def test_agrega_consumos_por_linea_plan_y_concepto_en_sql(self, db_session):
+        ciclo, _, _ = self._seed_consumos_agregables(db_session)
+        repo = SqlAlchemyConsumoLineaRepository(db_session)
+
+        filas = repo.get_consumos_agrupados_por_linea_plan_concepto(
+            ciclo.anio, ciclo.mes
+        )
+
+        por_clave = {(f.nro_linea, f.id_plan, f.id_concepto): f for f in filas}
+        assert set(por_clave) == {
+            ("1122334455", None, "DAT001"),
+            ("1122334455", "PLAN001", "DAT001"),
+            ("1122334455", "PLAN001", "VOZ001"),
+            ("9988776655", "PLAN001", "DAT001"),
+        }
+        datos = por_clave[("1122334455", "PLAN001", "DAT001")]
+        assert (datos.plan, datos.concepto) == ("Plan A", "Datos")
+        assert (datos.neto, datos.impuestos, datos.bruto) == (110.50, 23.20, 133.70)
+        sin_plan = por_clave[("1122334455", None, "DAT001")]
+        assert sin_plan.plan is None
+        assert (sin_plan.neto, sin_plan.impuestos, sin_plan.bruto) == (
+            2.00,
+            0.42,
+            2.42,
+        )
+
 
 class TestCuotaEquipoRepository:
     """Tests de cuota_equipo: add con clave compuesta, exists, get con selectinload."""

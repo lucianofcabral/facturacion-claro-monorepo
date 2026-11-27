@@ -1,6 +1,7 @@
 # import hashlib
 # import mimetypes
 # from pathlib import Path
+from dataclasses import dataclass
 from typing import Protocol
 
 from fact_claro_api.domain.domain_enums import (
@@ -61,6 +62,65 @@ from fact_claro_api.domain.entities import (
 )
 
 type totales = tuple[float, float, float]
+
+
+@dataclass(frozen=True, slots=True)
+class ConsumoAgrupadoPorCicloPlan:
+    """Fila de `consumo_linea` agregada por ciclo y plan.
+
+    Las sumas llegan sin redondear (el redondeo es responsabilidad del use
+    case) para no cambiar los valores observados.
+    """
+
+    ciclo: int
+    id_plan: str | None
+    plan: str | None
+    neto: float
+    impuestos: float
+    bruto: float
+
+
+@dataclass(frozen=True, slots=True)
+class ConsumoAgrupadoPorCicloPlanConcepto:
+    """Fila de `consumo_linea` agregada por ciclo, plan y concepto."""
+
+    ciclo: int
+    id_plan: str | None
+    plan: str | None
+    id_concepto: str
+    concepto: str | None
+    neto: float
+    impuestos: float
+    bruto: float
+
+
+@dataclass(frozen=True, slots=True)
+class ConsumoAgrupadoPorLinea:
+    """Fila de `consumo_linea` agregada por línea (con datos de la línea)."""
+
+    nro_linea: str
+    cod_cobranza: str | None
+    cobranza: str | None
+    condicion: str | None
+    propietario: str | None
+    usuario: str | None
+    neto: float
+    impuestos: float
+    bruto: float
+
+
+@dataclass(frozen=True, slots=True)
+class ConsumoAgrupadoPorLineaPlanConcepto:
+    """Fila de `consumo_linea` agregada por línea, plan y concepto."""
+
+    nro_linea: str
+    id_plan: str | None
+    plan: str | None
+    id_concepto: str
+    concepto: str | None
+    neto: float
+    impuestos: float
+    bruto: float
 
 
 class CicloRepoPort(Protocol):
@@ -459,6 +519,30 @@ class ConsumoRepoPort(Protocol):
     def get_resumen_tipo_plan(self, anio_mes: int) -> list[ConsumoPorTipo]: ...
 
     def get_resumen_tipo_concepto(self, anio_mes: int) -> list[ConsumoPorTipo]: ...
+
+    def get_consumos_agrupados_por_ciclo_plan(
+        self, nro_linea: str
+    ) -> list[ConsumoAgrupadoPorCicloPlan]:
+        """Consumos de una línea agrupados por (ciclo, plan) con sumas en SQL."""
+        ...
+
+    def get_consumos_agrupados_por_ciclo_plan_concepto(
+        self, nro_linea: str, ciclo_id: int | None = None
+    ) -> list[ConsumoAgrupadoPorCicloPlanConcepto]:
+        """Consumos de una línea agrupados por (ciclo, plan, concepto)."""
+        ...
+
+    def get_consumos_agrupados_por_linea(
+        self, anio: int, mes: int
+    ) -> list[ConsumoAgrupadoPorLinea]:
+        """Consumos de un ciclo agrupados por línea, con sumas en SQL."""
+        ...
+
+    def get_consumos_agrupados_por_linea_plan_concepto(
+        self, anio: int, mes: int
+    ) -> list[ConsumoAgrupadoPorLineaPlanConcepto]:
+        """Consumos de un ciclo agrupados por (línea, plan, concepto)."""
+        ...
 
     # setters
 

@@ -61,6 +61,12 @@ from fact_claro_api.domain.exceptions import (
     CuotaEquipoNoEncontradaError,
     PlanillaNoEncontradaError,
 )
+from fact_claro_api.domain.ports.repositories import (
+    ConsumoAgrupadoPorCicloPlan,
+    ConsumoAgrupadoPorCicloPlanConcepto,
+    ConsumoAgrupadoPorLinea,
+    ConsumoAgrupadoPorLineaPlanConcepto,
+)
 
 
 class FakeLineaRepo:
@@ -1208,6 +1214,143 @@ class FakeConsumoLineaRepo:
 
     def contar_consumos(self, **kwargs) -> int:
         return len(self._filtrar_consumos(kwargs))
+
+    @staticmethod
+    def _agregar(consumos, clave, fila_base) -> dict[tuple, dict]:
+        """Agrupa consumos por `clave` sumando neto/impuestos/bruto (float).
+
+        Espeja lo que el repo SQL hace con GROUP BY + SUM, manteniendo la
+        suma en float y el redondeo fuera del repo.
+        """
+        agrupado: dict[tuple, dict] = {}
+        for c in consumos:
+            fila = agrupado.setdefault(clave(c), fila_base(c))
+            fila["neto"] += float(c.monto_neto or 0.0)
+            fila["impuestos"] += float(c.monto_impuestos or 0.0)
+            fila["bruto"] += float(c.monto_bruto or 0.0)
+        return agrupado
+
+    def get_consumos_agrupados_por_ciclo_plan(
+        self, nro_linea: str
+    ) -> list[ConsumoAgrupadoPorCicloPlan]:
+        agrupado = self._agregar(
+            self.get_consumos(nro_linea=nro_linea),
+            lambda c: (
+                c.factura.ciclo.anio_mes,
+                c.plan.id_plan if c.plan else None,
+                c.plan.descripcion if c.plan else None,
+            ),
+            lambda c: {"neto": 0.0, "impuestos": 0.0, "bruto": 0.0},
+        )
+        return [
+            ConsumoAgrupadoPorCicloPlan(
+                ciclo=clave[0],
+                id_plan=clave[1],
+                plan=clave[2],
+                neto=f["neto"],
+                impuestos=f["impuestos"],
+                bruto=f["bruto"],
+            )
+            for clave, f in agrupado.items()
+        ]
+
+    def get_consumos_agrupados_por_ciclo_plan_concepto(
+        self, nro_linea: str, ciclo_id: int | None = None
+    ) -> list[ConsumoAgrupadoPorCicloPlanConcepto]:
+        consumos = self.get_consumos(nro_linea=nro_linea)
+        if ciclo_id is not None:
+            consumos = [c for c in consumos if c.factura.ciclo.id == ciclo_id]
+        agrupado = self._agregar(
+            consumos,
+            lambda c: (
+                c.factura.ciclo.anio_mes,
+                c.plan.id_plan if c.plan else None,
+                c.plan.descripcion if c.plan else None,
+                c.concepto.id_concepto,
+                c.concepto.concepto,
+            ),
+            lambda c: {"neto": 0.0, "impuestos": 0.0, "bruto": 0.0},
+        )
+        return [
+            ConsumoAgrupadoPorCicloPlanConcepto(
+                ciclo=clave[0],
+                id_plan=clave[1],
+                plan=clave[2],
+                id_concepto=clave[3],
+                concepto=clave[4],
+                neto=f["neto"],
+                impuestos=f["impuestos"],
+                bruto=f["bruto"],
+            )
+            for clave, f in agrupado.items()
+        ]
+
+    def get_consumos_agrupados_por_linea(
+        self, anio: int, mes: int
+    ) -> list[ConsumoAgrupadoPorLinea]:
+        def fila_base(c) -> dict:
+            linea = c.linea
+            return {
+                "nro_linea": linea.nro_linea,
+                "cod_cobranza": (
+                    linea.cobranza.cod_cobranza if linea.cobranza else None
+                ),
+                "cobranza": linea.cobranza.cobranza if linea.cobranza else None,
+                "condicion": linea.condicion.value if linea.condicion else None,
+                "propietario": linea.propietario,
+                "usuario": linea.usuario,
+                "neto": 0.0,
+                "impuestos": 0.0,
+                "bruto": 0.0,
+            }
+
+        agrupado = self._agregar(
+            self.get_consumos(anio=anio, mes=mes),
+            lambda c: c.linea.nro_linea,
+            fila_base,
+        )
+        return [
+            ConsumoAgrupadoPorLinea(
+                nro_linea=f["nro_linea"],
+                cod_cobranza=f["cod_cobranza"],
+                cobranza=f["cobranza"],
+                condicion=f["condicion"],
+                propietario=f["propietario"],
+                usuario=f["usuario"],
+                neto=f["neto"],
+                impuestos=f["impuestos"],
+                bruto=f["bruto"],
+            )
+            for f in agrupado.values()
+        ]
+
+    def get_consumos_agrupados_por_linea_plan_concepto(
+        self, anio: int, mes: int
+    ) -> list[ConsumoAgrupadoPorLineaPlanConcepto]:
+        agrupado = self._agregar(
+            self.get_consumos(anio=anio, mes=mes),
+            lambda c: (
+                c.linea.nro_linea,
+                c.plan.id_plan if c.plan else None,
+                c.plan.descripcion if c.plan else None,
+                c.concepto.id_concepto,
+                c.concepto.concepto,
+            ),
+            lambda c: {"neto": 0.0, "impuestos": 0.0, "bruto": 0.0},
+        )
+        return [
+            ConsumoAgrupadoPorLineaPlanConcepto(
+                nro_linea=clave[0],
+                id_plan=clave[1],
+                plan=clave[2],
+                id_concepto=clave[3],
+                concepto=clave[4],
+                neto=f["neto"],
+                impuestos=f["impuestos"],
+                bruto=f["bruto"],
+            )
+            for clave, f in agrupado.items()
+        ]
 
     def update(self, model: ConsumoLineaEdit) -> ConsumoLineaEntity | None:
         actual = self._por_id.get(model.id)

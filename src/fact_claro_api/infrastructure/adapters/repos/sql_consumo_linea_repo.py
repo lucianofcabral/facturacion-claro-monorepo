@@ -9,6 +9,12 @@ from fact_claro_api.domain.dto.create import ConsumoLineaCreate
 from fact_claro_api.domain.dto.edit import ConsumoLineaEdit
 from fact_claro_api.domain.entities import ConsumoLineaEntity
 from fact_claro_api.domain.exceptions import ConsumoLineaNoEncontradoError
+from fact_claro_api.domain.ports.repositories import (
+    ConsumoAgrupadoPorCicloPlan,
+    ConsumoAgrupadoPorCicloPlanConcepto,
+    ConsumoAgrupadoPorLinea,
+    ConsumoAgrupadoPorLineaPlanConcepto,
+)
 from fact_claro_api.infrastructure.adapters.modelos_orm import (
     CicloOrm,
     CobranzaOrm,
@@ -241,6 +247,200 @@ class SqlAlchemyConsumoLineaRepository:
                 bruto=row[3],
             )
             for row in result
+        ]
+
+    def get_consumos_agrupados_por_ciclo_plan(
+        self, nro_linea: str
+    ) -> list[ConsumoAgrupadoPorCicloPlan]:
+        """Consumos de una línea agrupados por (ciclo, plan) con sumas en SQL."""
+        stmt = (
+            select(
+                CicloOrm.anio_mes,
+                PlanOrm.id_plan,
+                PlanOrm.descripcion,
+                func.coalesce(func.sum(ConsumoLineaOrm.monto_neto), 0),
+                func.coalesce(func.sum(ConsumoLineaOrm.monto_impuestos), 0),
+                func.coalesce(func.sum(ConsumoLineaOrm.monto_bruto), 0),
+            )
+            .select_from(ConsumoLineaOrm)
+            .join(FacturaOrm, FacturaOrm.id == ConsumoLineaOrm.factura_id)
+            .join(CicloOrm, CicloOrm.id == FacturaOrm.ciclo_id)
+            .join(LineaOrm, LineaOrm.id == ConsumoLineaOrm.linea_id)
+            .outerjoin(PlanOrm, PlanOrm.id == ConsumoLineaOrm.plan_id)
+            .where(LineaOrm.nro_linea == nro_linea)
+            .group_by(CicloOrm.anio_mes, PlanOrm.id_plan, PlanOrm.descripcion)
+        )
+        return [
+            ConsumoAgrupadoPorCicloPlan(
+                ciclo=ciclo,
+                id_plan=id_plan,
+                plan=plan,
+                neto=float(neto),
+                impuestos=float(impuestos),
+                bruto=float(bruto),
+            )
+            for ciclo, id_plan, plan, neto, impuestos, bruto in self.session.execute(
+                stmt
+            ).all()
+        ]
+
+    def get_consumos_agrupados_por_ciclo_plan_concepto(
+        self, nro_linea: str, ciclo_id: int | None = None
+    ) -> list[ConsumoAgrupadoPorCicloPlanConcepto]:
+        """Consumos de una línea agrupados por (ciclo, plan, concepto)."""
+        stmt = (
+            select(
+                CicloOrm.anio_mes,
+                PlanOrm.id_plan,
+                PlanOrm.descripcion,
+                ConceptoOrm.id_concepto,
+                ConceptoOrm.descripcion,
+                func.coalesce(func.sum(ConsumoLineaOrm.monto_neto), 0),
+                func.coalesce(func.sum(ConsumoLineaOrm.monto_impuestos), 0),
+                func.coalesce(func.sum(ConsumoLineaOrm.monto_bruto), 0),
+            )
+            .select_from(ConsumoLineaOrm)
+            .join(FacturaOrm, FacturaOrm.id == ConsumoLineaOrm.factura_id)
+            .join(CicloOrm, CicloOrm.id == FacturaOrm.ciclo_id)
+            .join(LineaOrm, LineaOrm.id == ConsumoLineaOrm.linea_id)
+            .outerjoin(PlanOrm, PlanOrm.id == ConsumoLineaOrm.plan_id)
+            .join(ConceptoOrm, ConceptoOrm.id == ConsumoLineaOrm.concepto_id)
+            .where(LineaOrm.nro_linea == nro_linea)
+        )
+        if ciclo_id is not None:
+            stmt = stmt.where(CicloOrm.id == ciclo_id)
+        stmt = stmt.group_by(
+            CicloOrm.anio_mes,
+            PlanOrm.id_plan,
+            PlanOrm.descripcion,
+            ConceptoOrm.id_concepto,
+            ConceptoOrm.descripcion,
+        )
+        return [
+            ConsumoAgrupadoPorCicloPlanConcepto(
+                ciclo=ciclo,
+                id_plan=id_plan,
+                plan=plan,
+                id_concepto=id_concepto,
+                concepto=concepto,
+                neto=float(neto),
+                impuestos=float(impuestos),
+                bruto=float(bruto),
+            )
+            for ciclo, id_plan, plan, id_concepto, concepto, neto, impuestos, bruto in (
+                self.session.execute(stmt).all()
+            )
+        ]
+
+    def get_consumos_agrupados_por_linea(
+        self, anio: int, mes: int
+    ) -> list[ConsumoAgrupadoPorLinea]:
+        """Consumos de un ciclo agrupados por línea, con sumas en SQL."""
+        stmt = (
+            select(
+                LineaOrm.nro_linea,
+                CobranzaOrm.cod_cobranza,
+                CobranzaOrm.descripcion,
+                LineaOrm.condicion,
+                LineaOrm.propietario,
+                LineaOrm.usuario,
+                func.coalesce(func.sum(ConsumoLineaOrm.monto_neto), 0),
+                func.coalesce(func.sum(ConsumoLineaOrm.monto_impuestos), 0),
+                func.coalesce(func.sum(ConsumoLineaOrm.monto_bruto), 0),
+            )
+            .select_from(ConsumoLineaOrm)
+            .join(FacturaOrm, FacturaOrm.id == ConsumoLineaOrm.factura_id)
+            .join(CicloOrm, CicloOrm.id == FacturaOrm.ciclo_id)
+            .join(LineaOrm, LineaOrm.id == ConsumoLineaOrm.linea_id)
+            .outerjoin(CobranzaOrm, CobranzaOrm.id == LineaOrm.cobranza_id)
+            .where(CicloOrm.anio == anio, CicloOrm.mes == mes)
+            .group_by(
+                LineaOrm.nro_linea,
+                CobranzaOrm.cod_cobranza,
+                CobranzaOrm.descripcion,
+                LineaOrm.condicion,
+                LineaOrm.propietario,
+                LineaOrm.usuario,
+            )
+        )
+        return [
+            ConsumoAgrupadoPorLinea(
+                nro_linea=nro_linea,
+                cod_cobranza=cod_cobranza,
+                cobranza=cobranza,
+                condicion=(
+                    condicion.value if isinstance(condicion, Enum) else condicion
+                ),
+                propietario=propietario,
+                usuario=usuario,
+                neto=float(neto),
+                impuestos=float(impuestos),
+                bruto=float(bruto),
+            )
+            for (
+                nro_linea,
+                cod_cobranza,
+                cobranza,
+                condicion,
+                propietario,
+                usuario,
+                neto,
+                impuestos,
+                bruto,
+            ) in self.session.execute(stmt).all()
+        ]
+
+    def get_consumos_agrupados_por_linea_plan_concepto(
+        self, anio: int, mes: int
+    ) -> list[ConsumoAgrupadoPorLineaPlanConcepto]:
+        """Consumos de un ciclo agrupados por (línea, plan, concepto)."""
+        stmt = (
+            select(
+                LineaOrm.nro_linea,
+                PlanOrm.id_plan,
+                PlanOrm.descripcion,
+                ConceptoOrm.id_concepto,
+                ConceptoOrm.descripcion,
+                func.coalesce(func.sum(ConsumoLineaOrm.monto_neto), 0),
+                func.coalesce(func.sum(ConsumoLineaOrm.monto_impuestos), 0),
+                func.coalesce(func.sum(ConsumoLineaOrm.monto_bruto), 0),
+            )
+            .select_from(ConsumoLineaOrm)
+            .join(FacturaOrm, FacturaOrm.id == ConsumoLineaOrm.factura_id)
+            .join(CicloOrm, CicloOrm.id == FacturaOrm.ciclo_id)
+            .join(LineaOrm, LineaOrm.id == ConsumoLineaOrm.linea_id)
+            .outerjoin(PlanOrm, PlanOrm.id == ConsumoLineaOrm.plan_id)
+            .join(ConceptoOrm, ConceptoOrm.id == ConsumoLineaOrm.concepto_id)
+            .where(CicloOrm.anio == anio, CicloOrm.mes == mes)
+            .group_by(
+                LineaOrm.nro_linea,
+                PlanOrm.id_plan,
+                PlanOrm.descripcion,
+                ConceptoOrm.id_concepto,
+                ConceptoOrm.descripcion,
+            )
+        )
+        return [
+            ConsumoAgrupadoPorLineaPlanConcepto(
+                nro_linea=nro_linea,
+                id_plan=id_plan,
+                plan=plan,
+                id_concepto=id_concepto,
+                concepto=concepto,
+                neto=float(neto),
+                impuestos=float(impuestos),
+                bruto=float(bruto),
+            )
+            for (
+                nro_linea,
+                id_plan,
+                plan,
+                id_concepto,
+                concepto,
+                neto,
+                impuestos,
+                bruto,
+            ) in self.session.execute(stmt).all()
         ]
 
     # setters
