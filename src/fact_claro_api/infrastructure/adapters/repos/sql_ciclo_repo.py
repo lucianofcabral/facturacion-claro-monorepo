@@ -1,4 +1,4 @@
-from sqlalchemy import func, select
+from sqlalchemy import func, select, tuple_
 from sqlalchemy.orm import Session, selectinload
 
 from fact_claro_api.domain.domain_enums import (
@@ -60,6 +60,32 @@ class SqlAlchemyCicloRepository:
         if ciclo is None:
             return None
         return to_ciclo_entity(ciclo)
+
+    def get_x_ids(self, ids: list[int]) -> list[CicloEntity]:
+        """Ciclos cuyo id está en `ids`, en una sola consulta.
+
+        Los ids inexistentes se omiten (no levanta): quien resuelve el error
+        es el use case, revisando cuáles ids volvieron.
+        """
+        if not ids:
+            return []
+        stmt = select(CicloOrm).where(CicloOrm.id.in_(sorted(set(ids))))
+        return [to_ciclo_entity(ciclo) for ciclo in self.session.scalars(stmt).all()]
+
+    def get_x_keys_batch(
+        self,
+        keys: list[tuple[int, int]],
+    ) -> list[CicloEntity]:
+        """Ciclos para los pares `(anio, mes)` de `keys`, en una sola consulta.
+
+        Los pares sin ciclo se omiten (no levanta).
+        """
+        if not keys:
+            return []
+        stmt = select(CicloOrm).where(
+            tuple_(CicloOrm.anio, CicloOrm.mes).in_(sorted(set(keys)))
+        )
+        return [to_ciclo_entity(ciclo) for ciclo in self.session.scalars(stmt).all()]
 
     def get_last_n(
         self,

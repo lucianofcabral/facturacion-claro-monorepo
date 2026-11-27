@@ -90,15 +90,24 @@ def _ciclos_de_cuotas(
 ) -> list[CicloEntity]:
     """Resuelve los `cant_cuotas` ciclos consecutivos desde la primera cuota.
 
-    Falla con un `ValueError` claro (mapeado a 422) si falta alguno, antes de
-    persistir nada.
+    Los aniomes se calculan con aritmética pura (`get_amhasta`) y se resuelven
+    con un único lookup batch, no uno por cuota. Falla con un `ValueError`
+    claro (mapeado a 422) si falta alguno, antes de persistir nada, y en el
+    mismo orden que la resolución cuota por cuota (el primero que falta).
     """
     anio, mes = divmod(aniomes_primera_cuota, 100)
+    aniomes_cuotas = [
+        uow.ciclos.get_amhasta(anio=anio, mes=mes, n=i) for i in range(cant_cuotas)
+    ]
+    ciclos_por_keys = {
+        (ciclo.anio, ciclo.mes): ciclo
+        for ciclo in uow.ciclos.get_x_keys_batch(
+            [divmod(aniomes_cuota, 100) for aniomes_cuota in aniomes_cuotas]
+        )
+    }
     ciclos: list[CicloEntity] = []
-    for i in range(cant_cuotas):
-        aniomes_cuota = uow.ciclos.get_amhasta(anio=anio, mes=mes, n=i)
-        anio_cuota, mes_cuota = divmod(aniomes_cuota, 100)
-        ciclo = uow.ciclos.get_x_keys(anio=anio_cuota, mes=mes_cuota)
+    for aniomes_cuota in aniomes_cuotas:
+        ciclo = ciclos_por_keys.get(divmod(aniomes_cuota, 100))
         if ciclo is None:
             raise ValueError(f"No existe ciclo para aniomes_cuota={aniomes_cuota}")
         ciclos.append(ciclo)
@@ -383,6 +392,12 @@ class GuardarCuotasEquipoUseCase:
 
             nuevas: list[tuple[CicloEntity, CuotaEquipoGuardarItemCreate]] = []
             vistos: set[int] = set()
+            # Un único lookup batch de ciclos: la validación por item de abajo
+            # conserva el orden, los mensajes y los errores de antes.
+            ciclos_por_id = {
+                ciclo.id: ciclo
+                for ciclo in uow.ciclos.get_x_ids([item.ciclo_id for item in cuotas])
+            }
             for item in cuotas:
                 if item.ciclo_id in vistos:
                     raise ValueError(
@@ -391,7 +406,7 @@ class GuardarCuotasEquipoUseCase:
                     )
                 vistos.add(item.ciclo_id)
 
-                ciclo = uow.ciclos.get_x_id(item.ciclo_id)
+                ciclo = ciclos_por_id.get(item.ciclo_id)
                 if ciclo is None:
                     # Sólo se conoce el ciclo_id: sentinela documentado (mismo
                     # criterio que AgregarCuotaEquipoUseCase).

@@ -109,6 +109,41 @@ def _seed_cuota(
     )
 
 
+class _CicloRepoSpy:
+    """Fake de ciclos que registra los lookups usados por el use case.
+
+    Sirve para probar que la resolución de ciclos es un único lookup batch y
+    no un N+1 (una consulta por cuota). El resto de los métodos los resuelve
+    el fake real.
+    """
+
+    def __init__(self, repo):
+        self._repo = repo
+        self.calls_x_id: list[int] = []
+        self.calls_x_keys: list[tuple[int, int]] = []
+        self.calls_x_ids: list[list[int]] = []
+        self.calls_x_keys_batch: list[list[tuple[int, int]]] = []
+
+    def __getattr__(self, nombre):
+        return getattr(self._repo, nombre)
+
+    def get_x_id(self, id: int):
+        self.calls_x_id.append(id)
+        return self._repo.get_x_id(id)
+
+    def get_x_keys(self, anio: int, mes: int):
+        self.calls_x_keys.append((anio, mes))
+        return self._repo.get_x_keys(anio=anio, mes=mes)
+
+    def get_x_ids(self, ids: list[int]):
+        self.calls_x_ids.append(list(ids))
+        return self._repo.get_x_ids(ids)
+
+    def get_x_keys_batch(self, keys: list[tuple[int, int]]):
+        self.calls_x_keys_batch.append(list(keys))
+        return self._repo.get_x_keys_batch(keys)
+
+
 class TestNuevoEquipo:
     def test_crea_equipo_con_linea_y_primera_cuota_solamente(self, uow):
         # Seed linea para que exista
@@ -344,6 +379,20 @@ class TestNuevoEquipoConCuotasUniformes:
         assert str(exc.value) == "No existe ciclo para aniomes_cuota=202602"
         assert uow.equipos.get_equipos() == []
         assert uow.committed is False
+
+    def test_resuelve_los_ciclos_consecutivos_en_un_solo_batch(self, uow):
+        linea_id, cobranza_id = self._seed_linea_cobranza(uow)
+        _seed_ciclos(uow, [202601, 202602, 202603])
+        spy = _CicloRepoSpy(uow.ciclos)
+        uow.ciclos = spy
+
+        NuevoEquipoUseCase(uow).execute(
+            self._equipo_create(linea_id, cobranza_id, cant_cuotas=3)
+        )
+
+        # Una sola consulta por los tres ciclos consecutivos.
+        assert spy.calls_x_keys == []
+        assert spy.calls_x_keys_batch == [[(2026, 1), (2026, 2), (2026, 3)]]
 
     def test_cant_cuotas_menor_a_uno_es_invalido(self):
         with pytest.raises(ValidationError):
@@ -999,6 +1048,34 @@ class TestGuardarCuotasEquipo:
         with pytest.raises(CuotaEquipoCicloCerradoError):
             GuardarCuotasEquipoUseCase(uow).execute(
                 EQUIPO_ID, [_item_guardar(ciclos[202601].id)]
+            )
+
+        assert self._estado_cuotas(uow) == antes
+        assert uow.committed is False
+
+    def test_resuelve_los_ciclos_en_un_solo_batch(self, uow):
+        ciclos = self._equipo_con_dos_pagadas_y_dos_no(uow)
+        spy = _CicloRepoSpy(uow.ciclos)
+        uow.ciclos = spy
+        ids = [ciclos[202607].id, ciclos[202603].id, ciclos[202605].id]
+
+        GuardarCuotasEquipoUseCase(uow).execute(
+            EQUIPO_ID, [_item_guardar(ciclo_id) for ciclo_id in ids]
+        )
+
+        assert spy.calls_x_id == []
+        assert spy.calls_x_ids == [ids]
+
+    def test_el_orden_de_validacion_por_item_no_cambia(self, uow):
+        # Ciclo inexistente ANTES de uno cerrado: gana el inexistente, igual
+        # que resolviendo los ciclos cuota por cuota en el orden de la lista.
+        ciclos = self._equipo_con_dos_pagadas_y_dos_no(uow)
+        antes = self._estado_cuotas(uow)
+
+        with pytest.raises(CicloNoEncontradoError):
+            GuardarCuotasEquipoUseCase(uow).execute(
+                EQUIPO_ID,
+                [_item_guardar(209999), _item_guardar(ciclos[202601].id)],
             )
 
         assert self._estado_cuotas(uow) == antes

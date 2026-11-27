@@ -70,6 +70,23 @@ class CicloRepoPort(Protocol):
 
     def get_x_keys(self, anio: int, mes: int) -> CicloEntity | None: ...
 
+    def get_x_ids(self, ids: list[int]) -> list[CicloEntity]:
+        """Ciclos cuyo id está en `ids` (lookup batch).
+
+        Omite los ids inexistentes en vez de fallar.
+        """
+        ...
+
+    def get_x_keys_batch(
+        self,
+        keys: list[tuple[int, int]],
+    ) -> list[CicloEntity]:
+        """Ciclos para los pares `(anio, mes)` de `keys` (lookup batch).
+
+        Omite los pares sin ciclo en vez de fallar.
+        """
+        ...
+
     def get_last_n(
         self,
         anio: int,

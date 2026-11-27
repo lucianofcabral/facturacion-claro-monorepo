@@ -117,6 +117,51 @@ class TestCicloRepository:
         assert ciclo.anio == 2026
         assert ciclo.mes == 5
 
+    def test_get_x_ids_devuelve_los_existentes_y_omite_los_que_no_estan(
+        self, db_session
+    ):
+        repo = SqlAlchemyCicloRepository(db_session)
+
+        ids = []
+        for anio, mes in ((2026, 1), (2026, 2)):
+            ciclo_orm = CicloOrm(
+                anio=anio,
+                mes=mes,
+                anio_mes=anio * 100 + mes,
+                nombre_corto=f"{anio}{mes:02d}",
+                nombre_largo=f"Ciclo {mes} 2026",
+            )
+            db_session.add(ciclo_orm)
+            db_session.flush()
+            ids.append(ciclo_orm.id)
+        db_session.commit()
+
+        ciclos = repo.get_x_ids([ids[1], 999_999, ids[0]])
+
+        # Sin excepción por los ids inexistentes y sin filas de más.
+        assert sorted(c.id for c in ciclos) == sorted(ids)
+        assert repo.get_x_ids([]) == []
+
+    def test_get_x_keys_batch_resuelve_los_pares_anio_mes(self, db_session):
+        repo = SqlAlchemyCicloRepository(db_session)
+
+        for anio, mes in ((2026, 1), (2026, 3)):
+            db_session.add(
+                CicloOrm(
+                    anio=anio,
+                    mes=mes,
+                    anio_mes=anio * 100 + mes,
+                    nombre_corto=f"{anio}{mes:02d}",
+                    nombre_largo=f"Ciclo {mes} 2026",
+                )
+            )
+        db_session.commit()
+
+        ciclos = repo.get_x_keys_batch([(2026, 1), (2026, 2), (2026, 3)])
+
+        assert sorted(c.anio_mes for c in ciclos) == [202601, 202603]
+        assert repo.get_x_keys_batch([]) == []
+
 
 class TestCobranzaRepository:
     """Tests de cobranza: get_all, get_lineas, get_equipos con selectinload."""

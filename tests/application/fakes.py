@@ -348,6 +348,17 @@ class FakeCicloRepo:
             (c for c in self._ciclos.values() if c.anio == anio and c.mes == mes), None
         )
 
+    def get_x_ids(self, ids: list[int]) -> list[CicloEntity]:
+        buscados = set(ids)
+        return [c for cid, c in self._ciclos.items() if cid in buscados]
+
+    def get_x_keys_batch(
+        self,
+        keys: list[tuple[int, int]],
+    ) -> list[CicloEntity]:
+        buscados = set(keys)
+        return [c for c in self._ciclos.values() if (c.anio, c.mes) in buscados]
+
     def get_consumos(
         self,
         anio: int,
