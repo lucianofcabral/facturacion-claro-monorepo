@@ -108,6 +108,32 @@ def _documento(uow: FakeUnitOfWork, ciclo, cierre, nombre: str, tipo: str = "pdf
     )
 
 
+class _EspiaRepo:
+    """Envuelve un repo fake y cuenta las llamadas a cada método.
+
+    Sirve para verificar que un use case batchea: cada método del port se
+    llama una vez con todos los ids, en lugar de una vez por entidad.
+    """
+
+    def __init__(self, repo):
+        self._repo = repo
+        self.llamadas: dict[str, int] = {}
+
+    def __getattr__(self, nombre: str):
+        atributo = getattr(self._repo, nombre)
+        if not callable(atributo):
+            return atributo
+
+        def _contar(*args, **kwargs):
+            self.llamadas[nombre] = self.llamadas.get(nombre, 0) + 1
+            return atributo(*args, **kwargs)
+
+        return _contar
+
+    def contar(self, nombre: str) -> int:
+        return self.llamadas.get(nombre, 0)
+
+
 # --- listado -----------------------------------------------------------------
 
 
@@ -143,6 +169,29 @@ class TestListarCierresCicloUseCase:
 
         assert resumen.cant_planillas == 2
         assert resumen.cant_documentos == 2
+
+    def test_batchea_planillas_y_documentos_por_cierre(self, uow):
+        ciclo = _ciclo(uow)
+        anterior = uow.cierres.seed(ciclo, vigente=False)
+        actual = uow.cierres.seed(ciclo, vigente=True)
+        _snapshot_general(uow, anterior)
+        _snapshot_general(uow, actual)
+        _documento(uow, ciclo, actual, "factura_202610.pdf")
+        espia_datasets = _EspiaRepo(uow.datasets)
+        espia_documentos = _EspiaRepo(uow.documentos)
+        uow.datasets, uow.documentos = espia_datasets, espia_documentos
+
+        resumenes = ListarCierresCicloUseCase(uow).execute(ciclo.id)
+
+        # Una consulta batch por repo, ninguna por cierre.
+        assert espia_datasets.contar("contar_datasets_por_cierre") == 1
+        assert espia_documentos.contar("contar_documentos_por_cierre") == 1
+        assert espia_datasets.contar("get_datasets") == 0
+        assert espia_documentos.contar("get_x_cierre") == 0
+        assert [
+            (resumen.id, resumen.cant_planillas, resumen.cant_documentos)
+            for resumen in resumenes
+        ] == [(actual.id, 1, 1), (anterior.id, 1, 0)]
 
     def test_un_ciclo_sin_cierres_devuelve_lista_vacia(self, uow):
         ciclo = _ciclo(uow)

@@ -1,4 +1,4 @@
-from sqlalchemy import delete, select, text
+from sqlalchemy import delete, func, select, text
 from sqlalchemy.orm import Session, selectinload
 
 from fact_claro_api.domain.dto.create import DatasetCreate
@@ -590,13 +590,15 @@ ASIENTO_VALORES_QUERY = text(
 )
 
 
-FACTURA_VALORES_QUERY = text(
-    """
-    SELECT
+# Columnas de los valores de la factura: una única fuente de verdad para la
+# consulta de un ciclo y para la de un lote de ciclos. `{ciclo_ref}` es la
+# referencia al ciclo contra la que se correlacionan todas las subconsultas
+# (`:ciclo_id` en el caso de un ciclo, `ids.ciclo_id` en el del lote).
+_FACTURA_VALORES_COLUMNAS = """
         COALESCE((
             SELECT f.nro_factura
             FROM factura f
-            WHERE f.ciclo_id = :ciclo_id
+            WHERE f.ciclo_id = {ciclo_ref}
               AND f.tipo_factura = 'Factura'
             ORDER BY f.id
             LIMIT 1
@@ -607,7 +609,7 @@ FACTURA_VALORES_QUERY = text(
             JOIN factura f ON f.id = cl.factura_id
             JOIN concepto con ON con.id = cl.concepto_id
             JOIN plan p ON p.id = cl.plan_id
-            WHERE f.ciclo_id = :ciclo_id
+            WHERE f.ciclo_id = {ciclo_ref}
               AND cl.equipo_id IS NULL
               AND f.tipo_factura = 'Factura'
               AND con.extra_factura IS NULL
@@ -619,7 +621,7 @@ FACTURA_VALORES_QUERY = text(
             JOIN factura f ON f.id = cl.factura_id
             JOIN concepto con ON con.id = cl.concepto_id
             JOIN plan p ON p.id = cl.plan_id
-            WHERE f.ciclo_id = :ciclo_id
+            WHERE f.ciclo_id = {ciclo_ref}
               AND cl.equipo_id IS NULL
               AND f.tipo_factura = 'Factura'
               AND con.extra_factura IS NULL
@@ -630,7 +632,7 @@ FACTURA_VALORES_QUERY = text(
             FROM cargo_ciclo cc
             JOIN concepto con ON con.id = cc.concepto_id
             JOIN factura f ON f.id = cc.factura_id
-            WHERE f.ciclo_id = :ciclo_id
+            WHERE f.ciclo_id = {ciclo_ref}
               AND con.id_concepto <> 'IMINT'
         ), 0) AS cargo_neto,
         COALESCE((
@@ -638,7 +640,7 @@ FACTURA_VALORES_QUERY = text(
             FROM cargo_ciclo cc
             JOIN concepto con ON con.id = cc.concepto_id
             JOIN factura f ON f.id = cc.factura_id
-            WHERE f.ciclo_id = :ciclo_id
+            WHERE f.ciclo_id = {ciclo_ref}
               AND con.id_concepto <> 'IMINT'
         ), 0) AS cargo_imp,
         COALESCE((
@@ -646,7 +648,7 @@ FACTURA_VALORES_QUERY = text(
             FROM cargo_ciclo cc
             JOIN concepto con ON con.id = cc.concepto_id
             JOIN factura f ON f.id = cc.factura_id
-            WHERE f.ciclo_id = :ciclo_id
+            WHERE f.ciclo_id = {ciclo_ref}
               AND con.id_concepto <> 'IMINT'
         ), 0) AS cargo_bruto,
         COALESCE((
@@ -655,14 +657,14 @@ FACTURA_VALORES_QUERY = text(
                 SELECT SUM(cc.monto_neto) AS neto
                 FROM cargo_ciclo cc
                 JOIN factura f ON f.id = cc.factura_id
-                WHERE f.ciclo_id = :ciclo_id
+                WHERE f.ciclo_id = {ciclo_ref}
                   AND cc.monto_neto <> 0
                   AND round((cc.monto_impuestos / cc.monto_neto) * 100, 0) = 21
                 UNION ALL
                 SELECT SUM(cl.monto_neto)
                 FROM consumo_linea cl
                 JOIN factura f ON f.id = cl.factura_id
-                WHERE f.ciclo_id = :ciclo_id
+                WHERE f.ciclo_id = {ciclo_ref}
                   AND cl.monto_neto <> 0
                   AND round((cl.monto_impuestos / cl.monto_neto) * 100, 0) = 21
                   AND cl.equipo_id IS NULL
@@ -675,14 +677,14 @@ FACTURA_VALORES_QUERY = text(
                 SELECT SUM(cc.monto_neto) AS neto
                 FROM cargo_ciclo cc
                 JOIN factura f ON f.id = cc.factura_id
-                WHERE f.ciclo_id = :ciclo_id
+                WHERE f.ciclo_id = {ciclo_ref}
                   AND cc.monto_neto <> 0
                   AND round((cc.monto_impuestos / cc.monto_neto) * 100, 0) = 27
                 UNION ALL
                 SELECT SUM(cl.monto_neto)
                 FROM consumo_linea cl
                 JOIN factura f ON f.id = cl.factura_id
-                WHERE f.ciclo_id = :ciclo_id
+                WHERE f.ciclo_id = {ciclo_ref}
                   AND cl.monto_neto <> 0
                   AND round((cl.monto_impuestos / cl.monto_neto) * 100, 0) = 27
                   AND cl.equipo_id IS NULL
@@ -695,14 +697,14 @@ FACTURA_VALORES_QUERY = text(
                 SELECT SUM(cc.monto_neto) AS neto
                 FROM cargo_ciclo cc
                 JOIN factura f ON f.id = cc.factura_id
-                WHERE f.ciclo_id = :ciclo_id
+                WHERE f.ciclo_id = {ciclo_ref}
                   AND cc.monto_neto <> 0
                   AND round((cc.monto_impuestos / cc.monto_neto) * 1000, 0) / 10 = 10.5
                 UNION ALL
                 SELECT SUM(cl.monto_neto)
                 FROM consumo_linea cl
                 JOIN factura f ON f.id = cl.factura_id
-                WHERE f.ciclo_id = :ciclo_id
+                WHERE f.ciclo_id = {ciclo_ref}
                   AND cl.monto_neto <> 0
                   AND round((cl.monto_impuestos / cl.monto_neto) * 1000, 0) / 10 = 10.5
                   AND cl.equipo_id IS NULL
@@ -714,23 +716,23 @@ FACTURA_VALORES_QUERY = text(
             FROM cargo_ciclo cc
             JOIN concepto con ON con.id = cc.concepto_id
             JOIN factura f ON f.id = cc.factura_id
-            WHERE f.ciclo_id = :ciclo_id
+            WHERE f.ciclo_id = {ciclo_ref}
               AND con.id_concepto = 'IMINT'
         ), 0) AS imint,
         COALESCE((
             SELECT SUM(ce.monto_cuota_bruto)
             FROM cuota_equipo ce
-            WHERE ce.ciclo_id = :ciclo_id
+            WHERE ce.ciclo_id = {ciclo_ref}
         ), 0) AS cuota_equipos_bruto,
         COALESCE((
             SELECT SUM(ce.monto_cuota_neto)
             FROM cuota_equipo ce
-            WHERE ce.ciclo_id = :ciclo_id
+            WHERE ce.ciclo_id = {ciclo_ref}
         ), 0) AS cuota_equipos_neto,
         COALESCE((
             SELECT SUM(ce.monto_cuota_impuestos)
             FROM cuota_equipo ce
-            WHERE ce.ciclo_id = :ciclo_id
+            WHERE ce.ciclo_id = {ciclo_ref}
         ), 0) AS cuota_equipos_imp,
         COALESCE((
             SELECT SUM(cl.monto_neto)
@@ -738,7 +740,7 @@ FACTURA_VALORES_QUERY = text(
             JOIN factura f ON f.id = cl.factura_id
             JOIN concepto con ON con.id = cl.concepto_id
             JOIN linea l   ON l.id = cl.linea_id
-            WHERE f.ciclo_id = :ciclo_id
+            WHERE f.ciclo_id = {ciclo_ref}
               AND cl.equipo_id IS NULL
               AND con.extra_factura IS NULL
               AND (
@@ -755,7 +757,7 @@ FACTURA_VALORES_QUERY = text(
             JOIN factura f ON f.id = cl.factura_id
             JOIN concepto con ON con.id = cl.concepto_id
             JOIN linea l   ON l.id = cl.linea_id
-            WHERE f.ciclo_id = :ciclo_id
+            WHERE f.ciclo_id = {ciclo_ref}
               AND cl.equipo_id IS NULL
               AND con.extra_factura IS NULL
               AND (
@@ -772,7 +774,7 @@ FACTURA_VALORES_QUERY = text(
             JOIN factura f ON f.id = cl.factura_id
             JOIN concepto con ON con.id = cl.concepto_id
             JOIN linea l   ON l.id = cl.linea_id
-            WHERE f.ciclo_id = :ciclo_id
+            WHERE f.ciclo_id = {ciclo_ref}
               AND cl.equipo_id IS NULL
               AND con.extra_factura IS NULL
               AND (
@@ -789,7 +791,7 @@ FACTURA_VALORES_QUERY = text(
             JOIN factura f ON f.id = cl.factura_id
             JOIN concepto con ON con.id = cl.concepto_id
             JOIN linea l   ON l.id = cl.linea_id
-            WHERE f.ciclo_id = :ciclo_id
+            WHERE f.ciclo_id = {ciclo_ref}
               AND cl.equipo_id IS NULL
               AND con.extra_factura IS NULL
               AND NOT (
@@ -806,7 +808,7 @@ FACTURA_VALORES_QUERY = text(
             JOIN factura f ON f.id = cl.factura_id
             JOIN concepto con ON con.id = cl.concepto_id
             JOIN linea l   ON l.id = cl.linea_id
-            WHERE f.ciclo_id = :ciclo_id
+            WHERE f.ciclo_id = {ciclo_ref}
               AND cl.equipo_id IS NULL
               AND con.extra_factura IS NULL
               AND NOT (
@@ -823,7 +825,7 @@ FACTURA_VALORES_QUERY = text(
             JOIN factura f ON f.id = cl.factura_id
             JOIN concepto con ON con.id = cl.concepto_id
             JOIN linea l   ON l.id = cl.linea_id
-            WHERE f.ciclo_id = :ciclo_id
+            WHERE f.ciclo_id = {ciclo_ref}
               AND cl.equipo_id IS NULL
               AND con.extra_factura IS NULL
               AND NOT (
@@ -838,21 +840,21 @@ FACTURA_VALORES_QUERY = text(
             SELECT SUM(ce.monto_cuota_bruto)
             FROM cuota_equipo ce
             JOIN cobranza cob ON cob.id = ce.cobranza_id
-            WHERE ce.ciclo_id = :ciclo_id
+            WHERE ce.ciclo_id = {ciclo_ref}
               AND cob.cod_cobranza = 'SMM'
         ), 0) AS cuota_smm_bruto,
         COALESCE((
             SELECT SUM(ce.monto_cuota_neto)
             FROM cuota_equipo ce
             JOIN cobranza cob ON cob.id = ce.cobranza_id
-            WHERE ce.ciclo_id = :ciclo_id
+            WHERE ce.ciclo_id = {ciclo_ref}
               AND cob.cod_cobranza = 'SMM'
         ), 0) AS cuota_smm_neto,
         COALESCE((
             SELECT SUM(ce.monto_cuota_impuestos)
             FROM cuota_equipo ce
             JOIN cobranza cob ON cob.id = ce.cobranza_id
-            WHERE ce.ciclo_id = :ciclo_id
+            WHERE ce.ciclo_id = {ciclo_ref}
               AND cob.cod_cobranza = 'SMM'
         ), 0) AS cuota_smm_imp,
         (
@@ -860,21 +862,39 @@ FACTURA_VALORES_QUERY = text(
                 SELECT SUM(cl.monto_bruto)
                 FROM consumo_linea cl
                 JOIN factura f ON f.id = cl.factura_id
-                WHERE f.ciclo_id = :ciclo_id
+                WHERE f.ciclo_id = {ciclo_ref}
                   AND cl.equipo_id IS NULL
             ), 0)
             + COALESCE((
                 SELECT SUM(cc.monto_bruto)
                 FROM cargo_ciclo cc
                 JOIN factura f ON f.id = cc.factura_id
-                WHERE f.ciclo_id = :ciclo_id
+                WHERE f.ciclo_id = {ciclo_ref}
             ), 0)
             + COALESCE((
                 SELECT SUM(ce.monto_cuota_bruto)
                 FROM cuota_equipo ce
-                WHERE ce.ciclo_id = :ciclo_id
+                WHERE ce.ciclo_id = {ciclo_ref}
             ), 0)
         ) AS total_s_factura
+"""
+
+# Valores de la factura de un ciclo: una única fila con los alias de
+# `_FACTURA_VALORES_COLUMNAS`.
+FACTURA_VALORES_QUERY = text(
+    "SELECT\n" + _FACTURA_VALORES_COLUMNAS.format(ciclo_ref=":ciclo_id")
+)
+
+# Valores de la factura de un lote de ciclos: una fila por ciclo de
+# `:ciclo_ids` (array) con los mismos alias, en un solo round-trip. Los
+# ciclos sin datos devuelven los importes en 0 y `nro_factura` vacío, igual
+# que la consulta de un solo ciclo.
+FACTURA_VALORES_BATCH_QUERY = text(
+    "SELECT ids.ciclo_id AS ciclo_id,\n"
+    + _FACTURA_VALORES_COLUMNAS.format(ciclo_ref="ids.ciclo_id")
+    + """
+    FROM (SELECT unnest(CAST(:ciclo_ids AS integer[])) AS ciclo_id) ids
+    ORDER BY ids.ciclo_id
     """
 )
 
@@ -983,6 +1003,34 @@ class SqlAlchemyDatasetRepository:
         result = self.session.execute(FACTURA_VALORES_QUERY, {"ciclo_id": ciclo_id})
         fila = result.one()
         return dict(fila._mapping)
+
+    def get_factura_valores_batch(self, ciclo_ids: list[int]) -> dict[int, dict]:
+        """Devuelve los valores de la factura de cada ciclo en una sola query.
+
+        Una fila por ciclo de `ciclo_ids` con los alias del singular (más
+        `ciclo_id` como clave). Los ciclos sin datos traen los importes en 0
+        y `nro_factura` vacío, igual que `get_factura_valores`.
+        """
+        if not ciclo_ids:
+            return {}
+        result = self.session.execute(
+            FACTURA_VALORES_BATCH_QUERY, {"ciclo_ids": sorted(set(ciclo_ids))}
+        )
+        return {fila._mapping["ciclo_id"]: dict(fila._mapping) for fila in result}
+
+    def contar_datasets_por_cierre(self, cierre_ids: list[int]) -> dict[int, int]:
+        """Cantidad de planillas (snapshots) por cierre, en una sola query.
+
+        Los cierres sin datasets se omiten (el use case los cuenta como 0).
+        """
+        if not cierre_ids:
+            return {}
+        stmt = (
+            select(DatasetOrm.cierre_id, func.count())
+            .where(DatasetOrm.cierre_id.in_(sorted(set(cierre_ids))))
+            .group_by(DatasetOrm.cierre_id)
+        )
+        return {cierre_id: int(n) for cierre_id, n in self.session.execute(stmt).all()}
 
     # setters
     def delete_dataset(self, cierre_id: int, planilla_id: int) -> None:

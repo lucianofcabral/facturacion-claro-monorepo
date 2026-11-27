@@ -12,6 +12,32 @@ from fact_claro_api.application.use_cases.ciclos import (
 from tests.application.fakes import FakeUnitOfWork
 
 
+class _EspiaRepo:
+    """Envuelve un repo fake y cuenta las llamadas a cada método.
+
+    Sirve para verificar que un use case batchea: cada método del port se
+    llama una vez con todos los ids, en lugar de una vez por entidad.
+    """
+
+    def __init__(self, repo):
+        self._repo = repo
+        self.llamadas: dict[str, int] = {}
+
+    def __getattr__(self, nombre: str):
+        atributo = getattr(self._repo, nombre)
+        if not callable(atributo):
+            return atributo
+
+        def _contar(*args, **kwargs):
+            self.llamadas[nombre] = self.llamadas.get(nombre, 0) + 1
+            return atributo(*args, **kwargs)
+
+        return _contar
+
+    def contar(self, nombre: str) -> int:
+        return self.llamadas.get(nombre, 0)
+
+
 @pytest.fixture
 def uow():
     return FakeUnitOfWork()
@@ -90,6 +116,44 @@ class TestListarCiclosConCierreActivo:
 
 
 class TestListarCiclosConTotalesUseCase:
+    def test_batchea_cierres_vigentes_y_valores_de_factura(self, uow):
+        ciclos = [uow.ciclos.seed(2026, mes) for mes in (1, 2, 3)]
+        for ciclo in ciclos:
+            uow.ciclos.seed_lineas(ciclo.id, 1)
+            uow.cierres.seed(ciclo, vigente=True)
+        # Solo el primer ciclo tiene importes: los demás valen cero.
+        uow.datasets.seed_factura(_raw_factura(), ciclo_id=ciclos[0].id)
+        espia_cierres = _EspiaRepo(uow.cierres)
+        espia_datasets = _EspiaRepo(uow.datasets)
+        uow.cierres, uow.datasets = espia_cierres, espia_datasets
+
+        _, resultado = ListarCiclosConTotalesUseCase(uow).execute()
+
+        # Una consulta batch por repo, ninguna por ciclo.
+        assert espia_cierres.contar("get_cierres_vigentes") == 1
+        assert espia_cierres.contar("get_cierre_vigente") == 0
+        assert espia_datasets.contar("get_factura_valores_batch") == 1
+        assert espia_datasets.contar("get_factura_valores") == 0
+        # Los valores siguen siendo los de cada ciclo.
+        por_anio_mes = {tarjeta.anio_mes: tarjeta for tarjeta in resultado}
+        assert por_anio_mes[202601].iva27 == Decimal("270.00")
+        assert por_anio_mes[202601].total_factura == Decimal("-720.00")
+        assert por_anio_mes[202602].iva27 == Decimal("0.00")
+        assert por_anio_mes[202602].total_factura == Decimal("0.00")
+        # La fecha de cierre sigue siendo la del cierre vigente de cada ciclo.
+        assert all(tarjeta.fecha_cierre == date.today() for tarjeta in resultado)
+
+    def test_sin_ciclos_no_consulta_los_cierres(self, uow):
+        espia_cierres = _EspiaRepo(uow.cierres)
+        espia_datasets = _EspiaRepo(uow.datasets)
+        uow.cierres, uow.datasets = espia_cierres, espia_datasets
+
+        total, resultado = ListarCiclosConTotalesUseCase(uow).execute()
+
+        assert (total, resultado) == (0, [])
+        assert espia_cierres.contar("get_cierre_vigente") == 0
+        assert espia_datasets.contar("get_factura_valores") == 0
+
     def test_devuelve_total_y_pagina_ordenada_descendente(self, uow):
         for mes in range(1, 5):
             ciclo = uow.ciclos.seed(2025, mes)

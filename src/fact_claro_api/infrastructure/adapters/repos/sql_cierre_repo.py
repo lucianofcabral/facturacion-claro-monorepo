@@ -55,6 +55,28 @@ class SqlAlchemyCierreRepository:
         cierres = self.session.execute(stmt).scalars().all()
         return [to_cierre_entity(cierre) for cierre in cierres]
 
+    def get_cierres_vigentes(
+        self,
+        ciclo_ids: list[int],
+    ) -> dict[int, CierreEntity]:
+        """Cierre vigente de cada ciclo de `ciclo_ids`, en una sola consulta.
+
+        Los ciclos sin cierre vigente se omiten (no levantan): el use case
+        resuelve el caso con `.get(ciclo_id)`.
+        """
+        if not ciclo_ids:
+            return {}
+        stmt = (
+            select(CierreOrm)
+            .options(selectinload(CierreOrm.ciclo))
+            .where(
+                CierreOrm.ciclo_id.in_(sorted(set(ciclo_ids))),
+                CierreOrm.vigente,
+            )
+        )
+        cierres = self.session.execute(stmt).scalars().all()
+        return {cierre.ciclo_id: to_cierre_entity(cierre) for cierre in cierres}
+
     def get_cierres_x_ciclo(self, ciclo_id: int) -> list[CierreEntity]:
         """Historial de cierres de un ciclo (del más reciente al más viejo)."""
         stmt = (

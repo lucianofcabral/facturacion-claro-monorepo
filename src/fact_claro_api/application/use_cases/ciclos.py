@@ -55,11 +55,15 @@ class ListarCiclosConTotalesUseCase:
             lineas = uow.ciclos.contar_lineas(ids)
             documentos = uow.ciclos.contar_documentos(ids)
             cuotas = uow.ciclos.contar_cuotas(ids)
+            # Cierres vigentes y valores de factura de toda la página en una
+            # sola consulta cada uno (antes era una por ciclo).
+            cierres = uow.cierres.get_cierres_vigentes(ids)
+            valores_factura = uow.datasets.get_factura_valores_batch(ids)
             tarjetas = []
             for ciclo in ciclos:
-                cierre = uow.cierres.get_cierre_vigente(ciclo.id)
+                cierre = cierres.get(ciclo.id)
                 valores = GenerarFacturaPdfUseCase._calcular_valores(
-                    uow.datasets.get_factura_valores(ciclo.id), Decimal("0.00")
+                    valores_factura.get(ciclo.id, {}), Decimal("0.00")
                 )
                 tarjetas.append(
                     CicloCard(

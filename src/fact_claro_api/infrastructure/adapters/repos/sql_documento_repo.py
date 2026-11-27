@@ -1,6 +1,6 @@
 from enum import Enum
 
-from sqlalchemy import exists, select
+from sqlalchemy import exists, func, select
 from sqlalchemy.orm import Session, defer
 
 from fact_claro_api.domain.dto.create import DocumentoCreate
@@ -41,6 +41,20 @@ class SqlAlchemyDocumentoRepository:
         )
         results = self.session.execute(stmt).scalars().all()
         return [to_documento_entity(result) for result in results]
+
+    def contar_documentos_por_cierre(self, cierre_ids: list[int]) -> dict[int, int]:
+        """Cantidad de documentos por cierre, en una sola consulta agregada.
+
+        Los cierres sin documentos se omiten (el use case los cuenta como 0).
+        """
+        if not cierre_ids:
+            return {}
+        stmt = (
+            select(DocumentoOrm.cierre_id, func.count())
+            .where(DocumentoOrm.cierre_id.in_(sorted(set(cierre_ids))))
+            .group_by(DocumentoOrm.cierre_id)
+        )
+        return {cierre_id: int(n) for cierre_id, n in self.session.execute(stmt).all()}
 
     def get_documents(
         self,

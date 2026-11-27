@@ -594,6 +594,17 @@ class FakeCierreRepo:
             None,
         )
 
+    def get_cierres_vigentes(self, ciclo_ids: list[int]) -> dict[int, CierreEntity]:
+        # Mismo criterio que get_cierre_vigente: el primero que aparece en el
+        # repo (la base no permite dos vigentes por ciclo).
+        ids = set(ciclo_ids)
+        vigentes: dict[int, CierreEntity] = {}
+        for cierre in self._por_id.values():
+            ciclo = cierre.ciclo
+            if cierre.vigente and ciclo is not None and ciclo.id in ids:
+                vigentes.setdefault(ciclo.id, cierre)
+        return vigentes
+
     def get_cierres(
         self,
         anio: int | None = None,
@@ -721,6 +732,7 @@ class FakeDatasetRepo:
         self._filas_productores_otros: list[dict] = []
         self._asiento_valores: dict = {}
         self._factura_valores: dict = {}
+        self._factura_valores_por_ciclo: dict[int, dict] = {}
 
     def seed(self, filas: list[dict]) -> None:
         self._filas_general = filas
@@ -746,11 +758,24 @@ class FakeDatasetRepo:
     def get_asiento_valores(self, ciclo_id: int) -> dict:
         return dict(self._asiento_valores)
 
-    def seed_factura(self, valores: dict) -> None:
-        self._factura_valores = dict(valores)
+    def seed_factura(self, valores: dict, ciclo_id: int | None = None) -> None:
+        """Siembra los valores de la factura.
+
+        Sin `ciclo_id` el valor es el default de todo ciclo; con `ciclo_id`
+        solo aplica a ese ciclo (permite distinguir ciclos en un batch).
+        """
+        if ciclo_id is None:
+            self._factura_valores = dict(valores)
+        else:
+            self._factura_valores_por_ciclo[ciclo_id] = dict(valores)
 
     def get_factura_valores(self, ciclo_id: int) -> dict:
-        return dict(self._factura_valores)
+        return dict(
+            self._factura_valores_por_ciclo.get(ciclo_id, self._factura_valores)
+        )
+
+    def get_factura_valores_batch(self, ciclo_ids: list[int]) -> dict[int, dict]:
+        return {ciclo_id: self.get_factura_valores(ciclo_id) for ciclo_id in ciclo_ids}
 
     def get_dataset_general(self, ciclo_id: int) -> list[dict]:
         return [dict(fila) for fila in self._filas_general]
@@ -774,6 +799,14 @@ class FakeDatasetRepo:
         self, cierre_id: int, planilla_id: int
     ) -> DatasetEntity | None:
         return self._por_clave.get((cierre_id, planilla_id))
+
+    def contar_datasets_por_cierre(self, cierre_ids: list[int]) -> dict[int, int]:
+        ids = set(cierre_ids)
+        conteo: dict[int, int] = {}
+        for cierre_id, _planilla_id in self._por_clave:
+            if cierre_id in ids:
+                conteo[cierre_id] = conteo.get(cierre_id, 0) + 1
+        return conteo
 
     def get_datasets(
         self,
@@ -1081,6 +1114,14 @@ class FakeDocumentoRepo:
 
     def get_x_cierre(self, cierre_id: int) -> list[DocumentoEntity]:
         return [d for d in self._por_hash.values() if d.cierre_id == cierre_id]
+
+    def contar_documentos_por_cierre(self, cierre_ids: list[int]) -> dict[int, int]:
+        ids = set(cierre_ids)
+        conteo: dict[int, int] = {}
+        for documento in self._por_hash.values():
+            if documento.cierre_id in ids:
+                conteo[documento.cierre_id] = conteo.get(documento.cierre_id, 0) + 1
+        return conteo
 
     def delete_x_hash(self, document_hash: str) -> None:
         self._por_hash.pop(document_hash, None)

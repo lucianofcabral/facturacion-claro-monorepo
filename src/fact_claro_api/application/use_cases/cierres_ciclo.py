@@ -134,15 +134,18 @@ class ListarCierresCicloUseCase:
         with self.uow as uow:
             _validar_ciclo(uow, ciclo_id)
             cierres = uow.cierres.get_cierres_x_ciclo(ciclo_id)
+            ids = [cierre.id for cierre in cierres]
+            # Conteos de toda la lista en una sola consulta por repo (antes
+            # eran dos consultas por cierre).
+            planillas = uow.datasets.contar_datasets_por_cierre(ids)
+            documentos = uow.documentos.contar_documentos_por_cierre(ids)
             resumenes = [
                 CierreResumenCiclo(
                     id=cierre.id,
                     fecha_cierre=cierre.fecha_cierre,
                     vigente=cierre.vigente,
-                    cant_planillas=len(
-                        uow.datasets.get_datasets(cierre_id=cierre.id)
-                    ),
-                    cant_documentos=len(uow.documentos.get_x_cierre(cierre.id)),
+                    cant_planillas=planillas.get(cierre.id, 0),
+                    cant_documentos=documentos.get(cierre.id, 0),
                 )
                 for cierre in cierres
             ]

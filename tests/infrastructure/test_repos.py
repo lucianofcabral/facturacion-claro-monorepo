@@ -34,13 +34,18 @@ from fact_claro_api.infrastructure.adapters.modelos_orm import (
     CierreOrm,
     CobranzaOrm,
     ConceptoOrm,
+    DatasetOrm,
     EquipoOrm,
     FacturaOrm,
     LineaOrm,
+    PlanillaOrm,
     PlanOrm,
 )
 from fact_claro_api.infrastructure.adapters.repos.sql_ciclo_repo import (
     SqlAlchemyCicloRepository,
+)
+from fact_claro_api.infrastructure.adapters.repos.sql_cierre_repo import (
+    SqlAlchemyCierreRepository,
 )
 from fact_claro_api.infrastructure.adapters.repos.sql_cobranza_repo import (
     SqlAlchemyCobranzaRepository,
@@ -53,6 +58,9 @@ from fact_claro_api.infrastructure.adapters.repos.sql_consumo_linea_repo import 
 )
 from fact_claro_api.infrastructure.adapters.repos.sql_cuota_equipo_repo import (
     SqlAlchemyCuotaEquipoRepository,
+)
+from fact_claro_api.infrastructure.adapters.repos.sql_dataset_repo import (
+    SqlAlchemyDatasetRepository,
 )
 from fact_claro_api.infrastructure.adapters.repos.sql_documento_repo import (
     SqlAlchemyDocumentoRepository,
@@ -161,6 +169,175 @@ class TestCicloRepository:
 
         assert sorted(c.anio_mes for c in ciclos) == [202601, 202603]
         assert repo.get_x_keys_batch([]) == []
+
+
+class TestCierreRepository:
+    """Tests de cierre: el lookup batch de cierres vigentes."""
+
+    def test_get_cierres_vigentes_devuelve_el_vigente_de_cada_ciclo(self, db_session):
+        # Arrange: dos ciclos con cierre vigente (uno con un cierre viejo
+        # adelante) y un ciclo sin ningún cierre.
+        ciclos = [
+            CicloOrm(
+                anio=2026,
+                mes=mes,
+                anio_mes=202600 + mes,
+                nombre_corto=f"2026{mes:02d}",
+                nombre_largo=f"Mes {mes} 2026",
+            )
+            for mes in (1, 2, 3)
+        ]
+        db_session.add_all(ciclos)
+        db_session.flush()
+        viejo = CierreOrm(ciclo_id=ciclos[0].id, vigente=False)
+        vigente_enero = CierreOrm(ciclo_id=ciclos[0].id, vigente=True)
+        vigente_febrero = CierreOrm(ciclo_id=ciclos[1].id, vigente=True)
+        db_session.add_all([viejo, vigente_enero, vigente_febrero])
+        db_session.commit()
+
+        repo = SqlAlchemyCierreRepository(db_session)
+
+        # Act
+        vigentes = repo.get_cierres_vigentes([c.id for c in ciclos])
+
+        # Assert: el ciclo sin cierre no aparece; el resto trae solo el vigente
+        # con el ciclo resuelto.
+        assert set(vigentes) == {ciclos[0].id, ciclos[1].id}
+        assert vigentes[ciclos[0].id].id == vigente_enero.id
+        assert vigentes[ciclos[0].id].vigente is True
+        assert vigentes[ciclos[0].id].ciclo.anio_mes == 202601
+        assert vigentes[ciclos[1].id].id == vigente_febrero.id
+
+    def test_get_cierres_vigentes_sin_ids_no_consulta(self, db_session):
+        repo = SqlAlchemyCierreRepository(db_session)
+
+        assert repo.get_cierres_vigentes([]) == {}
+
+
+class TestDatasetRepository:
+    """Tests de dataset: conteo batch por cierre y valores de factura batch."""
+
+    def test_contar_datasets_por_cierre_agrupa_y_omite_cierres_vacios(self, db_session):
+        # Arrange: un cierre con dos planillas, uno con una y uno sin ninguna.
+        ciclo = CicloOrm(
+            anio=2026,
+            mes=1,
+            anio_mes=202601,
+            nombre_corto="202601",
+            nombre_largo="Enero 2026",
+        )
+        db_session.add(ciclo)
+        db_session.flush()
+        cierre_con_dos, cierre_con_una, cierre_vacio = (
+            CierreOrm(ciclo_id=ciclo.id, vigente=False),
+            CierreOrm(ciclo_id=ciclo.id, vigente=False),
+            CierreOrm(ciclo_id=ciclo.id, vigente=True),
+        )
+        db_session.add_all([cierre_con_dos, cierre_con_una, cierre_vacio])
+        planillas = [
+            PlanillaOrm(nombre=f"Planilla {i}", descripcion=f"Planilla {i}")
+            for i in range(3)
+        ]
+        db_session.add_all(planillas)
+        db_session.commit()
+
+        repo = SqlAlchemyDatasetRepository(db_session)
+        for cierre, planilla in (
+            (cierre_con_dos, planillas[0]),
+            (cierre_con_dos, planillas[1]),
+            (cierre_con_una, planillas[2]),
+        ):
+            db_session.add(
+                DatasetOrm(
+                    cierre_id=cierre.id,
+                    planilla_id=planilla.id,
+                    datos={"columnas": [], "filas": []},
+                )
+            )
+        db_session.commit()
+
+        # Act
+        conteo = repo.contar_datasets_por_cierre(
+            [cierre_con_dos.id, cierre_con_una.id, cierre_vacio.id]
+        )
+
+        # Assert
+        assert conteo == {cierre_con_dos.id: 2, cierre_con_una.id: 1}
+        assert cierre_vacio.id not in conteo
+        assert repo.contar_datasets_por_cierre([]) == {}
+
+    def test_get_factura_valores_batch_devuelve_una_fila_por_ciclo(self, db_session):
+        # Arrange: un ciclo con factura y consumos, otro completamente vacío.
+        con_datos = CicloOrm(
+            anio=2026,
+            mes=1,
+            anio_mes=202601,
+            nombre_corto="202601",
+            nombre_largo="Enero 2026",
+        )
+        vacio = CicloOrm(
+            anio=2026,
+            mes=2,
+            anio_mes=202602,
+            nombre_corto="202602",
+            nombre_largo="Febrero 2026",
+        )
+        db_session.add_all([con_datos, vacio])
+        db_session.flush()
+        factura = FacturaOrm(
+            ciclo_id=con_datos.id,
+            nro_factura="F100",
+            tipo_factura=TipoFacturaEnum.CONSUMOS.value,
+        )
+        cobranza = CobranzaOrm(cod_cobranza="COB100", descripcion="Test")
+        db_session.add_all([factura, cobranza])
+        db_session.flush()
+        linea = LineaOrm(
+            nro_linea="1122334455",
+            cobranza_id=cobranza.id,
+            condicion=CondicionEnum.SM.value,
+        )
+        concepto = ConceptoOrm(id_concepto="DAT100", descripcion="Datos")
+        plan = PlanOrm(
+            id_plan="PLAN100",
+            descripcion="Plan test",
+            tipo_plan=TipoPlanEnum.MOVILES.value,
+        )
+        db_session.add_all([linea, concepto, plan])
+        db_session.commit()
+
+        SqlAlchemyConsumoLineaRepository(db_session).add(
+            ConsumoLineaCreate(
+                factura_id=factura.id,
+                linea_id=linea.id,
+                concepto_id=concepto.id,
+                plan_id=plan.id,
+                monto_neto=Decimal("100.00"),
+                monto_impuestos=Decimal("21.00"),
+                monto_bruto=Decimal("121.00"),
+            )
+        )
+        db_session.commit()
+
+        repo = SqlAlchemyDatasetRepository(db_session)
+
+        # Act
+        batch = repo.get_factura_valores_batch([vacio.id, con_datos.id])
+
+        # Assert: una fila por ciclo, con los mismos valores que el singular.
+        assert set(batch) == {con_datos.id, vacio.id}
+        singular = repo.get_factura_valores(con_datos.id)
+        del batch[con_datos.id]["ciclo_id"]
+        assert batch[con_datos.id] == singular
+        assert singular["nro_factura"] == "F100"
+        assert Decimal(str(singular["consumo_movil"])) == Decimal("100.00")
+        # El ciclo sin datos repite los ceros del singular.
+        vacio_singular = repo.get_factura_valores(vacio.id)
+        del batch[vacio.id]["ciclo_id"]
+        assert batch[vacio.id] == vacio_singular
+        assert Decimal(str(batch[vacio.id]["total_s_factura"])) == Decimal("0")
+        assert batch[vacio.id]["nro_factura"] == ""
+        assert repo.get_factura_valores_batch([]) == {}
 
 
 class TestCobranzaRepository:
@@ -900,6 +1077,48 @@ class TestDocumentoRepository:
         # Assert
         assert len(docs_cierre) == 2
         assert all(d.cierre_id == cierre1.id for d in docs_cierre)
+
+    def test_contar_documentos_por_cierre_agrupa_y_omite_cierres_vacios(
+        self, db_session
+    ):
+        # Arrange: dos cierres con documentos y uno vacío.
+        ciclo = CicloOrm(
+            anio=2026,
+            mes=5,
+            anio_mes=202605,
+            nombre_corto="202605",
+            nombre_largo="Mayo 2026",
+        )
+        db_session.add(ciclo)
+        db_session.flush()
+        con_dos, con_una, vacio = (
+            CierreOrm(ciclo_id=ciclo.id, vigente=False),
+            CierreOrm(ciclo_id=ciclo.id, vigente=False),
+            CierreOrm(ciclo_id=ciclo.id, vigente=True),
+        )
+        db_session.add_all([con_dos, con_una, vacio])
+        db_session.commit()
+
+        repo = SqlAlchemyDocumentoRepository(db_session)
+        for i, cierre in enumerate([con_dos, con_dos, con_una]):
+            repo.add(
+                DocumentoCreate(
+                    document_hash=f"5{i}" + "e" * 62,
+                    ciclo_id=ciclo.id,
+                    cierre_id=cierre.id,
+                    tipo="pdf",
+                    nombre=f"doc_cierre_{i}.pdf",
+                )
+            )
+        db_session.commit()
+
+        # Act
+        conteo = repo.contar_documentos_por_cierre([con_dos.id, con_una.id, vacio.id])
+
+        # Assert
+        assert conteo == {con_dos.id: 2, con_una.id: 1}
+        assert vacio.id not in conteo
+        assert repo.contar_documentos_por_cierre([]) == {}
 
     def test_add_documento_sin_cierre_queda_null(self, db_session):
         ciclo1 = CicloOrm(

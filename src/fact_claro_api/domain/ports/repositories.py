@@ -564,6 +564,17 @@ class DocumentoRepoPort(Protocol):
 
     def get_x_cierre(self, cierre_id: int) -> list[DocumentoEntity]: ...
 
+    def contar_documentos_por_cierre(
+        self,
+        cierre_ids: list[int],
+    ) -> dict[int, int]:
+        """Cantidad de documentos por cierre (una consulta, no una por cierre).
+
+        Solo incluye los cierres con al menos un documento: los cierres sin
+        documentos no aparecen como clave (el use case los cuenta como 0).
+        """
+        ...
+
     def get_documents(
         self,
         anio: int | None = None,
@@ -616,6 +627,18 @@ class CierreRepoPort(Protocol):
 
     def get_cierre_vigente(self, ciclo_id: int) -> CierreEntity | None: ...
 
+    def get_cierres_vigentes(
+        self,
+        ciclo_ids: list[int],
+    ) -> dict[int, CierreEntity]:
+        """Cierre vigente de cada ciclo de `ciclo_ids` (lookup batch).
+
+        La clave es el id del ciclo. Los ciclos sin cierre vigente no
+        aparecen en el dict. La base garantiza un solo cierre vigente por
+        ciclo (`idx_un_solo_cierre_vigente`).
+        """
+        ...
+
     def get_cierres(
         self,
         anio: int | None = None,
@@ -664,6 +687,17 @@ class DatasetRepoPort(Protocol):
         vigente: bool | None = None,
     ) -> list[DatasetEntity]: ...
 
+    def contar_datasets_por_cierre(
+        self,
+        cierre_ids: list[int],
+    ) -> dict[int, int]:
+        """Cantidad de planillas (snapshots) por cierre en una sola consulta.
+
+        Solo incluye los cierres con al menos un dataset: los cierres sin
+        snapshots no aparecen como clave (el use case los cuenta como 0).
+        """
+        ...
+
     def get_dataset_general(self, ciclo_id: int) -> list[dict]: ...
 
     def get_dataset_cobranza(self, ciclo_id: int) -> list[dict]: ...
@@ -679,6 +713,18 @@ class DatasetRepoPort(Protocol):
     def get_asiento_valores(self, ciclo_id: int) -> dict: ...
 
     def get_factura_valores(self, ciclo_id: int) -> dict: ...
+
+    def get_factura_valores_batch(
+        self,
+        ciclo_ids: list[int],
+    ) -> dict[int, dict]:
+        """Valores crudos de la factura de cada ciclo en una sola consulta.
+
+        Devuelve una fila por ciclo de `ciclo_ids` (mismos alias que
+        `get_factura_valores`), con los importes en 0 y `nro_factura` vacío
+        cuando el ciclo no tiene datos.
+        """
+        ...
 
     # setters
     def delete_dataset(self, cierre_id: int, planilla_id: int) -> None: ...
