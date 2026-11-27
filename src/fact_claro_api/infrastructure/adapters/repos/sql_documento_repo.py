@@ -1,7 +1,7 @@
 from enum import Enum
 
 from sqlalchemy import exists, select
-from sqlalchemy.orm import Session
+from sqlalchemy.orm import Session, defer
 
 from fact_claro_api.domain.dto.create import DocumentoCreate
 from fact_claro_api.domain.dto.edit import DocumentoEdit
@@ -25,12 +25,20 @@ class SqlAlchemyDocumentoRepository:
         return to_documento_entity(result)
 
     def get_x_ciclo(self, ciclo_id: int) -> list[DocumentoEntity]:
-        stmt = select(DocumentoOrm).where(DocumentoOrm.ciclo_id == ciclo_id)
+        stmt = (
+            select(DocumentoOrm)
+            .where(DocumentoOrm.ciclo_id == ciclo_id)
+            .options(defer(DocumentoOrm.contenido))
+        )
         results = self.session.execute(stmt).scalars().all()
         return [to_documento_entity(result) for result in results]
 
     def get_x_cierre(self, cierre_id: int) -> list[DocumentoEntity]:
-        stmt = select(DocumentoOrm).where(DocumentoOrm.cierre_id == cierre_id)
+        stmt = (
+            select(DocumentoOrm)
+            .where(DocumentoOrm.cierre_id == cierre_id)
+            .options(defer(DocumentoOrm.contenido))
+        )
         results = self.session.execute(stmt).scalars().all()
         return [to_documento_entity(result) for result in results]
 
@@ -52,6 +60,7 @@ class SqlAlchemyDocumentoRepository:
             stmt = stmt.where(DocumentoOrm.nombre.ilike(f"%{nombre_like}%"))
         if tipo_like:
             stmt = stmt.where(DocumentoOrm.tipo.ilike(f"%{tipo_like}%"))
+        stmt = stmt.options(defer(DocumentoOrm.contenido))
         results = self.session.execute(stmt).scalars().all()
         return [to_documento_entity(result) for result in results]
 
@@ -83,7 +92,7 @@ class SqlAlchemyDocumentoRepository:
         return to_documento_entity(docu)
 
     def get_all(self) -> list[DocumentoEntity]:
-        stmt = select(DocumentoOrm)
+        stmt = select(DocumentoOrm).options(defer(DocumentoOrm.contenido))
         results = self.session.execute(stmt).scalars().all()
         return [to_documento_entity(result) for result in results]
 

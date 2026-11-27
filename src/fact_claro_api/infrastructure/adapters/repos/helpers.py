@@ -1,5 +1,7 @@
 from datetime import date, datetime
 
+from sqlalchemy import inspect
+
 from fact_claro_api.domain.entities import (
     CargoCicloEntity,
     CicloEntity,
@@ -162,13 +164,18 @@ def to_cargo_ciclo_entity(cargo: CargoCicloOrm) -> CargoCicloEntity:
 
 
 def to_documento_entity(documento: DocumentoOrm) -> DocumentoEntity:
+    # El ``contenido`` (bytea) puede estar deferido en los listados: si no se
+    # cargó, devolvemos ``None`` para evitar un lazy-load por documento (N+1).
+    contenido = (
+        None if "contenido" in inspect(documento).unloaded else documento.contenido
+    )
     return DocumentoEntity(
         document_hash=documento.document_hash,
         ciclo_id=documento.ciclo_id,
         cierre_id=documento.cierre_id,
         tipo=documento.tipo,
         nombre=documento.nombre,
-        contenido=documento.contenido,
+        contenido=contenido,
         tamanio=documento.tamanio,
         mime=documento.mime,
         descripcion=documento.descripcion,
