@@ -151,7 +151,6 @@ def to_cargo_ciclo_entity(cargo: CargoCicloOrm) -> CargoCicloEntity:
     return CargoCicloEntity(
         id=cargo.id,
         concepto=to_concepto_entity(cargo.concepto),
-        ciclo=to_ciclo_entity(cargo.factura.ciclo),
         factura=to_factura_entity(cargo.factura),
         cantidad=cargo.cantidad,
         monto_neto=cargo.monto_neto,
