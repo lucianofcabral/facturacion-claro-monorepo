@@ -73,21 +73,6 @@ def _formatear_fecha(valor) -> str:
         return str(valor)
 
 
-def _formatear_celda(valor) -> str:
-    """Convierte un valor de fila del resumen genérico a texto.
-
-    La tabla de resumen no tiene tipos declarados: los valores pueden venir
-    como str, int, float o null. Los float enteros se muestran sin el ``.0``.
-    """
-    if valor is None:
-        return "—"
-    if isinstance(valor, bool):
-        return "Sí" if valor else "No"
-    if isinstance(valor, float):
-        return f"{valor:g}"
-    return str(valor)
-
-
 def _formatear_tamanio(valor) -> str:
     """Formatea un tamaño en bytes como ``512 B``, ``1,5 KB`` o ``2,3 MB``."""
     try:
@@ -2676,45 +2661,6 @@ class CicloDetalleState(rx.State):
     importes_factura: dict = rx.field(default_factory=dict)
     importes_asiento: dict = rx.field(default_factory=dict)
     importes_cargando: bool = False
-
-    # Orden por columna: la clave es el nombre de la columna clickeada.
-    sort_col: str = ""
-    sort_dir: str = "asc"
-
-    @rx.var
-    def cobranzas_opciones(self) -> list[dict]:
-        """Checkboxes de cobranza: código + etiqueta legible."""
-        return [
-            {
-                "cod_cobranza": str(c.get("cod_cobranza") or ""),
-                "label": (
-                    f"{c.get('cod_cobranza') or ''} — {c.get('cobranza') or ''}"
-                ),
-            }
-            for c in self.cobranzas
-        ]
-
-    @rx.var
-    def filas_ordenadas(self) -> list[dict]:
-        """Filas del resumen ordenadas por la columna activa."""
-        return ordenar_filas(self.filas, self.sort_col, self.sort_dir)
-
-    @rx.var
-    def resumen_celdas(self) -> list[list[str]]:
-        """Filas del resumen ya convertidas a texto, en el orden de ``columnas``."""
-        return [
-            [_formatear_celda(fila.get(columna)) for columna in self.columnas]
-            for fila in self.filas_ordenadas
-        ]
-
-    @rx.event
-    def set_sort(self, columna: str):
-        """Ordena por ``columna``; repetir la misma columna alterna asc/desc."""
-        if self.sort_col == columna:
-            self.sort_dir = "desc" if self.sort_dir == "asc" else "asc"
-        else:
-            self.sort_col = columna
-            self.sort_dir = "asc"
 
     @rx.var
     def hay_cierre(self) -> bool:
