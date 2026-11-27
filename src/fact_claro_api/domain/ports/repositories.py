@@ -333,6 +333,30 @@ class CobranzaRepoPort(Protocol):
 
     def get_cuotas_equipos(self, cod_cobranza: str) -> list[CuotaEquipoEntity]: ...
 
+    def contar_lineas_por_cobranza(
+        self,
+        cod_cobranzas: list[str],
+    ) -> dict[str, int]:
+        """Cuenta las líneas de cada cobranza en una sola consulta.
+
+        Solo incluye las cobranzas con al menos una línea; quien consume
+        resuelve el cero con `dict.get(cod_cobranza, 0)`.
+        """
+        ...
+
+    def contar_cuotas_pendientes_por_cobranza(
+        self,
+        cod_cobranzas: list[str],
+        ciclos_cerrados: list[int],
+    ) -> dict[str, int]:
+        """Cuenta, por cobranza, las cuotas cuyo ciclo no está cerrado, en
+        una sola consulta.
+
+        Con `ciclos_cerrados` vacío toda cuota cuenta como pendiente. Solo
+        incluye las cobranzas con al menos una cuota pendiente.
+        """
+        ...
+
     # setters
 
     def add(self, model: CobranzaCreate) -> CobranzaEntity: ...

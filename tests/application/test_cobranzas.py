@@ -36,6 +36,32 @@ def uow():
     return FakeUnitOfWork()
 
 
+class _EspiaRepo:
+    """Envuelve un repo fake y cuenta las llamadas a cada método.
+
+    Sirve para verificar que un use case batchea: cada método del port se
+    llama una vez con todos los códigos, en lugar de una vez por cobranza.
+    """
+
+    def __init__(self, repo):
+        self._repo = repo
+        self.llamadas: dict[str, int] = {}
+
+    def __getattr__(self, nombre: str):
+        atributo = getattr(self._repo, nombre)
+        if not callable(atributo):
+            return atributo
+
+        def _contar(*args, **kwargs):
+            self.llamadas[nombre] = self.llamadas.get(nombre, 0) + 1
+            return atributo(*args, **kwargs)
+
+        return _contar
+
+    def contar(self, nombre: str) -> int:
+        return self.llamadas.get(nombre, 0)
+
+
 class TestCobranzaCreateValidation:
     def test_rechaza_cod_cobranza_corto(self):
         with pytest.raises(ValidationError):
@@ -132,6 +158,55 @@ class TestEstadoCobranzas:
         estados = EstadoCobranzasUseCase(uow).execute()
 
         assert estados[0].tiene_cuotas_pendientes is True
+
+    def test_pendientes_ignora_las_cuotas_de_ciclos_cerrados(self, uow):
+        uow.cobranzas.seed("COB001")
+        cerrado_1 = uow.ciclos.seed(2025, 1)
+        cerrado_2 = uow.ciclos.seed(2025, 2)
+        abierto = uow.ciclos.seed(2025, 3)
+        uow.cierres.seed(cerrado_1, vigente=True)
+        uow.cierres.seed(cerrado_2, vigente=True)
+        uow.cobranzas.seed_cuota("COB001", cerrado_1)
+        uow.cobranzas.seed_cuota("COB001", cerrado_2)
+
+        assert EstadoCobranzasUseCase(uow).execute()[0].tiene_cuotas_pendientes is False
+
+        uow.cobranzas.seed_cuota("COB001", abierto)
+
+        assert EstadoCobranzasUseCase(uow).execute()[0].tiene_cuotas_pendientes is True
+
+    def test_sin_cobranzas_devuelve_lista_vacia(self, uow):
+        assert EstadoCobranzasUseCase(uow).execute() == []
+
+    def test_batchea_los_conteos_en_una_sola_llamada_por_repo(self, uow):
+        uow.cobranzas.seed("COB001")
+        uow.cobranzas.seed_linea("COB001", "1111111111")
+        uow.cobranzas.seed_linea("COB001", "2222222222")
+        uow.cobranzas.seed("COB002")
+        uow.cobranzas.seed_linea("COB002", "3333333333")
+        cerrado = uow.ciclos.seed(2025, 1)
+        abierto = uow.ciclos.seed(2025, 2)
+        uow.cierres.seed(cerrado, vigente=True)
+        uow.cobranzas.seed_cuota("COB001", cerrado)
+        uow.cobranzas.seed_cuota("COB001", abierto)
+        uow.cobranzas.seed_cuota("COB002", cerrado)
+        espia = _EspiaRepo(uow.cobranzas)
+        uow.cobranzas = espia
+
+        estados = EstadoCobranzasUseCase(uow).execute()
+
+        # Una consulta batch por conteo, ninguna por cobranza.
+        assert espia.contar("contar_lineas_por_cobranza") == 1
+        assert espia.contar("contar_cuotas_pendientes_por_cobranza") == 1
+        assert espia.contar("get_lineas") == 0
+        assert espia.contar("get_cuotas_equipos") == 0
+        # Los valores siguen siendo los de cada cobranza.
+        por_codigo = {e.cod_cobranza: e for e in estados}
+        assert por_codigo["COB001"].cant_lineas == 2
+        assert por_codigo["COB001"].tiene_cuotas_pendientes is True
+        assert por_codigo["COB002"].cant_lineas == 1
+        assert por_codigo["COB002"].tiene_cuotas_pendientes is False
+        assert [e.id for e in estados] == sorted(e.id for e in estados)
 
 
 class TestCobranzaDetalle:

@@ -50,23 +50,27 @@ class EstadoCobranzasUseCase:
 
     def execute(self) -> list[CobranzaEstado]:
         with self.uow as uow:
-            ciclos_cerrados = {
-                cierre.ciclo.id for cierre in uow.cierres.get_cierres(vigente=True)
-            }
+            ciclos_cerrados = sorted(
+                {cierre.ciclo.id for cierre in uow.cierres.get_cierres(vigente=True)}
+            )
+            cobranzas = uow.cobranzas.get_all()
+            codigos = [cobranza.cod_cobranza for cobranza in cobranzas]
+            # Dos consultas en total (una por conteo), no dos por cobranza.
+            lineas = uow.cobranzas.contar_lineas_por_cobranza(codigos)
+            pendientes = uow.cobranzas.contar_cuotas_pendientes_por_cobranza(
+                codigos, ciclos_cerrados
+            )
             estados: list[CobranzaEstado] = []
-            for cobranza in uow.cobranzas.get_all():
-                lineas = uow.cobranzas.get_lineas(cobranza.cod_cobranza)
-                cuotas = uow.cobranzas.get_cuotas_equipos(cobranza.cod_cobranza)
-                tiene_pendientes = any(
-                    cuota.ciclo.id not in ciclos_cerrados for cuota in cuotas
-                )
+            for cobranza in cobranzas:
                 estados.append(
                     CobranzaEstado(
                         id=cobranza.id,
                         cod_cobranza=cobranza.cod_cobranza,
                         cobranza=cobranza.cobranza,
-                        cant_lineas=len(lineas),
-                        tiene_cuotas_pendientes=tiene_pendientes,
+                        cant_lineas=lineas.get(cobranza.cod_cobranza, 0),
+                        tiene_cuotas_pendientes=(
+                            pendientes.get(cobranza.cod_cobranza, 0) > 0
+                        ),
                     )
                 )
             estados.sort(key=lambda e: e.id)

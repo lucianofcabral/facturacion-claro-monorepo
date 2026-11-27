@@ -34,6 +34,7 @@ from fact_claro_api.infrastructure.adapters.modelos_orm import (
     CierreOrm,
     CobranzaOrm,
     ConceptoOrm,
+    CuotaEquipoOrm,
     DatasetOrm,
     EquipoOrm,
     FacturaOrm,
@@ -383,6 +384,122 @@ class TestCobranzaRepository:
         # Assert
         assert len(lineas) == 2
         assert all(linea.cobranza.cod_cobranza == "COB001" for linea in lineas)
+
+    def test_contar_lineas_por_cobranza_agrupa_y_omite_las_sin_lineas(self, db_session):
+        con_dos = CobranzaOrm(cod_cobranza="COB001", descripcion="Dos líneas")
+        con_una = CobranzaOrm(cod_cobranza="COB002", descripcion="Una línea")
+        sin_lineas = CobranzaOrm(cod_cobranza="COB003", descripcion="Sin líneas")
+        db_session.add_all([con_dos, con_una, sin_lineas])
+        db_session.flush()
+        db_session.add_all(
+            [
+                LineaOrm(
+                    nro_linea="1111111111",
+                    cobranza_id=con_dos.id,
+                    condicion=CondicionEnum.SM.value,
+                ),
+                LineaOrm(
+                    nro_linea="2222222222",
+                    cobranza_id=con_dos.id,
+                    condicion=CondicionEnum.SM.value,
+                ),
+                LineaOrm(
+                    nro_linea="3333333333",
+                    cobranza_id=con_una.id,
+                    condicion=CondicionEnum.SM.value,
+                ),
+            ]
+        )
+        db_session.commit()
+
+        repo = SqlAlchemyCobranzaRepository(db_session)
+
+        assert repo.contar_lineas_por_cobranza(["COB001", "COB002", "COB003"]) == {
+            "COB001": 2,
+            "COB002": 1,
+        }
+        assert repo.contar_lineas_por_cobranza([]) == {}
+
+    def test_contar_cuotas_pendientes_por_cobranza_excluye_ciclos_cerrados(
+        self, db_session
+    ):
+        cerrado = CicloOrm(
+            anio=2026,
+            mes=1,
+            anio_mes=202601,
+            nombre_corto="202601",
+            nombre_largo="Enero 2026",
+        )
+        abierto = CicloOrm(
+            anio=2026,
+            mes=2,
+            anio_mes=202602,
+            nombre_corto="202602",
+            nombre_largo="Febrero 2026",
+        )
+        mixta = CobranzaOrm(cod_cobranza="COB001", descripcion="Mixta")
+        solo_cerrada = CobranzaOrm(cod_cobranza="COB002", descripcion="Cerrada")
+        db_session.add_all([cerrado, abierto, mixta, solo_cerrada])
+        db_session.flush()
+
+        linea_mixta = LineaOrm(
+            nro_linea="1122334455",
+            cobranza_id=mixta.id,
+            condicion=CondicionEnum.SM.value,
+        )
+        db_session.add(linea_mixta)
+        db_session.flush()
+        equipo_mixta = EquipoOrm(linea_id=linea_mixta.id, aniomes_primera_cuota=202601)
+        db_session.add(equipo_mixta)
+        db_session.flush()
+
+        def _cuota(equipo_orm, cobranza_orm, ciclo_orm, nro_cuota):
+            return CuotaEquipoOrm(
+                equipo_id=equipo_orm.id,
+                ciclo_id=ciclo_orm.id,
+                cobranza_id=cobranza_orm.id,
+                condicion=CondicionEnum.SM.value,
+                nro_cuota=nro_cuota,
+                monto_cuota_neto=Decimal("100.00"),
+                monto_cuota_impuestos=Decimal("21.00"),
+                monto_cuota_bruto=Decimal("121.00"),
+            )
+
+        linea_cerrada = LineaOrm(
+            nro_linea="5566778899",
+            cobranza_id=solo_cerrada.id,
+            condicion=CondicionEnum.SM.value,
+        )
+        db_session.add(linea_cerrada)
+        db_session.flush()
+        equipo_cerrado = EquipoOrm(
+            linea_id=linea_cerrada.id, aniomes_primera_cuota=202601
+        )
+        db_session.add(equipo_cerrado)
+        db_session.flush()
+
+        db_session.add_all(
+            [
+                _cuota(equipo_mixta, mixta, cerrado, 1),
+                _cuota(equipo_mixta, mixta, abierto, 2),
+                _cuota(equipo_cerrado, solo_cerrada, cerrado, 1),
+            ]
+        )
+        db_session.commit()
+
+        repo = SqlAlchemyCobranzaRepository(db_session)
+
+        # Solo se cuentan las cuotas cuyo ciclo no está cerrado y solo las
+        # cobranzas con al menos una cuota pendiente.
+        assert repo.contar_cuotas_pendientes_por_cobranza(
+            ["COB001", "COB002"], [cerrado.id]
+        ) == {"COB001": 1}
+        # Sin ciclos cerrados toda cuota cuenta como pendiente.
+        assert repo.contar_cuotas_pendientes_por_cobranza(["COB001", "COB002"], []) == {
+            "COB001": 2,
+            "COB002": 1,
+        }
+        assert repo.contar_cuotas_pendientes_por_cobranza([], [cerrado.id]) == {}
 
 
 class TestConsumoLineaRepository:

@@ -1,6 +1,6 @@
 from enum import Enum
 
-from sqlalchemy import exists, select
+from sqlalchemy import exists, func, select
 from sqlalchemy.orm import Session, selectinload
 
 from fact_claro_api.domain.dto.create import CobranzaCreate
@@ -97,6 +97,50 @@ class SqlAlchemyCobranzaRepository:
         if result:
             return [to_cuota_equipo_entity(cuota_equipo) for cuota_equipo in result]
         return []
+
+    def contar_lineas_por_cobranza(self, cod_cobranzas: list[str]) -> dict[str, int]:
+        """Líneas por cobranza en una sola consulta (GROUP BY).
+
+        Se agrupa por `cod_cobranza` y se omiten las cobranzas sin líneas:
+        quien consume resuelve el cero con `dict.get(cod_cobranza, 0)`.
+        """
+        codigos = sorted(set(cod_cobranzas))
+        if not codigos:
+            return {}
+        stmt = (
+            select(CobranzaOrm.cod_cobranza, func.count())
+            .select_from(LineaOrm)
+            .join(CobranzaOrm, LineaOrm.cobranza_id == CobranzaOrm.id)
+            .where(CobranzaOrm.cod_cobranza.in_(codigos))
+            .group_by(CobranzaOrm.cod_cobranza)
+        )
+        return {cod: int(n) for cod, n in self.session.execute(stmt).all()}
+
+    def contar_cuotas_pendientes_por_cobranza(
+        self,
+        cod_cobranzas: list[str],
+        ciclos_cerrados: list[int],
+    ) -> dict[str, int]:
+        """Cuotas por cobranza cuyo ciclo no está cerrado, en una sola consulta.
+
+        Con `ciclos_cerrados` vacío no se aplica el filtro: toda cuota cuenta
+        como pendiente. Se omiten las cobranzas sin cuotas pendientes.
+        """
+        codigos = sorted(set(cod_cobranzas))
+        if not codigos:
+            return {}
+        stmt = (
+            select(CobranzaOrm.cod_cobranza, func.count())
+            .select_from(CuotaEquipoOrm)
+            .join(CobranzaOrm, CuotaEquipoOrm.cobranza_id == CobranzaOrm.id)
+            .where(CobranzaOrm.cod_cobranza.in_(codigos))
+            .group_by(CobranzaOrm.cod_cobranza)
+        )
+        if ciclos_cerrados:
+            stmt = stmt.where(
+                CuotaEquipoOrm.ciclo_id.notin_(sorted(set(ciclos_cerrados)))
+            )
+        return {cod: int(n) for cod, n in self.session.execute(stmt).all()}
 
     # setters
 

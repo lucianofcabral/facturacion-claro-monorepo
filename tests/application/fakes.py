@@ -466,6 +466,30 @@ class FakeCobranzaRepo:
     def get_cuotas_equipos(self, cod_cobranza: str) -> list[CuotaEquipoEntity]:
         return self._cuotas.get(cod_cobranza, [])
 
+    def contar_lineas_por_cobranza(self, cod_cobranzas: list[str]) -> dict[str, int]:
+        return {
+            cod: len(self._lineas[cod])
+            for cod in cod_cobranzas
+            if self._lineas.get(cod)
+        }
+
+    def contar_cuotas_pendientes_por_cobranza(
+        self,
+        cod_cobranzas: list[str],
+        ciclos_cerrados: list[int],
+    ) -> dict[str, int]:
+        cerrados = set(ciclos_cerrados)
+        pendientes: dict[str, int] = {}
+        for cod in cod_cobranzas:
+            cantidad = sum(
+                1
+                for cuota in self._cuotas.get(cod, [])
+                if cuota.ciclo.id not in cerrados
+            )
+            if cantidad:
+                pendientes[cod] = cantidad
+        return pendientes
+
     def seed(self, cod_cobranza: str, descripcion: str | None = None) -> CobranzaEntity:
         cobranza = CobranzaEntity(
             id=self._next_id,
