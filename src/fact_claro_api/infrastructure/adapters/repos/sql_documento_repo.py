@@ -7,7 +7,7 @@ from fact_claro_api.domain.dto.create import DocumentoCreate
 from fact_claro_api.domain.dto.edit import DocumentoEdit
 from fact_claro_api.domain.entities import DocumentoEntity
 from fact_claro_api.domain.exceptions import DocumentoNoEncontradoError
-from fact_claro_api.infrastructure.adapters.modelos_orm import CicloOrm, DocumentoOrm
+from fact_claro_api.infrastructure.adapters.modelos_orm import DocumentoOrm
 from fact_claro_api.infrastructure.adapters.repos.helpers import to_documento_entity
 
 
@@ -55,28 +55,6 @@ class SqlAlchemyDocumentoRepository:
             .group_by(DocumentoOrm.cierre_id)
         )
         return {cierre_id: int(n) for cierre_id, n in self.session.execute(stmt).all()}
-
-    def get_documents(
-        self,
-        anio: int | None = None,
-        mes: int | None = None,
-        nombre_like: str = "",
-        tipo_like="",
-    ) -> list[DocumentoEntity]:
-        stmt = select(DocumentoOrm)
-        if (anio is not None) and (mes is not None):
-            stmt = stmt.join(CicloOrm, DocumentoOrm.ciclo_id == CicloOrm.id)
-            if anio is not None:
-                stmt = stmt.where(CicloOrm.anio == anio)
-            if mes is not None:
-                stmt = stmt.where(CicloOrm.mes == mes)
-        if nombre_like:
-            stmt = stmt.where(DocumentoOrm.nombre.ilike(f"%{nombre_like}%"))
-        if tipo_like:
-            stmt = stmt.where(DocumentoOrm.tipo.ilike(f"%{tipo_like}%"))
-        stmt = stmt.options(defer(DocumentoOrm.contenido))
-        results = self.session.execute(stmt).scalars().all()
-        return [to_documento_entity(result) for result in results]
 
     # setters
 

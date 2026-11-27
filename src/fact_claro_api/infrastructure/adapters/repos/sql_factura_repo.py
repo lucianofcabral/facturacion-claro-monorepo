@@ -93,13 +93,6 @@ class SqlAlchemyFacturaRepository:
         self.session.refresh(factura)
         return to_factura_entity(factura)
 
-    def delete_x_id(self, id: int) -> None:
-        stmt = select(FacturaOrm).where(FacturaOrm.id == id)
-        factura = self.session.scalars(stmt).one_or_none()
-        if factura is not None:
-            self.session.delete(factura)
-            self.session.flush()
-
     def delete_many(
         self,
         anio: int,

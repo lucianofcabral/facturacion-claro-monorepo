@@ -15,13 +15,6 @@ class SqlAlchemyPlanillaRepository:
     def __init__(self, session: Session):
         self.session = session
 
-    def get_plantilla_x_id(self, plantilla_id: int) -> PlanillaEntity | None:
-        stmt = select(PlanillaOrm).where(PlanillaOrm.id == plantilla_id)
-        result = self.session.execute(stmt).scalar_one_or_none()
-        if result is None:
-            return None
-        return to_planilla_entity(result)
-
     def get_plantillas(
         self, nombre_like: str = "", descripcion_like: str = ""
     ) -> list[PlanillaEntity]:

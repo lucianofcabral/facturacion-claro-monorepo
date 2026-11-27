@@ -151,13 +151,6 @@ class SqlAlchemyEquipoRepository:
         self.session.refresh(equipo)
         return to_equipo_entity(equipo)
 
-    def delete_x_id(self, id: int) -> None:
-        stmt = select(EquipoOrm).where(EquipoOrm.id == id)
-        result = self.session.execute(stmt).scalar_one_or_none()
-        if result is not None:
-            self.session.delete(result)
-            self.session.flush()
-
     def update(self, model: EquipoEdit) -> EquipoEntity:
         stmt = select(EquipoOrm).where(EquipoOrm.id == model.id)
         equipo = self.session.execute(stmt).scalar_one_or_none()

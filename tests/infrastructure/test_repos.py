@@ -342,7 +342,7 @@ class TestDatasetRepository:
 
 
 class TestCobranzaRepository:
-    """Tests de cobranza: get_all, get_lineas, get_equipos con selectinload."""
+    """Tests de cobranza: get_all, get_equipos con selectinload."""
 
     def test_get_all_retorna_todas_las_cobranzas(self, db_session):
         repo = SqlAlchemyCobranzaRepository(db_session)
@@ -358,32 +358,6 @@ class TestCobranzaRepository:
 
         assert len(cobranzas) == 3
         assert all(isinstance(c, CobranzaEntity) for c in cobranzas)
-
-    def test_get_lineas_retorna_lineas_con_selectinload(self, db_session):
-        # Arrange: crear cobranza + 2 líneas
-        cobranza_orm = CobranzaOrm(
-            cod_cobranza="COB001", descripcion="Cobranza principal"
-        )
-        db_session.add(cobranza_orm)
-        db_session.flush()
-
-        for i in range(2):
-            linea_orm = LineaOrm(
-                nro_linea=f"112233445{i}",
-                cobranza_id=cobranza_orm.id,
-                condicion=CondicionEnum.SM.value,
-            )
-            db_session.add(linea_orm)
-        db_session.commit()
-
-        repo = SqlAlchemyCobranzaRepository(db_session)
-
-        # Act
-        lineas = repo.get_lineas(cod_cobranza="COB001")
-
-        # Assert
-        assert len(lineas) == 2
-        assert all(linea.cobranza.cod_cobranza == "COB001" for linea in lineas)
 
     def test_contar_lineas_por_cobranza_agrupa_y_omite_las_sin_lineas(self, db_session):
         con_dos = CobranzaOrm(cod_cobranza="COB001", descripcion="Dos líneas")

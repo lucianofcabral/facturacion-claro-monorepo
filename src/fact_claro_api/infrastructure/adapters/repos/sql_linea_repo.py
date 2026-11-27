@@ -90,11 +90,6 @@ class SqlAlchemyLineaRepository:
         )
         return list(self.session.execute(stmt).scalars().all())
 
-    def is_active(self, nro_linea: str) -> bool:
-        stmt = select(exists()).where(LineaOrm.nro_linea == nro_linea, LineaOrm.active)
-        result = self.session.execute(stmt).scalar_one_or_none()
-        return bool(result)
-
     # setters
 
     def add(self, model: LineaCreate) -> LineaEntity:
@@ -111,13 +106,6 @@ class SqlAlchemyLineaRepository:
         self.session.add(new_linea)
         self.session.flush()
         return to_linea_entity(new_linea)
-
-    def delete_x_id(self, id: int) -> None:
-        stmt = select(LineaOrm).where(LineaOrm.id == id)
-        result = self.session.execute(stmt).scalar_one_or_none()
-        if result:
-            self.session.delete(result)
-            self.session.flush()
 
     def delete_x_keys(self, nro_linea: str) -> None:
         stmt = select(LineaOrm).where(LineaOrm.nro_linea == nro_linea)
@@ -143,28 +131,3 @@ class SqlAlchemyLineaRepository:
         self.session.flush()
         self.session.refresh(linea)
         return to_linea_entity(linea)
-
-    def suspencion(self, nro_linea: str, suspendida: bool) -> LineaEntity | None:
-        stmt = select(LineaOrm).where(LineaOrm.nro_linea == nro_linea)
-        linea = self.session.execute(stmt).scalar_one_or_none()
-        if linea is None:
-            return None
-
-        linea.suspendida = suspendida
-        self.session.flush()
-        self.session.refresh(linea)
-        return to_linea_entity(linea)
-
-    def deactivate(self, nro_linea: str) -> None:
-        stmt = select(LineaOrm).where(LineaOrm.nro_linea == nro_linea)
-        linea = self.session.execute(stmt).scalar_one_or_none()
-        if linea is not None:
-            linea.active = False
-            self.session.flush()
-
-    def activate(self, nro_linea: str) -> None:
-        stmt = select(LineaOrm).where(LineaOrm.nro_linea == nro_linea)
-        linea = self.session.execute(stmt).scalar_one_or_none()
-        if linea is not None:
-            linea.active = True
-            self.session.flush()

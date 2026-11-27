@@ -201,12 +201,11 @@ class CargoCicloEntity(BaseModel):
     monto_neto: float = 0
     monto_impuestos: float = 0
     monto_bruto: float = 0
-    extra_factura: bool | None = None
 
     def __str__(self) -> str:
         return (
             f"CargoCicloEntity(concepto={self.concepto}, factura={self.factura}, "
-            f"extra_factura={self.extra_factura}, cantidad={self.cantidad}, "
+            f"cantidad={self.cantidad}, "
             f"monto_neto={self.monto_neto}, monto_impuestos={self.monto_impuestos}, "
             f"monto_bruto={self.monto_bruto})"
         )

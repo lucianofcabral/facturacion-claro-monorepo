@@ -9,7 +9,6 @@ from fact_claro_api.domain.entities import (
     CobranzaEntity,
     CuotaEquipoEntity,
     EquipoEntity,
-    LineaEntity,
 )
 from fact_claro_api.infrastructure.adapters.modelos_orm import (
     CobranzaOrm,
@@ -21,7 +20,6 @@ from fact_claro_api.infrastructure.adapters.repos.helpers import (
     to_cobranza_entity,
     to_cuota_equipo_entity,
     to_equipo_entity,
-    to_linea_entity,
 )
 
 
@@ -52,18 +50,6 @@ class SqlAlchemyCobranzaRepository:
         stmt = select(exists().where(CobranzaOrm.cod_cobranza == cod_cobranza))
         result = self.session.execute(stmt).scalar()
         return result
-
-    def get_lineas(self, cod_cobranza: str) -> list[LineaEntity]:
-        stmt = (
-            select(LineaOrm)
-            .options(selectinload(LineaOrm.cobranza))
-            .join(CobranzaOrm)
-            .where(CobranzaOrm.cod_cobranza == cod_cobranza)
-        )
-        result = self.session.execute(stmt).scalars().all()
-        if result:
-            return [to_linea_entity(linea) for linea in result]
-        return []
 
     def get_equipos(self, cod_cobranza: str) -> list[EquipoEntity]:
         stmt = (
@@ -153,13 +139,6 @@ class SqlAlchemyCobranzaRepository:
         self.session.flush()
         self.session.refresh(new_cobranza)
         return to_cobranza_entity(new_cobranza)
-
-    def delete_x_id(self, id: int) -> None:
-        stmt = select(CobranzaOrm).where(CobranzaOrm.id == id)
-        result = self.session.execute(stmt).scalar_one_or_none()
-        if result:
-            self.session.delete(result)
-            self.session.flush()
 
     def delete_x_keys(self, cod_cobranza: str) -> None:
         stmt = select(CobranzaOrm).where(CobranzaOrm.cod_cobranza == cod_cobranza)

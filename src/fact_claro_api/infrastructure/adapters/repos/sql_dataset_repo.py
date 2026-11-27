@@ -1,4 +1,4 @@
-from sqlalchemy import delete, func, select, text
+from sqlalchemy import func, select, text
 from sqlalchemy.orm import Session, selectinload
 
 from fact_claro_api.domain.dto.create import DatasetCreate
@@ -1033,14 +1033,6 @@ class SqlAlchemyDatasetRepository:
         return {cierre_id: int(n) for cierre_id, n in self.session.execute(stmt).all()}
 
     # setters
-    def delete_dataset(self, cierre_id: int, planilla_id: int) -> None:
-        stmt = delete(DatasetOrm).where(
-            DatasetOrm.cierre_id == cierre_id,
-            DatasetOrm.planilla_id == planilla_id,
-        )
-        self.session.execute(stmt)
-        self.session.flush()
-
     def add(self, model: DatasetCreate) -> DatasetEntity:
         dataset = DatasetOrm(
             cierre_id=model.cierre_id,

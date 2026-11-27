@@ -198,7 +198,6 @@ class TestEstadoCobranzas:
         # Una consulta batch por conteo, ninguna por cobranza.
         assert espia.contar("contar_lineas_por_cobranza") == 1
         assert espia.contar("contar_cuotas_pendientes_por_cobranza") == 1
-        assert espia.contar("get_lineas") == 0
         assert espia.contar("get_cuotas_equipos") == 0
         # Los valores siguen siendo los de cada cobranza.
         por_codigo = {e.cod_cobranza: e for e in estados}

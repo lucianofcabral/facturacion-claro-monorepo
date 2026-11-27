@@ -31,25 +31,6 @@ class SqlAlchemyCargoCicloRepository:
             return None
         return to_cargo_ciclo_entity(result)
 
-    def get_cargo_facturas(
-        self,
-        id_concepto: int | None = None,
-        factura_id: int | None = None,
-        anio: int | None = None,
-        mes: int | None = None,
-    ) -> list[CargoCicloEntity]:
-        stmt = select(CargoCicloOrm).join(CicloOrm)
-        if id_concepto is not None:
-            stmt = stmt.where(CargoCicloOrm.id_concepto == id_concepto)
-        if factura_id is not None:
-            stmt = stmt.where(CargoCicloOrm.factura_id == factura_id)
-        if anio is not None:
-            stmt = stmt.where(CicloOrm.anio == anio)
-        if mes is not None:
-            stmt = stmt.where(CicloOrm.mes == mes)
-        result = self.session.execute(stmt).scalars().all()
-        return [to_cargo_ciclo_entity(cargo_ciclo) for cargo_ciclo in result]
-
     def get_cargos(self, id_concepto: str) -> list[CargoCicloEntity]:
         """Cargos de ciclo cuyo concepto se identifica por id_concepto."""
         stmt = (
@@ -129,14 +110,6 @@ class SqlAlchemyCargoCicloRepository:
         self.session.flush()
         self.session.refresh(cargo_ciclo)
         return to_cargo_ciclo_entity(cargo_ciclo)
-
-    def delete_x_id(self, id: int) -> None:
-        stmt = select(CargoCicloOrm).where(CargoCicloOrm.id == id)
-        cargo_ciclo = self.session.execute(stmt).scalar_one_or_none()
-        if cargo_ciclo is None:
-            raise CargoCicloNoEncontradoError(id)
-        self.session.delete(cargo_ciclo)
-        self.session.flush()
 
     def delete_many(self, ciclo_id: int) -> None:
         stmt = (

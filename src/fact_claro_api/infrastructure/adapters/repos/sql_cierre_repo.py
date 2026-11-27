@@ -4,7 +4,6 @@ from sqlalchemy.orm import Session, selectinload
 from fact_claro_api.domain.dto.create import CierreCreate
 from fact_claro_api.domain.dto.edit import CierreEdit
 from fact_claro_api.domain.entities import CierreEntity
-from fact_claro_api.domain.exceptions import CierreNoEncontradoError
 from fact_claro_api.infrastructure.adapters.modelos_orm import CicloOrm, CierreOrm
 from fact_claro_api.infrastructure.adapters.repos.helpers import to_cierre_entity
 
@@ -89,13 +88,6 @@ class SqlAlchemyCierreRepository:
         return [to_cierre_entity(cierre) for cierre in cierres]
 
     # setters
-    def delete_x_id(self, id: int) -> None:
-        cierre = self.get_cierre_x_id(id)
-        if cierre is None:
-            raise CierreNoEncontradoError(id)
-        self.session.delete(self.session.get(CierreOrm, id))
-        self.session.flush()
-
     def add(self, model: CierreCreate) -> CierreEntity:
         cierre = CierreOrm(
             ciclo_id=model.ciclo_id,

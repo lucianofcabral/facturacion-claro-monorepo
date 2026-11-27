@@ -123,25 +123,3 @@ class TestSubirDocumentoConCierre:
         assert primero.document_hash == segundo.document_hash
         assert segundo.cierre_id == cierre.id
         assert len(uow.documentos._por_hash) == 1
-
-
-class TestFakeCicloGetDocumentos:
-    def test_devuelve_solo_los_documentos_del_ciclo_pedido(self, uow):
-        uow.ciclos.seed(2026, 1)
-        uow.ciclos.seed(2026, 2)
-        SubirDocumentoUseCase(uow).execute(
-            anio=2026, mes=1, contenido=b"a", nombre="a.pdf"
-        )
-        SubirDocumentoUseCase(uow).execute(
-            anio=2026, mes=2, contenido=b"b", nombre="b.pdf"
-        )
-
-        docs_c1 = uow.ciclos.get_documentos(2026, 1)
-        docs_c2 = uow.ciclos.get_documentos(2026, 2)
-
-        assert [d.nombre for d in docs_c1] == ["a.pdf"]
-        assert [d.nombre for d in docs_c2] == ["b.pdf"]
-        assert all(d.ciclo_id == docs_c1[0].ciclo_id for d in docs_c1)
-
-    def test_devuelve_vacio_si_no_hay_ciclo_ni_documentos(self, uow):
-        assert uow.ciclos.get_documentos(2026, 1) == []

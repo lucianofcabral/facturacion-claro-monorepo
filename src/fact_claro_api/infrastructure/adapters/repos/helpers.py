@@ -158,8 +158,6 @@ def to_cargo_ciclo_entity(cargo: CargoCicloOrm) -> CargoCicloEntity:
         monto_neto=cargo.monto_neto,
         monto_impuestos=cargo.monto_impuestos,
         monto_bruto=cargo.monto_bruto,
-        # CargoCicloOrm no tiene columna extra_factura: no se puede mapear
-        extra_factura=None,
     )
 
 

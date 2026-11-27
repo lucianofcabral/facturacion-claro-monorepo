@@ -461,13 +461,6 @@ class SqlAlchemyConsumoLineaRepository:
         self.session.flush()
         return to_consumo_linea_entity(consumo)
 
-    def delete_x_id(self, id: int) -> None:
-        stmt = select(ConsumoLineaOrm).where(ConsumoLineaOrm.id == id)
-        result = self.session.execute(stmt).scalar_one_or_none()
-        if result is not None:
-            self.session.delete(result)
-            self.session.flush()
-
     def delete_many(self, ciclo_id: int) -> None:
         stmt = (
             select(ConsumoLineaOrm.id)

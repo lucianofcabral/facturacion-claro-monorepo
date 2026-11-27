@@ -286,10 +286,9 @@ class FakeCicloRepo:
     get_amhasta calcula el aniomes n meses después (misma lógica aritmética
     que sql_ciclo_repo.py)."""
 
-    def __init__(self, documento_repo: FakeDocumentoRepo | None = None):
+    def __init__(self):
         self._ciclos: dict[int, CicloEntity] = {}
         self._next_id = 1
-        self._documentos = documento_repo
         self.consumo_repo: FakeConsumoLineaRepo | None = None
         self._lineas_por_ciclo: dict[int, int] = {}
         self._documentos_por_ciclo: dict[int, int] = {}
@@ -390,12 +389,6 @@ class FakeCicloRepo:
             consumos = [c for c in consumos if c.linea.condicion == condicion]
         return consumos
 
-    def get_documentos(self, anio: int, mes: int) -> list[DocumentoEntity]:
-        ciclo = self.get_x_keys(anio, mes)
-        if ciclo is None or self._documentos is None:
-            return []
-        return self._documentos.get_x_ciclo(ciclo.id)
-
     def get_amhasta(self, anio: int, mes: int, n: int) -> int:
         total_meses = anio * 12 + (mes - 1) + n
         anio_final, mes_final = divmod(total_meses, 12)
@@ -456,9 +449,6 @@ class FakeCobranzaRepo:
 
     def get_all(self) -> list[CobranzaEntity]:
         return list(self._por_id.values())
-
-    def get_lineas(self, cod_cobranza: str) -> list[LineaEntity]:
-        return self._lineas.get(cod_cobranza, [])
 
     def get_equipos(self, cod_cobranza: str) -> list[EquipoEntity]:
         return self._equipos.get(cod_cobranza, [])
@@ -578,9 +568,6 @@ class FakeCobranzaRepo:
         self._next_id += 1
         return entity
 
-    def delete_x_id(self, id: int) -> None:
-        self._por_id.pop(id, None)
-
     def delete_x_keys(self, cod_cobranza: str) -> None:
         actual = self.get_x_keys(cod_cobranza)
         if actual is not None:
@@ -685,9 +672,6 @@ class FakeCierreRepo:
         actualizado = CierreEntity(**data)
         self._por_id[model.id] = actualizado
         return actualizado
-
-    def delete_x_id(self, id: int) -> None:
-        self._por_id.pop(id, None)
 
 
 class FakePlanillaRepo:
@@ -870,9 +854,6 @@ class FakeDatasetRepo:
         )
         self._por_clave[(model.cierre_id, model.planilla_id)] = dataset
         return dataset
-
-    def delete_dataset(self, cierre_id: int, planilla_id: int) -> None:
-        self._por_clave.pop((cierre_id, planilla_id), None)
 
     def update(self, model: DatasetEdit) -> DatasetEntity | None:
         actual = self._por_clave.get((model.cierre_id, model.planilla_id))
@@ -1564,7 +1545,7 @@ class FakeUnitOfWork:
         self.planes = FakePlanRepo()
         self.conceptos = FakeConceptoRepo()
         self.documentos = FakeDocumentoRepo()
-        self.ciclos = FakeCicloRepo(documento_repo=self.documentos)
+        self.ciclos = FakeCicloRepo()
         self.cobranzas = FakeCobranzaRepo()
         self.planillas = FakePlanillaRepo()
         self.cierres = FakeCierreRepo(ciclo_repo=self.ciclos)

@@ -68,12 +68,6 @@ class SqlAlchemyConceptoRepository:
         stmt = select(exists().where(ConceptoOrm.id_concepto == id_concepto))
         return self.session.execute(stmt).scalar()
 
-    def delete_x_id(self, id: int) -> None:
-        stmt = select(ConceptoOrm).where(ConceptoOrm.id == id)
-        concepto = self.session.execute(stmt).scalar_one_or_none()
-        if concepto:
-            self.session.delete(concepto)
-
     def delete_x_keys(self, id_concepto: str) -> None:
         stmt = select(ConceptoOrm).where(ConceptoOrm.id_concepto == id_concepto)
         concepto = self.session.execute(stmt).scalar_one_or_none()

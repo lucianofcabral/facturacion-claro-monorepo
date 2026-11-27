@@ -68,11 +68,6 @@ class SqlAlchemyPlanRepository:
         self.session.flush()
         return to_plan_entity(plan)
 
-    def delete_x_id(self, id: int) -> None:
-        plan = self.session.get(PlanOrm, id)
-        if plan:
-            self.session.delete(plan)
-
     def delete_x_keys(self, id_plan: str) -> None:
         plan = self.session.execute(
             select(PlanOrm).where(PlanOrm.id_plan == id_plan)

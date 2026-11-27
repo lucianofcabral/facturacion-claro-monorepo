@@ -9,16 +9,13 @@ from fact_claro_api.domain.domain_enums import (
 from fact_claro_api.domain.dto.create import CicloCreate
 from fact_claro_api.domain.dto.edit import CicloEdit
 from fact_claro_api.domain.entities import (
-    CargoCicloEntity,
     CicloEntity,
     ConsumoLineaEntity,
     CuotaEquipoEntity,
-    DocumentoEntity,
     FacturaEntity,
 )
 from fact_claro_api.domain.exceptions import CicloNoEncontradoError
 from fact_claro_api.infrastructure.adapters.modelos_orm import (
-    CargoCicloOrm,
     CicloOrm,
     CobranzaOrm,
     ConceptoOrm,
@@ -30,11 +27,9 @@ from fact_claro_api.infrastructure.adapters.modelos_orm import (
     LineaOrm,
 )
 from fact_claro_api.infrastructure.adapters.repos.helpers import (
-    to_cargo_ciclo_entity,
     to_ciclo_entity,
     to_consumo_linea_entity,
     to_cuota_equipo_entity,
-    to_documento_entity,
     to_factura_entity,
 )
 
@@ -84,23 +79,6 @@ class SqlAlchemyCicloRepository:
             return []
         stmt = select(CicloOrm).where(
             tuple_(CicloOrm.anio, CicloOrm.mes).in_(sorted(set(keys)))
-        )
-        return [to_ciclo_entity(ciclo) for ciclo in self.session.scalars(stmt).all()]
-
-    def get_last_n(
-        self,
-        anio: int,
-        mes: int,
-        n: int = 12,
-    ) -> list[CicloEntity]:
-        stmt = (
-            select(CicloOrm)
-            .where(
-                CicloOrm.anio == anio,
-                CicloOrm.mes == mes,
-            )
-            .order_by(CicloOrm.anio_mes.desc())
-            .limit(n)
         )
         return [to_ciclo_entity(ciclo) for ciclo in self.session.scalars(stmt).all()]
 
@@ -229,29 +207,6 @@ class SqlAlchemyCicloRepository:
 
         consumos = self.session.scalars(stmt).all()
         return [to_consumo_linea_entity(consumo=consumo) for consumo in consumos]
-
-    def get_cargos_x_keys(self, anio: int, mes: int) -> list[CargoCicloEntity]:
-        stmt = (
-            select(CargoCicloOrm)
-            .options(
-                selectinload(CargoCicloOrm.concepto),
-                selectinload(CargoCicloOrm.factura).selectinload(FacturaOrm.ciclo),
-            )
-            .join(FacturaOrm)
-            .join(CicloOrm)
-            .where(CicloOrm.anio == anio, CicloOrm.mes == mes)
-        )
-        cargos = self.session.scalars(stmt).all()
-        return [to_cargo_ciclo_entity(cargo=cargo) for cargo in cargos]
-
-    def get_documentos(self, anio: int, mes: int) -> list[DocumentoEntity]:
-        stmt = (
-            select(DocumentoOrm)
-            .join(CicloOrm)
-            .where(CicloOrm.anio == anio, CicloOrm.mes == mes)
-        )
-        docs = list(self.session.scalars(stmt).all())
-        return [to_documento_entity(doc) for doc in docs]
 
     def get_cuotas_equipos(
         self,
