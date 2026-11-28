@@ -6,7 +6,6 @@ imputaciones, detalle de IVA y asiento de ajuste. Moneda en formato es-AR
 """
 
 from datetime import date
-from decimal import Decimal
 from io import BytesIO
 
 from reportlab.lib import colors
@@ -14,63 +13,21 @@ from reportlab.lib.enums import TA_CENTER, TA_LEFT, TA_RIGHT
 from reportlab.lib.pagesizes import A4
 from reportlab.lib.styles import ParagraphStyle, getSampleStyleSheet
 from reportlab.lib.units import mm
-from reportlab.platypus import (
-    Paragraph,
-    SimpleDocTemplate,
-    Spacer,
-    Table,
-    TableStyle,
-)
+from reportlab.platypus import SimpleDocTemplate, Spacer
 
+from fact_claro_api.application.pdf_comun import MESES_ABREV, moneda, parrafo, tabla
 from fact_claro_api.domain.dto.consultas import AsientoValores
 from fact_claro_api.domain.entities import CicloEntity
-
-_MESES_ABREV = {
-    1: "ene.",
-    2: "feb.",
-    3: "mar.",
-    4: "abr.",
-    5: "may.",
-    6: "jun.",
-    7: "jul.",
-    8: "ago.",
-    9: "sep.",
-    10: "oct.",
-    11: "nov.",
-    12: "dic.",
-}
-
-_CENTESIMOS = Decimal("0.01")
-
-
-def _moneda(valor: Decimal) -> str:
-    """Formatea un Decimal como moneda es-AR: miles con '.', decimales con
-    ',' y 2 decimales (ej. '5.446.980,27'). El cero se muestra '0,00'."""
-    negativo = valor < 0
-    entero, decimal = format(abs(valor).quantize(_CENTESIMOS), "f").split(".")
-    parte_entera = f"{int(entero):,}".replace(",", ".")
-    texto = f"{parte_entera},{decimal}"
-    return f"-{texto}" if negativo else texto
 
 
 def _fecha_periodo(fecha: date) -> str:
     """Fecha en formato '02 jul. 2025'."""
-    return f"{fecha.day:02d} {_MESES_ABREV[fecha.month]} {fecha.year}"
+    return f"{fecha.day:02d} {MESES_ABREV[fecha.month]} {fecha.year}"
 
 
 def _fecha_corta(fecha: date) -> str:
     """Fecha en formato 'dd/mm/yyyy'."""
     return f"{fecha.day:02d}/{fecha.month:02d}/{fecha.year}"
-
-
-def _celda(texto: str, estilo: ParagraphStyle) -> Paragraph:
-    return Paragraph(texto, estilo)
-
-
-def _tabla(datos: list[list], anchos: list[float], estilos: list) -> Table:
-    tabla = Table(datos, colWidths=[a * mm for a in anchos], repeatRows=1)
-    tabla.setStyle(TableStyle(estilos))
-    return tabla
 
 
 def generar_asiento_pdf(
@@ -116,51 +73,51 @@ def generar_asiento_pdf(
     )
 
     story: list = []
-    story.append(_celda("CONTABILIZACIÓN DE LA FACTURA DE CLARO", titulo))
+    story.append(parrafo("CONTABILIZACIÓN DE LA FACTURA DE CLARO", titulo))
     story.append(
-        _celda(f"Período: {_fecha_periodo(inicio)} - {_fecha_periodo(fin)}", normal)
+        parrafo(f"Período: {_fecha_periodo(inicio)} - {_fecha_periodo(fin)}", normal)
     )
-    story.append(_celda(f"Mes: {_fecha_corta(inicio)}", normal))
+    story.append(parrafo(f"Mes: {_fecha_corta(inicio)}", normal))
     story.append(Spacer(1, 6 * mm))
 
     # ---- Bloque contable ----
     fecha_txt = _fecha_corta(fecha_documento)
-    contable = _tabla(
+    contable = tabla(
         [
             [
-                _celda(fecha_txt, celda_header_izq),
-                _celda("", celda_header_izq),
-                _celda("", celda_header_izq),
-                _celda("DEBE", celda_header),
-                _celda("HABER", celda_header),
+                parrafo(fecha_txt, celda_header_izq),
+                parrafo("", celda_header_izq),
+                parrafo("", celda_header_izq),
+                parrafo("DEBE", celda_header),
+                parrafo("HABER", celda_header),
             ],
             [
-                _celda("", celda),
-                _celda("803-26-0500/0", celda),
-                _celda("SERVICIOS DE TELEFONOS", celda),
-                _celda(_moneda(valores.servicios_telefonos), celda_der),
-                _celda("", celda),
+                parrafo("", celda),
+                parrafo("803-26-0500/0", celda),
+                parrafo("SERVICIOS DE TELEFONOS", celda),
+                parrafo(moneda(valores.servicios_telefonos), celda_der),
+                parrafo("", celda),
             ],
             [
-                _celda("", celda),
-                _celda("103-50-0200/7", celda),
-                _celda("I.V.A.-CRED.FISC.PRORRATEABLE", celda),
-                _celda(_moneda(valores.total_iva), celda_der),
-                _celda("", celda),
+                parrafo("", celda),
+                parrafo("103-50-0200/7", celda),
+                parrafo("I.V.A.-CRED.FISC.PRORRATEABLE", celda),
+                parrafo(moneda(valores.total_iva), celda_der),
+                parrafo("", celda),
             ],
             [
-                _celda("", celda),
-                _celda("803-27-0600/0", celda),
-                _celda("I.I.B.B. - PCIA. DE SANTA FE", celda),
-                _celda(_moneda(valores.iibb), celda_der),
-                _celda("", celda),
+                parrafo("", celda),
+                parrafo("803-27-0600/0", celda),
+                parrafo("I.I.B.B. - PCIA. DE SANTA FE", celda),
+                parrafo(moneda(valores.iibb), celda_der),
+                parrafo("", celda),
             ],
             [
-                _celda("", celda),
-                _celda("1041", celda),
-                _celda("AMX ARGENTINA S.A.", celda),
-                _celda("", celda),
-                _celda(_moneda(valores.haber), celda_der),
+                parrafo("", celda),
+                parrafo("1041", celda),
+                parrafo("AMX ARGENTINA S.A.", celda),
+                parrafo("", celda),
+                parrafo(moneda(valores.haber), celda_der),
             ],
         ],
         [20, 32, 72, 32, 32],
@@ -175,20 +132,20 @@ def generar_asiento_pdf(
     story.append(Spacer(1, 6 * mm))
 
     # ---- Imputaciones ----
-    imputaciones = _tabla(
+    imputaciones = tabla(
         [
-            [_celda("IMPUTACIONES:", negrita), _celda("", celda)],
+            [parrafo("IMPUTACIONES:", negrita), parrafo("", celda)],
             [
-                _celda("SERVICIOS DE TELEFONOS:", negrita),
-                _celda("TOTAL DE CONSUMOS + IMPUESTO INTERNO 5,2632 %", celda),
+                parrafo("SERVICIOS DE TELEFONOS:", negrita),
+                parrafo("TOTAL DE CONSUMOS + IMPUESTO INTERNO 5,2632 %", celda),
             ],
             [
-                _celda("I.V.A.-CRED.FISC.PRORRATEABLE:", negrita),
-                _celda("IVA 21% + IVA 27% + IVA 10,5%", celda),
+                parrafo("I.V.A.-CRED.FISC.PRORRATEABLE:", negrita),
+                parrafo("IVA 21% + IVA 27% + IVA 10,5%", celda),
             ],
             [
-                _celda("I.I.B.B. - PCIA. DE SANTA FE:", negrita),
-                _celda("Perc IIBB Sta Fe RG15/1997 S/Documentación", celda),
+                parrafo("I.I.B.B. - PCIA. DE SANTA FE:", negrita),
+                parrafo("Perc IIBB Sta Fe RG15/1997 S/Documentación", celda),
             ],
         ],
         [72, 116],
@@ -200,53 +157,53 @@ def generar_asiento_pdf(
     # ---- Bloque IVA ----
     filas_iva = [
         [
-            _celda("Iva 27,00%", celda),
-            _celda(_moneda(valores.iva27), celda_der),
-            _celda("", celda),
+            parrafo("Iva 27,00%", celda),
+            parrafo(moneda(valores.iva27), celda_der),
+            parrafo("", celda),
         ],
         [
-            _celda("Iva 21,00%", celda),
-            _celda(_moneda(valores.iva21), celda_der),
-            _celda("", celda),
+            parrafo("Iva 21,00%", celda),
+            parrafo(moneda(valores.iva21), celda_der),
+            parrafo("", celda),
         ],
     ]
     if valores.iva10_5 != 0:
         filas_iva.append(
             [
-                _celda("Iva 10,50%", celda),
-                _celda(_moneda(valores.iva10_5), celda_der),
-                _celda("", celda),
+                parrafo("Iva 10,50%", celda),
+                parrafo(moneda(valores.iva10_5), celda_der),
+                parrafo("", celda),
             ]
         )
     filas_iva += [
         [
-            _celda("TOTAL DE IVA DE LA FACTURA DE CLARO", negrita),
-            _celda("", celda),
-            _celda(_moneda(valores.total_iva), celda_der),
+            parrafo("TOTAL DE IVA DE LA FACTURA DE CLARO", negrita),
+            parrafo("", celda),
+            parrafo(moneda(valores.total_iva), celda_der),
         ],
         [
-            _celda("IVA A CARGO DE SEGUROMETAL", negrita),
-            _celda("", celda),
-            _celda(_moneda(valores.sm_total), celda_der),
+            parrafo("IVA A CARGO DE SEGUROMETAL", negrita),
+            parrafo("", celda),
+            parrafo(moneda(valores.sm_total), celda_der),
         ],
         [
-            _celda("de equipos", celda),
-            _celda(_moneda(valores.sm_equipos), celda_der),
-            _celda("", celda),
+            parrafo("de equipos", celda),
+            parrafo(moneda(valores.sm_equipos), celda_der),
+            parrafo("", celda),
         ],
         [
-            _celda("de líneas", celda),
-            _celda(_moneda(valores.sm_lineas), celda_der),
-            _celda("", celda),
+            parrafo("de líneas", celda),
+            parrafo(moneda(valores.sm_lineas), celda_der),
+            parrafo("", celda),
         ],
         [
-            _celda("IVA QUE NO CORRESPONDE A SEGUROMETAL", negrita),
-            _celda("", celda),
-            _celda(_moneda(valores.no_computable), celda_der),
+            parrafo("IVA QUE NO CORRESPONDE A SEGUROMETAL", negrita),
+            parrafo("", celda),
+            parrafo(moneda(valores.no_computable), celda_der),
         ],
-        [_celda("IVA - NO COMPUTABLE", celda), _celda("", celda), _celda("", celda)],
+        [parrafo("IVA - NO COMPUTABLE", celda), parrafo("", celda), parrafo("", celda)],
     ]
-    bloque_iva = _tabla(
+    bloque_iva = tabla(
         filas_iva,
         [92, 48, 48],
         [
@@ -258,27 +215,27 @@ def generar_asiento_pdf(
     story.append(Spacer(1, 6 * mm))
 
     # ---- Asiento de ajuste ----
-    story.append(_celda("ASIENTO DE AJUSTE A CONTABILIZAR", negrita))
+    story.append(parrafo("ASIENTO DE AJUSTE A CONTABILIZAR", negrita))
     story.append(Spacer(1, 2 * mm))
-    ajuste = _tabla(
+    ajuste = tabla(
         [
             [
-                _celda(_fecha_corta(fecha_documento), celda_header_izq),
-                _celda("Descripción", celda_header_izq),
-                _celda("DEBE", celda_header),
-                _celda("HABER", celda_header),
+                parrafo(_fecha_corta(fecha_documento), celda_header_izq),
+                parrafo("Descripción", celda_header_izq),
+                parrafo("DEBE", celda_header),
+                parrafo("HABER", celda_header),
             ],
             [
-                _celda("", celda),
-                _celda("803-26-0500/0 SERVICIOS DE TELEFONOS", celda),
-                _celda(_moneda(valores.no_computable), celda_der),
-                _celda("", celda),
+                parrafo("", celda),
+                parrafo("803-26-0500/0 SERVICIOS DE TELEFONOS", celda),
+                parrafo(moneda(valores.no_computable), celda_der),
+                parrafo("", celda),
             ],
             [
-                _celda("", celda),
-                _celda("103-50-0200/7 IVA CRED.FISC. PRORRATEABLE", celda),
-                _celda("", celda),
-                _celda(_moneda(valores.no_computable), celda_der),
+                parrafo("", celda),
+                parrafo("103-50-0200/7 IVA CRED.FISC. PRORRATEABLE", celda),
+                parrafo("", celda),
+                parrafo(moneda(valores.no_computable), celda_der),
             ],
         ],
         [24, 108, 34, 34],

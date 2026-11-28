@@ -1,11 +1,24 @@
 """Tests de GenerarAsientoPdfUseCase con FakeUnitOfWork (sin Postgres)."""
 
+import hashlib
+import re
+from datetime import date
+
 import pytest
 
+from fact_claro_api.application.generar_asiento_pdf import generar_asiento_pdf
 from fact_claro_api.application.use_cases.asiento import GenerarAsientoPdfUseCase
 from fact_claro_api.application.use_cases.datasets import CerrarCicloUseCase
 from fact_claro_api.domain.dto.create import DocumentoCreate
+from fact_claro_api.domain.entities import CicloEntity
 from tests.application.fakes import FakeUnitOfWork
+
+# Huella del PDF renderizado con `_raw_asiento()`, el ciclo de enero 2026 y
+# fecha de documento 05/02/2026. Fija el layout: cualquier cambio de estilos,
+# anchos o textos la modifica.
+_HUELLA_LAYOUT_ASIENTO = (
+    "2ed54071418399fa149c606b4174d0729d78276dc9738789c93413e5776797d5"
+)
 
 
 @pytest.fixture
@@ -24,6 +37,34 @@ def _raw_asiento() -> dict:
         "sm_cuotas_imp": 21,
         "sm_lineas_imp": 42,
     }
+
+
+def _ciclo_enero_2026() -> CicloEntity:
+    return CicloEntity(
+        id=1,
+        anio=2026,
+        mes=1,
+        fecha_inicio=date(2026, 1, 1),
+        fecha_fin=date(2026, 1, 31),
+    )
+
+
+def _huella_pdf(contenido: bytes) -> str:
+    """Huella estable del PDF: ignora la fecha de creación y el /ID del trailer."""
+    cuerpo = contenido.split(b"trailer")[0]
+    cuerpo = re.sub(rb"/CreationDate \([^)]*\)", b"/CreationDate ()", cuerpo)
+    cuerpo = re.sub(rb"/ModDate \([^)]*\)", b"/ModDate ()", cuerpo)
+    return hashlib.sha256(cuerpo).hexdigest()
+
+
+class TestLayoutAsientoPdf:
+    def test_layout_renderizado_es_estable(self):
+        valores = GenerarAsientoPdfUseCase._calcular_valores(_raw_asiento())
+
+        pdf = generar_asiento_pdf(valores, _ciclo_enero_2026(), date(2026, 2, 5))
+
+        assert pdf.startswith(b"%PDF")
+        assert _huella_pdf(pdf) == _HUELLA_LAYOUT_ASIENTO
 
 
 class TestGenerarAsientoPdf:

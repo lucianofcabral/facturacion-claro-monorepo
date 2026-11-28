@@ -15,65 +15,23 @@ from reportlab.lib.enums import TA_CENTER, TA_RIGHT
 from reportlab.lib.pagesizes import A4
 from reportlab.lib.styles import ParagraphStyle, getSampleStyleSheet
 from reportlab.lib.units import mm
-from reportlab.platypus import (
-    Paragraph,
-    SimpleDocTemplate,
-    Spacer,
-    Table,
-    TableStyle,
-)
+from reportlab.platypus import SimpleDocTemplate, Spacer
 
+from fact_claro_api.application.pdf_comun import MESES_ABREV, moneda, parrafo, tabla
 from fact_claro_api.domain.dto.consultas import FacturaValores
 from fact_claro_api.domain.entities import CicloEntity
-
-_MESES_ABREV = {
-    1: "ene.",
-    2: "feb.",
-    3: "mar.",
-    4: "abr.",
-    5: "may.",
-    6: "jun.",
-    7: "jul.",
-    8: "ago.",
-    9: "sep.",
-    10: "oct.",
-    11: "nov.",
-    12: "dic.",
-}
-
-_CENTESIMOS = Decimal("0.01")
-
-
-def _moneda(valor: Decimal) -> str:
-    """Formatea un Decimal como moneda es-AR: miles con '.', decimales con
-    ',' y 2 decimales (ej. '5.446.980,27'). El cero se muestra '0,00'."""
-    negativo = valor < 0
-    entero, decimal = format(abs(valor).quantize(_CENTESIMOS), "f").split(".")
-    parte_entera = f"{int(entero):,}".replace(",", ".")
-    texto = f"{parte_entera},{decimal}"
-    return f"-{texto}" if negativo else texto
 
 
 def _mes_anio(fecha: date) -> str:
     """Mes y año abreviados: 'jul. 2025'."""
-    return f"{_MESES_ABREV[fecha.month]} {fecha.year}"
-
-
-def _celda(texto: str, estilo: ParagraphStyle) -> Paragraph:
-    return Paragraph(texto, estilo)
-
-
-def _tabla(datos: list[list], anchos: list[float], estilos: list) -> Table:
-    tabla = Table(datos, colWidths=[a * mm for a in anchos], repeatRows=1)
-    tabla.setStyle(TableStyle(estilos))
-    return tabla
+    return f"{MESES_ABREV[fecha.month]} {fecha.year}"
 
 
 def _fila_resumen(
     etiqueta: str, monto: Decimal, estilo: ParagraphStyle, sangria: bool = False
 ) -> list:
     texto = ("&nbsp;&nbsp;&nbsp;" if sangria else "") + etiqueta
-    return [_celda(texto, estilo), _celda(_moneda(monto), estilo)]
+    return [parrafo(texto, estilo), parrafo(moneda(monto), estilo)]
 
 
 def generar_factura_pdf(valores: FacturaValores, ciclo: CicloEntity) -> bytes:
@@ -105,7 +63,7 @@ def generar_factura_pdf(valores: FacturaValores, ciclo: CicloEntity) -> bytes:
     celda_der = ParagraphStyle("CeldaFacturaDer", parent=celda, alignment=TA_RIGHT)
 
     story: list = []
-    story.append(_celda(f"FACTURA CLARO Nº {valores.nro_factura}", titulo))
+    story.append(parrafo(f"FACTURA CLARO Nº {valores.nro_factura}", titulo))
     story.append(Spacer(1, 6 * mm))
 
     filas_resumen = [
@@ -123,7 +81,7 @@ def generar_factura_pdf(valores: FacturaValores, ciclo: CicloEntity) -> bytes:
         _fila_resumen("Cuotas Equipos", valores.cuota_equipos, celda, sangria=True),
         _fila_resumen("TOTAL FACTURA:", valores.total_final, negrita),
     ]
-    resumen = _tabla(
+    resumen = tabla(
         filas_resumen,
         [150, 38],
         [("GRID", (0, 0), (-1, -1), 0.4, colors.grey)],
@@ -134,47 +92,47 @@ def generar_factura_pdf(valores: FacturaValores, ciclo: CicloEntity) -> bytes:
     # ---- Consumo con Impuestos ----
     filas_consumo = [
         [
-            _celda("Consumo con Impuestos", negrita),
-            _celda("", celda),
-            _celda("", celda),
-            _celda("", celda),
+            parrafo("Consumo con Impuestos", negrita),
+            parrafo("", celda),
+            parrafo("", celda),
+            parrafo("", celda),
         ],
         [
-            _celda("", celda),
-            _celda("Con Impuestos", celda_der),
-            _celda("Neto", celda_der),
-            _celda("Impuestos", celda_der),
+            parrafo("", celda),
+            parrafo("Con Impuestos", celda_der),
+            parrafo("Neto", celda_der),
+            parrafo("Impuestos", celda_der),
         ],
         [
-            _celda(
+            parrafo(
                 "Consumo De Líneas Cobradas A Productores, Consejeros, "
                 "Otros Y Personal",
                 celda,
             ),
-            _celda(_moneda(valores.consumo_otro_bruto), celda_der),
-            _celda(_moneda(valores.consumo_otro_neto), celda_der),
-            _celda(_moneda(valores.consumo_otro_imp), celda_der),
+            parrafo(moneda(valores.consumo_otro_bruto), celda_der),
+            parrafo(moneda(valores.consumo_otro_neto), celda_der),
+            parrafo(moneda(valores.consumo_otro_imp), celda_der),
         ],
         [
-            _celda("Cuotas Equipos Cobrados A Otros", celda),
-            _celda(_moneda(valores.cuota_otros), celda_der),
-            _celda(_moneda(valores.cuota_otros_neto), celda_der),
-            _celda(_moneda(valores.cuota_otros_imp), celda_der),
+            parrafo("Cuotas Equipos Cobrados A Otros", celda),
+            parrafo(moneda(valores.cuota_otros), celda_der),
+            parrafo(moneda(valores.cuota_otros_neto), celda_der),
+            parrafo(moneda(valores.cuota_otros_imp), celda_der),
         ],
         [
-            _celda("Consumo De Líneas Pagadas por Segurometal", celda),
-            _celda(_moneda(valores.consumo_sm_bruto), celda_der),
-            _celda(_moneda(valores.consumo_sm_neto), celda_der),
-            _celda(_moneda(valores.consumo_sm_imp), celda_der),
+            parrafo("Consumo De Líneas Pagadas por Segurometal", celda),
+            parrafo(moneda(valores.consumo_sm_bruto), celda_der),
+            parrafo(moneda(valores.consumo_sm_neto), celda_der),
+            parrafo(moneda(valores.consumo_sm_imp), celda_der),
         ],
         [
-            _celda("Cuotas Equipos Pagados Por Segurometal", celda),
-            _celda(_moneda(valores.cuota_smm), celda_der),
-            _celda(_moneda(valores.cuota_smm_neto), celda_der),
-            _celda(_moneda(valores.cuota_smm_imp), celda_der),
+            parrafo("Cuotas Equipos Pagados Por Segurometal", celda),
+            parrafo(moneda(valores.cuota_smm), celda_der),
+            parrafo(moneda(valores.cuota_smm_neto), celda_der),
+            parrafo(moneda(valores.cuota_smm_imp), celda_der),
         ],
     ]
-    consumo_tabla = _tabla(
+    consumo_tabla = tabla(
         filas_consumo,
         [92, 30, 30, 30],
         [
@@ -188,7 +146,7 @@ def generar_factura_pdf(valores: FacturaValores, ciclo: CicloEntity) -> bytes:
 
     # ---- Período e IVA no computable ----
     story.append(
-        _celda(
+        parrafo(
             f"PERIODO DE FACTURACION: {_mes_anio(inicio)}    "
             f"De {inicio.isoformat()} a {fin.isoformat()}",
             normal,
@@ -196,8 +154,8 @@ def generar_factura_pdf(valores: FacturaValores, ciclo: CicloEntity) -> bytes:
     )
     story.append(Spacer(1, 2 * mm))
     story.append(
-        _celda(
-            f"El importe de IVA NO Computable: {_moneda(valores.no_computable)}",
+        parrafo(
+            f"El importe de IVA NO Computable: {moneda(valores.no_computable)}",
             negrita,
         )
     )
