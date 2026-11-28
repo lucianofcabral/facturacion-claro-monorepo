@@ -7,9 +7,11 @@ health, gate de autenticación y mapeo de excepciones de dominio a HTTP.
 
 from fastapi.testclient import TestClient
 
+from fact_claro_api.application.limitador_intentos import LimitadorIntentosLogin
 from fact_claro_api.application.use_cases.autenticacion import hash_password
 from fact_claro_api.domain.entities import UsuarioEntity
 from fact_claro_api.presentation.deps import get_uow
+from fact_claro_api.presentation.limitador import get_limitador
 from fact_claro_api.presentation.main import create_app
 
 
@@ -41,9 +43,14 @@ class _FakeUow:
         return None
 
 
-def _client(usuario: UsuarioEntity | None = None) -> TestClient:
+def _client(
+    usuario: UsuarioEntity | None = None,
+    limitador: LimitadorIntentosLogin | None = None,
+) -> TestClient:
     app = create_app()
     app.dependency_overrides[get_uow] = lambda: _FakeUow(usuario)
+    if limitador is not None:
+        app.dependency_overrides[get_limitador] = lambda: limitador
     return TestClient(app)
 
 
@@ -88,4 +95,53 @@ def test_me_sin_token_devuelve_401() -> None:
 def test_ciclos_sin_token_devuelve_401() -> None:
     client = _client()
     resp = client.get("/ciclos")
+    assert resp.status_code == 401
+
+
+def _usuario_admin() -> UsuarioEntity:
+    return UsuarioEntity(
+        id=1,
+        username="admin",
+        password_hash=hash_password("secreta"),
+        role="admin",
+        active=True,
+    )
+
+
+def test_login_bloquea_tras_cinco_fallos() -> None:
+    limitador = LimitadorIntentosLogin()
+    client = _client(usuario=_usuario_admin(), limitador=limitador)
+
+    for _ in range(5):
+        resp = client.post(
+            "/auth/login", json={"username": "admin", "password": "mal"}
+        )
+        assert resp.status_code == 401
+
+    # El sexto intento, aunque sea con la password correcta, está bloqueado.
+    resp = client.post(
+        "/auth/login", json={"username": "admin", "password": "secreta"}
+    )
+    assert resp.status_code == 429
+
+
+def test_login_exitoso_resetea_el_contador() -> None:
+    limitador = LimitadorIntentosLogin()
+    client = _client(usuario=_usuario_admin(), limitador=limitador)
+
+    for _ in range(4):
+        resp = client.post(
+            "/auth/login", json={"username": "admin", "password": "mal"}
+        )
+        assert resp.status_code == 401
+
+    resp = client.post(
+        "/auth/login", json={"username": "admin", "password": "secreta"}
+    )
+    assert resp.status_code == 200
+
+    # Tras un éxito, un fallo nuevo no debe disparar el bloqueo.
+    resp = client.post(
+        "/auth/login", json={"username": "admin", "password": "mal"}
+    )
     assert resp.status_code == 401
