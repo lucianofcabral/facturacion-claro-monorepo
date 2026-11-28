@@ -8,10 +8,12 @@ Stack de 4 contenedores: `db` (Postgres) + `app` (FastAPI) + `frontend` (placeho
 | Archivo | Qué es |
 | --- | --- |
 | `../Dockerfile` | Imagen de la API FastAPI (raíz del repo) |
-| `docker-compose.yml` | Stack de los 4 servicios |
+| `docker-compose.yml` | Stack de los 4 servicios (dev local) |
+| `docker-compose.prod.yml` | Stack de producción (Portainer) |
 | `Caddyfile` | Reverse proxy (TLS interno + ruteo API/frontend) |
 | `frontend/` | Placeholder; reemplazar por Reflex (Fase 3) |
-| `env.example` | Variables; copiar a `.env` |
+| `env.example` | Variables dev; copiar a `.env` |
+| `env.prod.example` | Variables producción; copiar a `.env` o definir en Portainer |
 
 ## Probar local (dev)
 
@@ -54,8 +56,8 @@ curl -k https://localhost/conceptos -H "Authorization: Bearer <token>"
 
 1. **En tu máquina**: compilá y subí la imagen.
    ```bash
-   docker build -t fecca81/fact-claro-api:0.1.0 .
-   docker push fecca81/fact-claro-api:0.1.0
+   docker build -t fecca81/fact-claro-api:0.2.0 .
+   docker push fecca81/fact-claro-api:0.2.0
    ```
 2. **En el server**: copiá la carpeta `deploy/`, creá `deploy/.env` con valores reales
    (`JWT_SECRET` nuevo y `SITE_ADDRESS=<IP de LAN>`).
@@ -64,6 +66,88 @@ curl -k https://localhost/conceptos -H "Authorization: Bearer <token>"
    docker compose pull && docker compose up -d
    ```
 4. Distribuí el root CA de Caddy en las PCs de los usuarios (una sola vez).
+
+## Desplegar con Portainer (producción)
+
+Usá `docker-compose.prod.yml` (no el `docker-compose.yml` de dev). Diferencias:
+sin `build:`, sin puertos expuestos en `db`/`app`, y sin el seed de dev.
+
+### Preparar en tu máquina
+
+1. Compilá y publicá la imagen con tag nuevo (que el server baje el código actual):
+   ```bash
+   docker build -t fecca81/fact-claro-api:0.2.0 .
+   docker login
+   docker push fecca81/fact-claro-api:0.2.0
+   ```
+2. Generá los secretos:
+   ```bash
+   openssl rand -hex 24   # DATABASE_PASSWORD
+   openssl rand -hex 32   # JWT_SECRET
+   ```
+3. Subí al server (o al volumen que vea Portainer) la carpeta `deploy/` **junto a la
+   carpeta `sql/`** (el compose monta `../sql/create_tables.sql`):
+   ```
+   fact-claro/
+   ├── deploy/
+   │   ├── docker-compose.prod.yml
+   │   ├── Caddyfile
+   │   ├── env.prod.example
+   │   └── frontend/
+   └── sql/
+       └── create_tables.sql
+   ```
+
+### Crear el stack en Portainer
+
+1. **Stacks → + Add stack**.
+2. Nombre: `fact-claro`.
+3. Build method: **Upload** (subís `docker-compose.prod.yml`) o **Web editor** (lo pegás).
+   ⚠️ Los `../sql/create_tables.sql` y `./Caddyfile` se resuelven contra el filesystem
+   del agente Portainer: el directorio del stack debe tener `deploy/` y `sql/` hermanos,
+   como en el árbol de arriba. Si Portainer te complica el path relativo, mové
+   `sql/create_tables.sql` dentro de `deploy/sql/` y cambiá el mount a
+   `./sql/create_tables.sql`.
+4. Pestaña **Environment variables**: definí las obligatorias (ver `env.prod.example`):
+
+   | Variable | Cómo generarla |
+   | --- | --- |
+   | `DATABASE_USER` | nombre de app, ej. `factclaro` |
+   | `DATABASE_PASSWORD` | `openssl rand -hex 24` |
+   | `JWT_SECRET` | `openssl rand -hex 32` |
+   | `CORS_ORIGINS` | `https://<IP-de-LAN>` (origen del frontend) |
+   | `SITE_ADDRESS` | IP de LAN del server, ej. `192.168.1.50` |
+   | `DATABASE_SCHEMA` | opcional, default `fact_claro` |
+
+   Con los fixes de seguridad, si falta alguna obligatoria el deploy **falla a propósito**.
+5. **Deploy the stack**.
+
+### Verificar
+
+```bash
+curl -k https://<IP-del-server>/health
+# → {"status":"ok"}
+```
+
+### Crear el primer admin (producción no usa seed)
+
+El stack de producción NO monta `seed_dev.sql`, así que la base arranca vacía. Creá el
+primer usuario admin a mano:
+
+1. Generá el hash bcrypt de la contraseña (en tu máquina, dentro del venv):
+   ```bash
+   .venv/bin/python -c "from fact_claro_api.application.use_cases.autenticacion import hash_password; print(hash_password('TuClave123!'))"
+   ```
+2. Insertalo en la base (desde el server):
+   ```bash
+   docker exec -i fact-claro-db-1 psql -U factclaro -d fact_claro -c \
+     "INSERT INTO usuario (username, password_hash, role, active) VALUES ('admin', '<HASH>', 'admin', TRUE);"
+   ```
+3. Probá el login:
+   ```bash
+   curl -k -X POST https://<IP>/auth/login -H 'Content-Type: application/json' \
+     -d '{"username":"admin","password":"TuClave123!"}'
+   ```
 
 ## Restaurar el backup real en vez del seed
 

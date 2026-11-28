@@ -1,0 +1,104 @@
+# Stack de PRODUCCIÓN de fact-claro: db + app + frontend + rpxy.
+#
+# Diferencias con docker-compose.yml (que es para dev local):
+#   - No hay `build:`: se usa la imagen ya publicada en el registry (pull).
+#   - db y app NO exponen puertos al host: solo rpxy publica 80/443.
+#   - No monta el seed de dev (02_seed_dev.sql): solo crea el esquema vacío.
+#     El primer usuario admin se crea a mano (ver README.md, sección Portainer).
+#
+# Uso con docker compose CLI (sin Portainer):
+#   cp deploy/env.prod.example deploy/.env
+#   docker compose -f deploy/docker-compose.prod.yml pull
+#   docker compose -f deploy/docker-compose.prod.yml up -d
+#
+# Uso con Portainer: ver deploy/README.md, sección "Desplegar con Portainer".
+
+name: fact-claro
+
+services:
+  db:
+    image: postgres:16-alpine
+    environment:
+      POSTGRES_USER: ${DATABASE_USER:?DATABASE_USER es obligatorio (sin default)}
+      POSTGRES_PASSWORD: ${DATABASE_PASSWORD:?DATABASE_PASSWORD es obligatorio (sin default)}
+      POSTGRES_DB: ${DATABASE_SCHEMA:-fact_claro}
+    # Sin `ports:`: la base queda solo en la red interna (no accesible desde el host).
+    volumes:
+      - fact_claro_pgdata:/var/lib/postgresql/data
+      # Solo el esquema. El seed de dev (02_seed_dev.sql) NO se monta en producción.
+      - ../sql/create_tables.sql:/docker-entrypoint-initdb.d/01_create_tables.sql:ro
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U ${DATABASE_USER:?DATABASE_USER es obligatorio} -d ${DATABASE_SCHEMA:-fact_claro}"]
+      interval: 5s
+      timeout: 5s
+      retries: 10
+    mem_limit: 1g
+    cpus: "1.0"
+    restart: unless-stopped
+    networks: [internal]
+
+  app:
+    image: fecca81/fact-claro-api:0.2.0
+    # Sin `ports:`: la API solo sale por rpxy.
+    environment:
+      APP_ENV: prod
+      DATABASE_USER: ${DATABASE_USER:?DATABASE_USER es obligatorio (sin default)}
+      DATABASE_PASSWORD: ${DATABASE_PASSWORD:?DATABASE_PASSWORD es obligatorio (sin default)}
+      DATABASE_HOST: db
+      DATABASE_PORT: "5432"
+      DATABASE_SCHEMA: ${DATABASE_SCHEMA:-fact_claro}
+      JWT_SECRET: ${JWT_SECRET:?JWT_SECRET es obligatorio en producción (sin placeholder)}
+      JWT_ALGORITHM: ${JWT_ALGORITHM:-HS256}
+      JWT_EXPIRE_MINUTES: ${JWT_EXPIRE_MINUTES:-480}
+      CORS_ORIGINS: ${CORS_ORIGINS:?CORS_ORIGINS es obligatorio en producción}
+    depends_on:
+      db:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD-SHELL", "python -c \"import urllib.request as u; u.urlopen('http://127.0.0.1:8000/health', timeout=3)\""]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+      start_period: 15s
+    mem_limit: 512m
+    cpus: "1.0"
+    restart: unless-stopped
+    networks: [internal]
+
+  frontend:
+    # Placeholder: reemplazar por la imagen Reflex cuando exista (Fase 3).
+    image: nginx:alpine
+    volumes:
+      - ./frontend:/usr/share/nginx/html:ro
+    mem_limit: 256m
+    cpus: "0.5"
+    restart: unless-stopped
+    networks: [internal]
+
+  rpxy:
+    image: caddy:2-alpine
+    environment:
+      SITE_ADDRESS: ${SITE_ADDRESS:?SITE_ADDRESS es obligatorio (IP de LAN del server)}
+    ports:
+      - "80:80"
+      - "443:443"
+    volumes:
+      - ./Caddyfile:/etc/caddy/Caddyfile:ro
+      - caddy_data:/data
+      - caddy_config:/config
+    depends_on:
+      - app
+      - frontend
+    mem_limit: 128m
+    cpus: "0.5"
+    restart: unless-stopped
+    networks: [internal]
+
+volumes:
+  fact_claro_pgdata:
+  caddy_data:
+  caddy_config:
+
+networks:
+  internal:
+    driver: bridge
