@@ -10,6 +10,7 @@ from ..components.filtros import (
     buscador_select,
     enum_select,
     multiselect_combo,
+    paginacion,
 )
 from ..components.layout import shell
 from ..components.tablas import cabecera_ordenable, celda_texto_largo, tabla_lineas
@@ -40,6 +41,148 @@ def campo_switch(label: str, checked, on_change) -> rx.Component:
         rx.switch(checked=checked, on_change=on_change),
         width="100%",
         align="center",
+    )
+
+
+def campo(label: str, control) -> rx.Component:
+    """Fila label + control de formulario, de ancho completo."""
+    return rx.vstack(
+        rx.text(label, size="2", weight="medium"),
+        control,
+        spacing="1",
+        width="100%",
+        align="start",
+    )
+
+
+def campo_texto(label: str, valor, on_change, *, placeholder: str = "") -> rx.Component:
+    """Fila label + input de texto, de ancho completo."""
+    return campo(
+        label,
+        rx.input(
+            value=valor,
+            on_change=on_change,
+            placeholder=placeholder,
+            width="100%",
+        ),
+    )
+
+
+def mensaje_error(error) -> rx.Component:
+    """Texto de error de un formulario (nada si no hay error)."""
+    return rx.cond(
+        error != "",
+        rx.text(error, size="2", color=rx.color("red", 11), width="100%"),
+        rx.fragment(),
+    )
+
+
+def acciones_dialogo(guardando, on_guardar) -> rx.Component:
+    """Footer del diálogo: Cancelar + Guardar (con spinner mientras guarda)."""
+    return rx.hstack(
+        rx.dialog.close(rx.button("Cancelar", variant="soft", color_scheme="gray")),
+        rx.button(
+            rx.cond(guardando, rx.spinner(size="1"), rx.text("Guardar")),
+            on_click=on_guardar,
+            disabled=guardando,
+        ),
+        spacing="3",
+        justify="end",
+        width="100%",
+    )
+
+
+def dialogo_formulario(
+    titulo: str,
+    abierto,
+    on_abierto,
+    *campos,
+    ancho: str = "32em",
+    alto: str = "",
+) -> rx.Component:
+    """Diálogo controlado con título y un formulario vertical de ``campos``.
+
+    ``ancho`` es el ``max_width`` del contenido (los diálogos con tabla de
+    detalle lo agrandan) y ``alto`` agrega scroll vertical (``85vh`` en los
+    formularios largos); vacío deja el alto natural.
+    """
+    recorte = {"max_height": alto, "overflow_y": "auto"} if alto else {}
+    return rx.dialog.root(
+        rx.dialog.content(
+            rx.dialog.title(titulo),
+            rx.vstack(*campos, spacing="4", width="100%"),
+            max_width=ancho,
+            **recorte,
+        ),
+        open=abierto,
+        on_open_change=on_abierto,
+    )
+
+
+def pagina_catalogo(
+    titulo: str,
+    subtitulo: str,
+    dialogo_alta,
+    dialogo_edicion,
+    error,
+    filtro,
+    etiqueta_nuevo: str,
+    on_nuevo,
+    cargando,
+    hay_filas,
+    tabla,
+    barra_paginacion,
+    texto_vacio: str,
+) -> rx.Component:
+    """Esqueleto de página de catálogo: encabezado, filtros, tabla y estado.
+
+    ``hay_filas`` es el Var que decide entre la tabla y la tarjeta de "sin
+    datos"; ``error`` el Var del error del listado.
+    """
+    return shell(
+        rx.vstack(
+            rx.heading(titulo, size="7", as_="h1"),
+            rx.text(subtitulo, size="3", color=rx.color("gray", 11)),
+            spacing="2",
+            width="100%",
+            align="start",
+        ),
+        dialogo_alta,
+        dialogo_edicion,
+        mensaje_error(error),
+        rx.hstack(
+            filtro,
+            rx.spacer(),
+            rx.button(
+                rx.icon("plus", size=16),
+                etiqueta_nuevo,
+                size="2",
+                on_click=on_nuevo,
+            ),
+            width="100%",
+            align="center",
+        ),
+        rx.cond(
+            cargando,
+            rx.center(rx.spinner(size="3"), width="100%", padding="2em"),
+            rx.cond(
+                hay_filas,
+                rx.vstack(
+                    tabla,
+                    barra_paginacion,
+                    spacing="3",
+                    width="100%",
+                ),
+                rx.card(
+                    rx.text(
+                        texto_vacio,
+                        size="2",
+                        color=rx.color("gray", 11),
+                    ),
+                    width="100%",
+                ),
+            ),
+        ),
     )
 
 
@@ -144,253 +287,92 @@ def conceptos_filtro() -> rx.Component:
     )
 
 
-def conceptos_paginacion() -> rx.Component:
-    return rx.hstack(
-        rx.button(
-            rx.icon("chevron-left", size=14),
-            "Anterior",
-            on_click=ConceptosState.pagina_anterior,
-            disabled=ConceptosState.pagina <= 1,
-            variant="soft",
-            color_scheme="gray",
-            size="1",
-        ),
-        rx.text(
-            "Página ",
-            ConceptosState.pagina,
-            " de ",
-            ConceptosState.total_paginas,
-            size="2",
-            color=rx.color("gray", 11),
-        ),
-        rx.button(
-            "Siguiente",
-            rx.icon("chevron-right", size=14),
-            on_click=ConceptosState.pagina_siguiente,
-            disabled=ConceptosState.pagina >= ConceptosState.total_paginas,
-            variant="soft",
-            color_scheme="gray",
-            size="1",
-        ),
-        spacing="4",
-        align="center",
-        justify="center",
-        width="100%",
-    )
-
-
 def conceptos_dialogo_edicion() -> rx.Component:
     """Diálogo único de edición, abierto desde la fila (``abrir_edicion``)."""
-    return rx.dialog.root(
-        rx.dialog.content(
-            rx.dialog.title("Editar concepto"),
-            rx.vstack(
-                rx.vstack(
-                    rx.text("Descripción", size="2", weight="medium"),
-                    rx.input(
-                        value=ConceptosState.edit_descripcion,
-                        on_change=ConceptosState.set_edit_descripcion,
-                        placeholder="Descripción del concepto",
-                        width="100%",
-                    ),
-                    spacing="1",
-                    width="100%",
-                    align="start",
-                ),
-                rx.vstack(
-                    rx.text("Tipo de concepto", size="2", weight="medium"),
-                    enum_select(
-                        TIPO_CONCEPTO_OPCIONES,
-                        ConceptosState.edit_tipo,
-                        ConceptosState.set_edit_tipo,
-                    ),
-                    spacing="1",
-                    width="100%",
-                    align="start",
-                ),
-                campo_switch(
-                    "Extra factura",
-                    ConceptosState.edit_extra,
-                    ConceptosState.set_edit_extra,
-                ),
-                rx.cond(
-                    ConceptosState.error != "",
-                    rx.text(
-                        ConceptosState.error,
-                        size="2",
-                        color=rx.color("red", 11),
-                        width="100%",
-                    ),
-                    rx.fragment(),
-                ),
-                rx.hstack(
-                    rx.dialog.close(
-                        rx.button("Cancelar", variant="soft", color_scheme="gray")
-                    ),
-                    rx.button(
-                        rx.cond(
-                            ConceptosState.guardando,
-                            rx.spinner(size="1"),
-                            rx.text("Guardar"),
-                        ),
-                        on_click=ConceptosState.guardar_edicion,
-                        disabled=ConceptosState.guardando,
-                    ),
-                    spacing="3",
-                    justify="end",
-                    width="100%",
-                ),
-                spacing="4",
-                width="100%",
-            ),
-            max_width="32em",
+    return dialogo_formulario(
+        "Editar concepto",
+        ConceptosState.editando,
+        ConceptosState.set_editando,
+        campo_texto(
+            "Descripción",
+            ConceptosState.edit_descripcion,
+            ConceptosState.set_edit_descripcion,
+            placeholder="Descripción del concepto",
         ),
-        open=ConceptosState.editando,
-        on_open_change=ConceptosState.set_editando,
+        campo(
+            "Tipo de concepto",
+            enum_select(
+                TIPO_CONCEPTO_OPCIONES,
+                ConceptosState.edit_tipo,
+                ConceptosState.set_edit_tipo,
+            ),
+        ),
+        campo_switch(
+            "Extra factura",
+            ConceptosState.edit_extra,
+            ConceptosState.set_edit_extra,
+        ),
+        mensaje_error(ConceptosState.error),
+        acciones_dialogo(ConceptosState.guardando, ConceptosState.guardar_edicion),
     )
 
 
 def conceptos_dialogo_nuevo() -> rx.Component:
     """Diálogo de alta de concepto (POST /conceptos)."""
-    return rx.dialog.root(
-        rx.dialog.content(
-            rx.dialog.title("Nuevo concepto"),
-            rx.vstack(
-                rx.vstack(
-                    rx.text("id_concepto", size="2", weight="medium"),
-                    rx.input(
-                        value=ConceptosState.nuevo_id_concepto,
-                        on_change=ConceptosState.set_nuevo_id_concepto,
-                        placeholder="Ej. ABO_MENS (3 a 10 caracteres)",
-                        width="100%",
-                    ),
-                    spacing="1",
-                    width="100%",
-                    align="start",
-                ),
-                rx.vstack(
-                    rx.text("Descripción", size="2", weight="medium"),
-                    rx.input(
-                        value=ConceptosState.nuevo_descripcion,
-                        on_change=ConceptosState.set_nuevo_descripcion,
-                        placeholder="Descripción del concepto (opcional)",
-                        width="100%",
-                    ),
-                    spacing="1",
-                    width="100%",
-                    align="start",
-                ),
-                rx.vstack(
-                    rx.text("Tipo de concepto", size="2", weight="medium"),
-                    enum_select(
-                        TIPO_CONCEPTO_OPCIONES,
-                        ConceptosState.nuevo_tipo,
-                        ConceptosState.set_nuevo_tipo,
-                    ),
-                    spacing="1",
-                    width="100%",
-                    align="start",
-                ),
-                campo_switch(
-                    "Extra factura",
-                    ConceptosState.nuevo_extra,
-                    ConceptosState.set_nuevo_extra,
-                ),
-                rx.cond(
-                    ConceptosState.nuevo_error != "",
-                    rx.text(
-                        ConceptosState.nuevo_error,
-                        size="2",
-                        color=rx.color("red", 11),
-                        width="100%",
-                    ),
-                    rx.fragment(),
-                ),
-                rx.hstack(
-                    rx.dialog.close(
-                        rx.button("Cancelar", variant="soft", color_scheme="gray")
-                    ),
-                    rx.button(
-                        rx.cond(
-                            ConceptosState.nuevo_guardando,
-                            rx.spinner(size="1"),
-                            rx.text("Guardar"),
-                        ),
-                        on_click=ConceptosState.guardar_nuevo,
-                        disabled=ConceptosState.nuevo_guardando,
-                    ),
-                    spacing="3",
-                    justify="end",
-                    width="100%",
-                ),
-                spacing="4",
-                width="100%",
-            ),
-            max_width="32em",
+    return dialogo_formulario(
+        "Nuevo concepto",
+        ConceptosState.nuevo_abierto,
+        ConceptosState.set_nuevo_abierto,
+        campo_texto(
+            "id_concepto",
+            ConceptosState.nuevo_id_concepto,
+            ConceptosState.set_nuevo_id_concepto,
+            placeholder="Ej. ABO_MENS (3 a 10 caracteres)",
         ),
-        open=ConceptosState.nuevo_abierto,
-        on_open_change=ConceptosState.set_nuevo_abierto,
+        campo_texto(
+            "Descripción",
+            ConceptosState.nuevo_descripcion,
+            ConceptosState.set_nuevo_descripcion,
+            placeholder="Descripción del concepto (opcional)",
+        ),
+        campo(
+            "Tipo de concepto",
+            enum_select(
+                TIPO_CONCEPTO_OPCIONES,
+                ConceptosState.nuevo_tipo,
+                ConceptosState.set_nuevo_tipo,
+            ),
+        ),
+        campo_switch(
+            "Extra factura",
+            ConceptosState.nuevo_extra,
+            ConceptosState.set_nuevo_extra,
+        ),
+        mensaje_error(ConceptosState.nuevo_error),
+        acciones_dialogo(ConceptosState.nuevo_guardando, ConceptosState.guardar_nuevo),
     )
 
 
 def conceptos_page() -> rx.Component:
-    return shell(
-        rx.vstack(
-            rx.heading("Conceptos", size="7", as_="h1"),
-            rx.text(
-                "Catálogo de conceptos facturables.",
-                size="3",
-                color=rx.color("gray", 11),
-            ),
-            spacing="2",
-            width="100%",
-            align="start",
-        ),
+    return pagina_catalogo(
+        "Conceptos",
+        "Catálogo de conceptos facturables.",
         conceptos_dialogo_nuevo(),
         conceptos_dialogo_edicion(),
-        rx.cond(
-            ConceptosState.error != "",
-            rx.text(
-                ConceptosState.error,
-                size="2",
-                color=rx.color("red", 11),
-                width="100%",
-            ),
-            rx.fragment(),
+        ConceptosState.error,
+        conceptos_filtro(),
+        "Nuevo concepto",
+        ConceptosState.abrir_nuevo,
+        ConceptosState.cargando,
+        ConceptosState.conceptos_filtrados.length() > 0,
+        conceptos_tabla(),
+        paginacion(
+            ConceptosState.pagina,
+            ConceptosState.total_paginas,
+            ConceptosState.pagina_anterior,
+            ConceptosState.pagina_siguiente,
         ),
-        rx.hstack(
-            conceptos_filtro(),
-            rx.spacer(),
-            rx.button(
-                rx.icon("plus", size=16),
-                "Nuevo concepto",
-                size="2",
-                on_click=ConceptosState.abrir_nuevo,
-            ),
-            width="100%",
-            align="center",
-        ),
-        rx.cond(
-            ConceptosState.cargando,
-            rx.center(rx.spinner(size="3"), width="100%", padding="2em"),
-            rx.cond(
-                ConceptosState.conceptos_filtrados.length() > 0,
-                rx.vstack(
-                    conceptos_tabla(),
-                    conceptos_paginacion(),
-                    spacing="3",
-                    width="100%",
-                ),
-                rx.card(
-                    rx.text(
-                        "No hay conceptos para mostrar.",
-                        size="2",
-                        color=rx.color("gray", 11),
-                    ),
-                    width="100%",
-                ),
-            ),
-        ),
+        "No hay conceptos para mostrar.",
     )
 
 
@@ -512,248 +494,87 @@ def planes_filtro() -> rx.Component:
     )
 
 
-def planes_paginacion() -> rx.Component:
-    return rx.hstack(
-        rx.button(
-            rx.icon("chevron-left", size=14),
-            "Anterior",
-            on_click=PlanesState.pagina_anterior,
-            disabled=PlanesState.pagina <= 1,
-            variant="soft",
-            color_scheme="gray",
-            size="1",
-        ),
-        rx.text(
-            "Página ",
-            PlanesState.pagina,
-            " de ",
-            PlanesState.total_paginas,
-            size="2",
-            color=rx.color("gray", 11),
-        ),
-        rx.button(
-            "Siguiente",
-            rx.icon("chevron-right", size=14),
-            on_click=PlanesState.pagina_siguiente,
-            disabled=PlanesState.pagina >= PlanesState.total_paginas,
-            variant="soft",
-            color_scheme="gray",
-            size="1",
-        ),
-        spacing="4",
-        align="center",
-        justify="center",
-        width="100%",
-    )
-
-
 def planes_dialogo_edicion() -> rx.Component:
     """Diálogo único de edición de plan (abierto desde la fila)."""
-    return rx.dialog.root(
-        rx.dialog.content(
-            rx.dialog.title("Editar plan"),
-            rx.vstack(
-                rx.vstack(
-                    rx.text("Descripción", size="2", weight="medium"),
-                    rx.input(
-                        value=PlanesState.edit_descripcion,
-                        on_change=PlanesState.set_edit_descripcion,
-                        placeholder="Descripción del plan",
-                        width="100%",
-                    ),
-                    spacing="1",
-                    width="100%",
-                    align="start",
-                ),
-                rx.vstack(
-                    rx.text("Tipo de plan", size="2", weight="medium"),
-                    enum_select(
-                        TIPO_PLAN_OPCIONES,
-                        PlanesState.edit_tipo,
-                        PlanesState.set_edit_tipo,
-                    ),
-                    spacing="1",
-                    width="100%",
-                    align="start",
-                ),
-                campo_switch(
-                    "Activo",
-                    PlanesState.edit_activo,
-                    PlanesState.set_edit_activo,
-                ),
-                rx.cond(
-                    PlanesState.error != "",
-                    rx.text(
-                        PlanesState.error,
-                        size="2",
-                        color=rx.color("red", 11),
-                        width="100%",
-                    ),
-                    rx.fragment(),
-                ),
-                rx.hstack(
-                    rx.dialog.close(
-                        rx.button("Cancelar", variant="soft", color_scheme="gray")
-                    ),
-                    rx.button(
-                        rx.cond(
-                            PlanesState.guardando,
-                            rx.spinner(size="1"),
-                            rx.text("Guardar"),
-                        ),
-                        on_click=PlanesState.guardar_edicion,
-                        disabled=PlanesState.guardando,
-                    ),
-                    spacing="3",
-                    justify="end",
-                    width="100%",
-                ),
-                spacing="4",
-                width="100%",
-            ),
-            max_width="32em",
+    return dialogo_formulario(
+        "Editar plan",
+        PlanesState.editando,
+        PlanesState.set_editando,
+        campo_texto(
+            "Descripción",
+            PlanesState.edit_descripcion,
+            PlanesState.set_edit_descripcion,
+            placeholder="Descripción del plan",
         ),
-        open=PlanesState.editando,
-        on_open_change=PlanesState.set_editando,
+        campo(
+            "Tipo de plan",
+            enum_select(
+                TIPO_PLAN_OPCIONES,
+                PlanesState.edit_tipo,
+                PlanesState.set_edit_tipo,
+            ),
+        ),
+        campo_switch(
+            "Activo",
+            PlanesState.edit_activo,
+            PlanesState.set_edit_activo,
+        ),
+        mensaje_error(PlanesState.error),
+        acciones_dialogo(PlanesState.guardando, PlanesState.guardar_edicion),
     )
 
 
 def planes_dialogo_nuevo() -> rx.Component:
     """Diálogo de alta de plan (POST /planes)."""
-    return rx.dialog.root(
-        rx.dialog.content(
-            rx.dialog.title("Nuevo plan"),
-            rx.vstack(
-                rx.vstack(
-                    rx.text("id_plan", size="2", weight="medium"),
-                    rx.input(
-                        value=PlanesState.nuevo_id_plan,
-                        on_change=PlanesState.set_nuevo_id_plan,
-                        placeholder="Ej. PLAN_MOVIL (3 a 10 caracteres)",
-                        width="100%",
-                    ),
-                    spacing="1",
-                    width="100%",
-                    align="start",
-                ),
-                rx.vstack(
-                    rx.text("Descripción", size="2", weight="medium"),
-                    rx.input(
-                        value=PlanesState.nuevo_descripcion,
-                        on_change=PlanesState.set_nuevo_descripcion,
-                        placeholder="Descripción del plan (opcional)",
-                        width="100%",
-                    ),
-                    spacing="1",
-                    width="100%",
-                    align="start",
-                ),
-                rx.vstack(
-                    rx.text("Tipo de plan", size="2", weight="medium"),
-                    enum_select(
-                        TIPO_PLAN_OPCIONES,
-                        PlanesState.nuevo_tipo,
-                        PlanesState.set_nuevo_tipo,
-                    ),
-                    spacing="1",
-                    width="100%",
-                    align="start",
-                ),
-                rx.cond(
-                    PlanesState.nuevo_error != "",
-                    rx.text(
-                        PlanesState.nuevo_error,
-                        size="2",
-                        color=rx.color("red", 11),
-                        width="100%",
-                    ),
-                    rx.fragment(),
-                ),
-                rx.hstack(
-                    rx.dialog.close(
-                        rx.button("Cancelar", variant="soft", color_scheme="gray")
-                    ),
-                    rx.button(
-                        rx.cond(
-                            PlanesState.nuevo_guardando,
-                            rx.spinner(size="1"),
-                            rx.text("Guardar"),
-                        ),
-                        on_click=PlanesState.guardar_nuevo,
-                        disabled=PlanesState.nuevo_guardando,
-                    ),
-                    spacing="3",
-                    justify="end",
-                    width="100%",
-                ),
-                spacing="4",
-                width="100%",
-            ),
-            max_width="32em",
+    return dialogo_formulario(
+        "Nuevo plan",
+        PlanesState.nuevo_abierto,
+        PlanesState.set_nuevo_abierto,
+        campo_texto(
+            "id_plan",
+            PlanesState.nuevo_id_plan,
+            PlanesState.set_nuevo_id_plan,
+            placeholder="Ej. PLAN_MOVIL (3 a 10 caracteres)",
         ),
-        open=PlanesState.nuevo_abierto,
-        on_open_change=PlanesState.set_nuevo_abierto,
+        campo_texto(
+            "Descripción",
+            PlanesState.nuevo_descripcion,
+            PlanesState.set_nuevo_descripcion,
+            placeholder="Descripción del plan (opcional)",
+        ),
+        campo(
+            "Tipo de plan",
+            enum_select(
+                TIPO_PLAN_OPCIONES,
+                PlanesState.nuevo_tipo,
+                PlanesState.set_nuevo_tipo,
+            ),
+        ),
+        mensaje_error(PlanesState.nuevo_error),
+        acciones_dialogo(PlanesState.nuevo_guardando, PlanesState.guardar_nuevo),
     )
 
 
 def planes_page() -> rx.Component:
-    return shell(
-        rx.vstack(
-            rx.heading("Planes", size="7", as_="h1"),
-            rx.text(
-                "Catálogo de planes de telefonía.",
-                size="3",
-                color=rx.color("gray", 11),
-            ),
-            spacing="2",
-            width="100%",
-            align="start",
-        ),
+    return pagina_catalogo(
+        "Planes",
+        "Catálogo de planes de telefonía.",
         planes_dialogo_nuevo(),
         planes_dialogo_edicion(),
-        rx.cond(
-            PlanesState.error != "",
-            rx.text(
-                PlanesState.error,
-                size="2",
-                color=rx.color("red", 11),
-                width="100%",
-            ),
-            rx.fragment(),
+        PlanesState.error,
+        planes_filtro(),
+        "Nuevo plan",
+        PlanesState.abrir_nuevo,
+        PlanesState.cargando,
+        PlanesState.planes_filtrados.length() > 0,
+        planes_tabla(),
+        paginacion(
+            PlanesState.pagina,
+            PlanesState.total_paginas,
+            PlanesState.pagina_anterior,
+            PlanesState.pagina_siguiente,
         ),
-        rx.hstack(
-            planes_filtro(),
-            rx.spacer(),
-            rx.button(
-                rx.icon("plus", size=16),
-                "Nuevo plan",
-                size="2",
-                on_click=PlanesState.abrir_nuevo,
-            ),
-            width="100%",
-            align="center",
-        ),
-        rx.cond(
-            PlanesState.cargando,
-            rx.center(rx.spinner(size="3"), width="100%", padding="2em"),
-            rx.cond(
-                PlanesState.planes_filtrados.length() > 0,
-                rx.vstack(
-                    planes_tabla(),
-                    planes_paginacion(),
-                    spacing="3",
-                    width="100%",
-                ),
-                rx.card(
-                    rx.text(
-                        "No hay planes para mostrar.",
-                        size="2",
-                        color=rx.color("gray", 11),
-                    ),
-                    width="100%",
-                ),
-            ),
-        ),
+        "No hay planes para mostrar.",
     )
 
 
@@ -815,41 +636,6 @@ def cobranzas_buscador() -> rx.Component:
         placeholder="Buscar por código o descripción…",
         size="2",
         width="20em",
-    )
-
-
-def cobranzas_paginacion() -> rx.Component:
-    return rx.hstack(
-        rx.button(
-            rx.icon("chevron-left", size=14),
-            "Anterior",
-            on_click=CobranzasState.pagina_anterior,
-            disabled=CobranzasState.pagina <= 1,
-            variant="soft",
-            color_scheme="gray",
-            size="1",
-        ),
-        rx.text(
-            "Página ",
-            CobranzasState.pagina,
-            " de ",
-            CobranzasState.total_paginas,
-            size="2",
-            color=rx.color("gray", 11),
-        ),
-        rx.button(
-            "Siguiente",
-            rx.icon("chevron-right", size=14),
-            on_click=CobranzasState.pagina_siguiente,
-            disabled=CobranzasState.pagina >= CobranzasState.total_paginas,
-            variant="soft",
-            color_scheme="gray",
-            size="1",
-        ),
-        spacing="4",
-        align="center",
-        justify="center",
-        width="100%",
     )
 
 
@@ -1102,43 +888,12 @@ def cobranzas_detalle_tabla_cuotas() -> rx.Component:
 def paginacion_detalle(
     pagina, total_paginas, on_anterior, on_siguiente
 ) -> rx.Component:
-    """Barra "Anterior · Página X de Y · Siguiente" reutilizable.
+    """Barra "Anterior · Página X de Y · Siguiente" (alias de ``paginacion``).
 
-    Recibe la página y el total actuales (``int``/``Var``) y los dos event
-    handlers, en lugar de leer de un ``State`` concreto.
+    El nombre se conserva porque ``pages/ciclos.py`` la importa de acá; el
+    componente vive en ``components.filtros``.
     """
-    return rx.hstack(
-        rx.button(
-            rx.icon("chevron-left", size=14),
-            "Anterior",
-            on_click=on_anterior,
-            disabled=pagina <= 1,
-            variant="soft",
-            color_scheme="gray",
-            size="1",
-        ),
-        rx.text(
-            "Página ",
-            pagina,
-            " de ",
-            total_paginas,
-            size="2",
-            color=rx.color("gray", 11),
-        ),
-        rx.button(
-            "Siguiente",
-            rx.icon("chevron-right", size=14),
-            on_click=on_siguiente,
-            disabled=pagina >= total_paginas,
-            variant="soft",
-            color_scheme="gray",
-            size="1",
-        ),
-        spacing="4",
-        align="center",
-        justify="center",
-        width="100%",
-    )
+    return paginacion(pagina, total_paginas, on_anterior, on_siguiente)
 
 
 def cobranzas_dialogo_detalle() -> rx.Component:
@@ -1146,29 +901,11 @@ def cobranzas_dialogo_detalle() -> rx.Component:
     return rx.vstack(
         rx.text("Detalle", size="3", weight="bold"),
         rx.flex(
-            rx.vstack(
-                rx.text("Vista", size="2", weight="medium"),
-                cobranzas_detalle_combo_vista(),
-                spacing="1",
-                width="100%",
-                align="start",
-            ),
+            campo("Vista", cobranzas_detalle_combo_vista()),
             rx.cond(
                 CobranzasState.detalle_vista == DETALLE_VISTA_LINEAS,
-                rx.vstack(
-                    rx.text("Periodo", size="2", weight="medium"),
-                    cobranzas_detalle_combo_periodo(),
-                    spacing="1",
-                    width="100%",
-                    align="start",
-                ),
-                rx.vstack(
-                    rx.text("Equipos / Cuotas", size="2", weight="medium"),
-                    cobranzas_detalle_combo_subvista(),
-                    spacing="1",
-                    width="100%",
-                    align="start",
-                ),
+                campo("Periodo", cobranzas_detalle_combo_periodo()),
+                campo("Equipos / Cuotas", cobranzas_detalle_combo_subvista()),
             ),
             spacing="3",
             width="100%",
@@ -1179,16 +916,7 @@ def cobranzas_dialogo_detalle() -> rx.Component:
             rx.spinner(size="2"),
             rx.fragment(),
         ),
-        rx.cond(
-            CobranzasState.detalle_error != "",
-            rx.text(
-                CobranzasState.detalle_error,
-                size="2",
-                color=rx.color("red", 11),
-                width="100%",
-            ),
-            rx.fragment(),
-        ),
+        mensaje_error(CobranzasState.detalle_error),
         rx.box(
             rx.cond(
                 CobranzasState.detalle_vista == DETALLE_VISTA_LINEAS,
@@ -1222,186 +950,67 @@ def cobranzas_dialogo_detalle() -> rx.Component:
 
 def cobranzas_dialogo_edicion() -> rx.Component:
     """Diálogo de edición: descripción + detalle de líneas/equipos/cuotas."""
-    return rx.dialog.root(
-        rx.dialog.content(
-            rx.dialog.title("Editar cobranza"),
-            rx.vstack(
-                rx.vstack(
-                    rx.text("Descripción", size="2", weight="medium"),
-                    rx.input(
-                        value=CobranzasState.edit_descripcion,
-                        on_change=CobranzasState.set_edit_descripcion,
-                        placeholder="Descripción de la cobranza",
-                        width="100%",
-                    ),
-                    spacing="1",
-                    width="100%",
-                    align="start",
-                ),
-                cobranzas_dialogo_detalle(),
-                rx.cond(
-                    CobranzasState.error != "",
-                    rx.text(
-                        CobranzasState.error,
-                        size="2",
-                        color=rx.color("red", 11),
-                        width="100%",
-                    ),
-                    rx.fragment(),
-                ),
-                rx.hstack(
-                    rx.dialog.close(
-                        rx.button("Cancelar", variant="soft", color_scheme="gray")
-                    ),
-                    rx.button(
-                        rx.cond(
-                            CobranzasState.guardando,
-                            rx.spinner(size="1"),
-                            rx.text("Guardar"),
-                        ),
-                        on_click=CobranzasState.guardar_edicion,
-                        disabled=CobranzasState.guardando,
-                    ),
-                    spacing="3",
-                    justify="end",
-                    width="100%",
-                ),
-                spacing="4",
-                width="100%",
-            ),
-            # Más ancho que el resto: tabla de detalle de 8 columnas + acción.
-            max_width="76em",
+    return dialogo_formulario(
+        "Editar cobranza",
+        CobranzasState.editando,
+        CobranzasState.set_editando,
+        campo_texto(
+            "Descripción",
+            CobranzasState.edit_descripcion,
+            CobranzasState.set_edit_descripcion,
+            placeholder="Descripción de la cobranza",
         ),
-        open=CobranzasState.editando,
-        on_open_change=CobranzasState.set_editando,
+        cobranzas_dialogo_detalle(),
+        mensaje_error(CobranzasState.error),
+        acciones_dialogo(CobranzasState.guardando, CobranzasState.guardar_edicion),
+        # Más ancho que el resto: tabla de detalle de 8 columnas + acción.
+        ancho="76em",
     )
 
 
 def cobranzas_dialogo_nuevo() -> rx.Component:
     """Diálogo de alta de cobranza (POST /cobranzas)."""
-    return rx.dialog.root(
-        rx.dialog.content(
-            rx.dialog.title("Nueva cobranza"),
-            rx.vstack(
-                rx.vstack(
-                    rx.text("cod_cobranza", size="2", weight="medium"),
-                    rx.input(
-                        value=CobranzasState.nuevo_cod_cobranza,
-                        on_change=CobranzasState.set_nuevo_cod_cobranza,
-                        placeholder="Ej. COB_05 (3 a 12 caracteres)",
-                        width="100%",
-                    ),
-                    spacing="1",
-                    width="100%",
-                    align="start",
-                ),
-                rx.vstack(
-                    rx.text("Descripción", size="2", weight="medium"),
-                    rx.input(
-                        value=CobranzasState.nuevo_descripcion,
-                        on_change=CobranzasState.set_nuevo_descripcion,
-                        placeholder="Descripción de la cobranza",
-                        width="100%",
-                    ),
-                    spacing="1",
-                    width="100%",
-                    align="start",
-                ),
-                rx.cond(
-                    CobranzasState.nuevo_error != "",
-                    rx.text(
-                        CobranzasState.nuevo_error,
-                        size="2",
-                        color=rx.color("red", 11),
-                        width="100%",
-                    ),
-                    rx.fragment(),
-                ),
-                rx.hstack(
-                    rx.dialog.close(
-                        rx.button("Cancelar", variant="soft", color_scheme="gray")
-                    ),
-                    rx.button(
-                        rx.cond(
-                            CobranzasState.nuevo_guardando,
-                            rx.spinner(size="1"),
-                            rx.text("Guardar"),
-                        ),
-                        on_click=CobranzasState.guardar_nuevo,
-                        disabled=CobranzasState.nuevo_guardando,
-                    ),
-                    spacing="3",
-                    justify="end",
-                    width="100%",
-                ),
-                spacing="4",
-                width="100%",
-            ),
-            max_width="32em",
+    return dialogo_formulario(
+        "Nueva cobranza",
+        CobranzasState.nuevo_abierto,
+        CobranzasState.set_nuevo_abierto,
+        campo_texto(
+            "cod_cobranza",
+            CobranzasState.nuevo_cod_cobranza,
+            CobranzasState.set_nuevo_cod_cobranza,
+            placeholder="Ej. COB_05 (3 a 12 caracteres)",
         ),
-        open=CobranzasState.nuevo_abierto,
-        on_open_change=CobranzasState.set_nuevo_abierto,
+        campo_texto(
+            "Descripción",
+            CobranzasState.nuevo_descripcion,
+            CobranzasState.set_nuevo_descripcion,
+            placeholder="Descripción de la cobranza",
+        ),
+        mensaje_error(CobranzasState.nuevo_error),
+        acciones_dialogo(CobranzasState.nuevo_guardando, CobranzasState.guardar_nuevo),
     )
 
 
 def cobranzas_page() -> rx.Component:
-    return shell(
-        rx.vstack(
-            rx.heading("Cobranzas", size="7", as_="h1"),
-            rx.text(
-                "Catálogo de cobranzas y medios de pago.",
-                size="3",
-                color=rx.color("gray", 11),
-            ),
-            spacing="2",
-            width="100%",
-            align="start",
-        ),
+    return pagina_catalogo(
+        "Cobranzas",
+        "Catálogo de cobranzas y medios de pago.",
         cobranzas_dialogo_nuevo(),
         cobranzas_dialogo_edicion(),
-        rx.cond(
-            CobranzasState.error != "",
-            rx.text(
-                CobranzasState.error,
-                size="2",
-                color=rx.color("red", 11),
-                width="100%",
-            ),
-            rx.fragment(),
+        CobranzasState.error,
+        cobranzas_buscador(),
+        "Nueva cobranza",
+        CobranzasState.abrir_nuevo,
+        CobranzasState.cargando,
+        CobranzasState.cobranzas_filtradas.length() > 0,
+        cobranzas_tabla(),
+        paginacion(
+            CobranzasState.pagina,
+            CobranzasState.total_paginas,
+            CobranzasState.pagina_anterior,
+            CobranzasState.pagina_siguiente,
         ),
-        rx.hstack(
-            cobranzas_buscador(),
-            rx.spacer(),
-            rx.button(
-                rx.icon("plus", size=16),
-                "Nueva cobranza",
-                size="2",
-                on_click=CobranzasState.abrir_nuevo,
-            ),
-            width="100%",
-            align="center",
-        ),
-        rx.cond(
-            CobranzasState.cargando,
-            rx.center(rx.spinner(size="3"), width="100%", padding="2em"),
-            rx.cond(
-                CobranzasState.cobranzas_filtradas.length() > 0,
-                rx.vstack(
-                    cobranzas_tabla(),
-                    cobranzas_paginacion(),
-                    spacing="3",
-                    width="100%",
-                ),
-                rx.card(
-                    rx.text(
-                        "No hay cobranzas para mostrar.",
-                        size="2",
-                        color=rx.color("gray", 11),
-                    ),
-                    width="100%",
-                ),
-            ),
-        ),
+        "No hay cobranzas para mostrar.",
     )
 
 
@@ -1463,79 +1072,26 @@ def lineas_filtro_cobranza() -> rx.Component:
     )
 
 
-def lineas_paginacion() -> rx.Component:
-    return rx.hstack(
-        rx.button(
-            rx.icon("chevron-left", size=14),
-            "Anterior",
-            on_click=LineasState.pagina_anterior,
-            disabled=LineasState.pagina <= 1,
-            variant="soft",
-            color_scheme="gray",
-            size="1",
-        ),
-        rx.text(
-            "Página ",
-            LineasState.pagina,
-            " de ",
-            LineasState.total_paginas,
-            size="2",
-            color=rx.color("gray", 11),
-        ),
-        rx.button(
-            "Siguiente",
-            rx.icon("chevron-right", size=14),
-            on_click=LineasState.pagina_siguiente,
-            disabled=LineasState.pagina >= LineasState.total_paginas,
-            variant="soft",
-            color_scheme="gray",
-            size="1",
-        ),
-        spacing="4",
-        align="center",
-        justify="center",
-        width="100%",
-    )
-
-
 def lineas_campos_texto(propietario, usuario, obs, on_propietario, on_usuario, on_obs):
     """Trío propietario/usuario/observación compartido por alta y edición."""
     return rx.vstack(
-        rx.vstack(
-            rx.text("Propietario", size="2", weight="medium"),
-            rx.input(
-                value=propietario,
-                on_change=on_propietario,
-                placeholder="Propietario de la línea (opcional)",
-                width="100%",
-            ),
-            spacing="1",
-            width="100%",
-            align="start",
+        campo_texto(
+            "Propietario",
+            propietario,
+            on_propietario,
+            placeholder="Propietario de la línea (opcional)",
         ),
-        rx.vstack(
-            rx.text("Usuario", size="2", weight="medium"),
-            rx.input(
-                value=usuario,
-                on_change=on_usuario,
-                placeholder="Usuario de la línea (opcional)",
-                width="100%",
-            ),
-            spacing="1",
-            width="100%",
-            align="start",
+        campo_texto(
+            "Usuario",
+            usuario,
+            on_usuario,
+            placeholder="Usuario de la línea (opcional)",
         ),
-        rx.vstack(
-            rx.text("Observaciones", size="2", weight="medium"),
-            rx.input(
-                value=obs,
-                on_change=on_obs,
-                placeholder="Observaciones (opcional)",
-                width="100%",
-            ),
-            spacing="1",
-            width="100%",
-            align="start",
+        campo_texto(
+            "Observaciones",
+            obs,
+            on_obs,
+            placeholder="Observaciones (opcional)",
         ),
         spacing="3",
         width="100%",
@@ -1737,22 +1293,10 @@ def lineas_dialogo_detalle() -> rx.Component:
     return rx.vstack(
         rx.text("Detalle", size="3", weight="bold"),
         rx.flex(
-            rx.vstack(
-                rx.text("Vista", size="2", weight="medium"),
-                lineas_detalle_combo_vista(),
-                spacing="1",
-                width="100%",
-                align="start",
-            ),
+            campo("Vista", lineas_detalle_combo_vista()),
             rx.cond(
                 LineasState.detalle_vista == LINEA_DETALLE_CONSUMOS,
-                rx.vstack(
-                    rx.text("Agrupación", size="2", weight="medium"),
-                    lineas_consumos_combo_agrupacion(),
-                    spacing="1",
-                    width="100%",
-                    align="start",
-                ),
+                campo("Agrupación", lineas_consumos_combo_agrupacion()),
                 rx.fragment(),
             ),
             rx.cond(
@@ -1760,13 +1304,7 @@ def lineas_dialogo_detalle() -> rx.Component:
                 rx.cond(
                     LineasState.consumos_subvista
                     == CONSUMOS_SUBVISTA_POR_CONCEPTO,
-                    rx.vstack(
-                        rx.text("Ciclo", size="2", weight="medium"),
-                        lineas_consumos_combo_ciclo(),
-                        spacing="1",
-                        width="100%",
-                        align="start",
-                    ),
+                    campo("Ciclo", lineas_consumos_combo_ciclo()),
                     rx.fragment(),
                 ),
                 rx.fragment(),
@@ -1783,16 +1321,7 @@ def lineas_dialogo_detalle() -> rx.Component:
                     rx.spinner(size="2"),
                     rx.fragment(),
                 ),
-                rx.cond(
-                    LineasState.equipos_error != "",
-                    rx.text(
-                        LineasState.equipos_error,
-                        size="2",
-                        color=rx.color("red", 11),
-                        width="100%",
-                    ),
-                    rx.fragment(),
-                ),
+                mensaje_error(LineasState.equipos_error),
                 rx.box(
                     tabla_equipos(
                         LineasState.equipos_filas_pagina,
@@ -1819,16 +1348,7 @@ def lineas_dialogo_detalle() -> rx.Component:
                     rx.spinner(size="2"),
                     rx.fragment(),
                 ),
-                rx.cond(
-                    LineasState.consumos_error != "",
-                    rx.text(
-                        LineasState.consumos_error,
-                        size="2",
-                        color=rx.color("red", 11),
-                        width="100%",
-                    ),
-                    rx.fragment(),
-                ),
+                mensaje_error(LineasState.consumos_error),
                 rx.box(
                     rx.cond(
                         LineasState.consumos_subvista == CONSUMOS_SUBVISTA_POR_CONCEPTO,
@@ -1855,258 +1375,154 @@ def lineas_dialogo_detalle() -> rx.Component:
     )
 
 
+def lineas_select_cobranza(
+    opciones, value, etiqueta, busqueda, abierto, handlers
+) -> rx.Component:
+    """Buscador de cobranza de los formularios de línea (alta y edición)."""
+    return buscador_select(
+        opciones=opciones,
+        value=value,
+        etiqueta=etiqueta,
+        busqueda=busqueda,
+        abierto=abierto,
+        on_busqueda=handlers[0],
+        on_elegir=handlers[1],
+        on_abierto=handlers[2],
+        icon="wallet",
+        placeholder="Buscar por código o nombre…",
+        texto_vacio="Elegir cobranza…",
+        unidad="cobranzas",
+    )
+
+
 def lineas_dialogo_edicion() -> rx.Component:
     """Diálogo de edición (sin nro_linea ni suspendida, como LineaEdit)."""
-    return rx.dialog.root(
-        rx.dialog.content(
-            rx.dialog.title("Editar línea"),
-            rx.vstack(
-                rx.vstack(
-                    rx.text("Cobranza", size="2", weight="medium"),
-                    buscador_select(
-                        opciones=LineasState.edit_cobranza_opciones,
-                        value=LineasState.edit_cobranza,
-                        etiqueta=LineasState.edit_cobranza_etiqueta,
-                        busqueda=LineasState.edit_cobranza_busqueda,
-                        abierto=LineasState.edit_cobranza_combo_abierto,
-                        on_busqueda=LineasState.set_edit_cobranza_busqueda,
-                        on_elegir=LineasState.elegir_edit_cobranza,
-                        on_abierto=LineasState.set_edit_cobranza_combo_abierto,
-                        icon="wallet",
-                        placeholder="Buscar por código o nombre…",
-                        texto_vacio="Elegir cobranza…",
-                        unidad="cobranzas",
-                    ),
-                    spacing="1",
-                    width="100%",
-                    align="start",
+    return dialogo_formulario(
+        "Editar línea",
+        LineasState.editando,
+        LineasState.set_editando,
+        campo(
+            "Cobranza",
+            lineas_select_cobranza(
+                LineasState.edit_cobranza_opciones,
+                LineasState.edit_cobranza,
+                LineasState.edit_cobranza_etiqueta,
+                LineasState.edit_cobranza_busqueda,
+                LineasState.edit_cobranza_combo_abierto,
+                (
+                    LineasState.set_edit_cobranza_busqueda,
+                    LineasState.elegir_edit_cobranza,
+                    LineasState.set_edit_cobranza_combo_abierto,
                 ),
-                rx.vstack(
-                    rx.text("Condición", size="2", weight="medium"),
-                    enum_select(
-                        CONDICION_OPCIONES,
-                        LineasState.edit_condicion,
-                        LineasState.set_edit_condicion,
-                    ),
-                    spacing="1",
-                    width="100%",
-                    align="start",
-                ),
-                lineas_campos_texto(
-                    LineasState.edit_propietario,
-                    LineasState.edit_usuario,
-                    LineasState.edit_obs,
-                    LineasState.set_edit_propietario,
-                    LineasState.set_edit_usuario,
-                    LineasState.set_edit_obs,
-                ),
-                campo_switch(
-                    "Activa",
-                    LineasState.edit_active,
-                    LineasState.set_edit_active,
-                ),
-                lineas_dialogo_detalle(),
-                rx.cond(
-                    LineasState.error != "",
-                    rx.text(
-                        LineasState.error,
-                        size="2",
-                        color=rx.color("red", 11),
-                        width="100%",
-                    ),
-                    rx.fragment(),
-                ),
-                rx.hstack(
-                    rx.dialog.close(
-                        rx.button("Cancelar", variant="soft", color_scheme="gray")
-                    ),
-                    rx.button(
-                        rx.cond(
-                            LineasState.guardando,
-                            rx.spinner(size="1"),
-                            rx.text("Guardar"),
-                        ),
-                        on_click=LineasState.guardar_edicion,
-                        disabled=LineasState.guardando,
-                    ),
-                    spacing="3",
-                    justify="end",
-                    width="100%",
-                ),
-                spacing="4",
-                width="100%",
             ),
-            max_width="72em",
-            max_height="85vh",
-            overflow_y="auto",
         ),
-        open=LineasState.editando,
-        on_open_change=LineasState.set_editando,
+        campo(
+            "Condición",
+            enum_select(
+                CONDICION_OPCIONES,
+                LineasState.edit_condicion,
+                LineasState.set_edit_condicion,
+            ),
+        ),
+        lineas_campos_texto(
+            LineasState.edit_propietario,
+            LineasState.edit_usuario,
+            LineasState.edit_obs,
+            LineasState.set_edit_propietario,
+            LineasState.set_edit_usuario,
+            LineasState.set_edit_obs,
+        ),
+        campo_switch(
+            "Activa",
+            LineasState.edit_active,
+            LineasState.set_edit_active,
+        ),
+        lineas_dialogo_detalle(),
+        mensaje_error(LineasState.error),
+        acciones_dialogo(LineasState.guardando, LineasState.guardar_edicion),
+        ancho="72em",
+        alto="85vh",
     )
 
 
 def lineas_dialogo_nuevo() -> rx.Component:
     """Diálogo de alta de línea (POST /lineas) con todos los campos."""
-    return rx.dialog.root(
-        rx.dialog.content(
-            rx.dialog.title("Nueva línea"),
-            rx.vstack(
-                rx.vstack(
-                    rx.text("nro_linea", size="2", weight="medium"),
-                    rx.input(
-                        value=LineasState.nuevo_nro_linea,
-                        on_change=LineasState.set_nuevo_nro_linea,
-                        placeholder="Solo dígitos, 4 a 25 (ej. 3511234567)",
-                        width="100%",
-                    ),
-                    spacing="1",
-                    width="100%",
-                    align="start",
-                ),
-                rx.vstack(
-                    rx.text("Cobranza", size="2", weight="medium"),
-                    buscador_select(
-                        opciones=LineasState.nuevo_cobranza_opciones,
-                        value=LineasState.nuevo_cobranza,
-                        etiqueta=LineasState.nuevo_cobranza_etiqueta,
-                        busqueda=LineasState.nuevo_cobranza_busqueda,
-                        abierto=LineasState.nuevo_cobranza_combo_abierto,
-                        on_busqueda=LineasState.set_nuevo_cobranza_busqueda,
-                        on_elegir=LineasState.elegir_nuevo_cobranza,
-                        on_abierto=LineasState.set_nuevo_cobranza_combo_abierto,
-                        icon="wallet",
-                        placeholder="Buscar por código o nombre…",
-                        texto_vacio="Elegir cobranza…",
-                        unidad="cobranzas",
-                    ),
-                    spacing="1",
-                    width="100%",
-                    align="start",
-                ),
-                rx.vstack(
-                    rx.text("Condición", size="2", weight="medium"),
-                    enum_select(
-                        CONDICION_OPCIONES,
-                        LineasState.nuevo_condicion,
-                        LineasState.set_nuevo_condicion,
-                    ),
-                    spacing="1",
-                    width="100%",
-                    align="start",
-                ),
-                lineas_campos_texto(
-                    LineasState.nuevo_propietario,
-                    LineasState.nuevo_usuario,
-                    LineasState.nuevo_obs,
-                    LineasState.set_nuevo_propietario,
-                    LineasState.set_nuevo_usuario,
-                    LineasState.set_nuevo_obs,
-                ),
-                campo_switch(
-                    "Suspendida",
-                    LineasState.nuevo_suspendida,
-                    LineasState.set_nuevo_suspendida,
-                ),
-                campo_switch(
-                    "Activa",
-                    LineasState.nuevo_active,
-                    LineasState.set_nuevo_active,
-                ),
-                rx.cond(
-                    LineasState.nuevo_error != "",
-                    rx.text(
-                        LineasState.nuevo_error,
-                        size="2",
-                        color=rx.color("red", 11),
-                        width="100%",
-                    ),
-                    rx.fragment(),
-                ),
-                rx.hstack(
-                    rx.dialog.close(
-                        rx.button("Cancelar", variant="soft", color_scheme="gray")
-                    ),
-                    rx.button(
-                        rx.cond(
-                            LineasState.nuevo_guardando,
-                            rx.spinner(size="1"),
-                            rx.text("Guardar"),
-                        ),
-                        on_click=LineasState.guardar_nuevo,
-                        disabled=LineasState.nuevo_guardando,
-                    ),
-                    spacing="3",
-                    justify="end",
-                    width="100%",
-                ),
-                spacing="4",
-                width="100%",
-            ),
-            max_width="34em",
-            max_height="85vh",
-            overflow_y="auto",
+    return dialogo_formulario(
+        "Nueva línea",
+        LineasState.nuevo_abierto,
+        LineasState.set_nuevo_abierto,
+        campo_texto(
+            "nro_linea",
+            LineasState.nuevo_nro_linea,
+            LineasState.set_nuevo_nro_linea,
+            placeholder="Solo dígitos, 4 a 25 (ej. 3511234567)",
         ),
-        open=LineasState.nuevo_abierto,
-        on_open_change=LineasState.set_nuevo_abierto,
+        campo(
+            "Cobranza",
+            lineas_select_cobranza(
+                LineasState.nuevo_cobranza_opciones,
+                LineasState.nuevo_cobranza,
+                LineasState.nuevo_cobranza_etiqueta,
+                LineasState.nuevo_cobranza_busqueda,
+                LineasState.nuevo_cobranza_combo_abierto,
+                (
+                    LineasState.set_nuevo_cobranza_busqueda,
+                    LineasState.elegir_nuevo_cobranza,
+                    LineasState.set_nuevo_cobranza_combo_abierto,
+                ),
+            ),
+        ),
+        campo(
+            "Condición",
+            enum_select(
+                CONDICION_OPCIONES,
+                LineasState.nuevo_condicion,
+                LineasState.set_nuevo_condicion,
+            ),
+        ),
+        lineas_campos_texto(
+            LineasState.nuevo_propietario,
+            LineasState.nuevo_usuario,
+            LineasState.nuevo_obs,
+            LineasState.set_nuevo_propietario,
+            LineasState.set_nuevo_usuario,
+            LineasState.set_nuevo_obs,
+        ),
+        campo_switch(
+            "Suspendida",
+            LineasState.nuevo_suspendida,
+            LineasState.set_nuevo_suspendida,
+        ),
+        campo_switch(
+            "Activa",
+            LineasState.nuevo_active,
+            LineasState.set_nuevo_active,
+        ),
+        mensaje_error(LineasState.nuevo_error),
+        acciones_dialogo(LineasState.nuevo_guardando, LineasState.guardar_nuevo),
+        ancho="34em",
+        alto="85vh",
     )
 
 
 def lineas_page() -> rx.Component:
-    return shell(
-        rx.vstack(
-            rx.heading("Líneas", size="7", as_="h1"),
-            rx.text(
-                "Catálogo de líneas telefónicas.",
-                size="3",
-                color=rx.color("gray", 11),
-            ),
-            spacing="2",
-            width="100%",
-            align="start",
-        ),
+    return pagina_catalogo(
+        "Líneas",
+        "Catálogo de líneas telefónicas.",
         lineas_dialogo_nuevo(),
         lineas_dialogo_edicion(),
-        rx.cond(
-            LineasState.error != "",
-            rx.text(
-                LineasState.error,
-                size="2",
-                color=rx.color("red", 11),
-                width="100%",
-            ),
-            rx.fragment(),
+        LineasState.error,
+        lineas_filtro(),
+        "Nueva línea",
+        LineasState.abrir_nuevo,
+        LineasState.cargando,
+        LineasState.lineas_filtradas.length() > 0,
+        lineas_tabla(),
+        paginacion(
+            LineasState.pagina,
+            LineasState.total_paginas,
+            LineasState.pagina_anterior,
+            LineasState.pagina_siguiente,
         ),
-        rx.hstack(
-            lineas_filtro(),
-            rx.spacer(),
-            rx.button(
-                rx.icon("plus", size=16),
-                "Nueva línea",
-                size="2",
-                on_click=LineasState.abrir_nuevo,
-            ),
-            width="100%",
-            align="center",
-        ),
-        rx.cond(
-            LineasState.cargando,
-            rx.center(rx.spinner(size="3"), width="100%", padding="2em"),
-            rx.cond(
-                LineasState.lineas_filtradas.length() > 0,
-                rx.vstack(
-                    lineas_tabla(),
-                    lineas_paginacion(),
-                    spacing="3",
-                    width="100%",
-                ),
-                rx.card(
-                    rx.text(
-                        "No hay líneas para mostrar.",
-                        size="2",
-                        color=rx.color("gray", 11),
-                    ),
-                    width="100%",
-                ),
-            ),
-        ),
+        "No hay líneas para mostrar.",
     )

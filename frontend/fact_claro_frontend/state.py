@@ -383,7 +383,189 @@ class AuthState(rx.State):
             return rx.redirect("/")
 
 
-class ConceptosState(rx.State):
+class PaginableState(rx.State, mixin=True):
+    """Mixin: paginación y orden por columna de un listado ya filtrado.
+
+    Aporta los campos ``pagina``/``por_pagina``/``sort_col``/``sort_dir``, los
+    eventos ``pagina_anterior``, ``pagina_siguiente`` y ``set_sort`` y el Var
+    ``total_paginas``. El listado que lo mezcla define el Var
+    ``total_filtrados`` (cuántas filas quedan tras los filtros) y su propio
+    slice ``*_pagina`` sobre las filas ya ordenadas.
+    """
+
+    # Orden por columna (click en la cabecera de la tabla).
+    sort_col: str = ""
+    sort_dir: str = "asc"
+
+    # Paginación.
+    pagina: int = 1
+    por_pagina: int = 10
+
+    @rx.var
+    def total_paginas(self) -> int:
+        if self.por_pagina <= 0:
+            return 1
+        return max(1, -(-self.total_filtrados // self.por_pagina))
+
+    @rx.event
+    def pagina_anterior(self):
+        """Va a la página anterior (no baja de 1)."""
+        if self.pagina <= 1:
+            return
+        self.pagina -= 1
+
+    @rx.event
+    def pagina_siguiente(self):
+        """Va a la página siguiente (no pasa ``total_paginas``)."""
+        if self.pagina >= self.total_paginas:
+            return
+        self.pagina += 1
+
+    @rx.event
+    def set_sort(self, columna: str):
+        """Ordena por ``columna``; repetir la misma columna alterna asc/desc."""
+        if self.sort_col == columna:
+            self.sort_dir = "desc" if self.sort_dir == "asc" else "asc"
+        else:
+            self.sort_col = columna
+            self.sort_dir = "asc"
+        self.pagina = 1
+
+
+class BuscadorCobranzaState(rx.State, mixin=True):
+    """Mixin: buscador de cobranza (alta y edición) y su filtro multi.
+
+    Aporta las cobranzas cargadas, la cobranza elegida en cada combo y, por
+    cada combo, el término de búsqueda y el estado controlado de su popover (al
+    cerrarse se limpia el término y al elegir una opción se cierra). El listado
+    que lo mezcla define su propio resumen del combo multi, que depende del
+    filtro elegido.
+    """
+
+    # Cobranzas para los combos (si la API falla, queda vacío).
+    cobranzas_opciones: list[dict] = []
+
+    # Cobranza elegida en cada combo: id como str, o TIPO_VACIO sin selección.
+    nuevo_cobranza: str = TIPO_VACIO
+    edit_cobranza: str = TIPO_VACIO
+
+    # Búsqueda interna del combo multi-cobranza de la tabla.
+    cobranza_busqueda: str = ""
+
+    # Buscador de cobranza del alta (popover + filtro al tipear; única opción).
+    nuevo_cobranza_busqueda: str = ""
+    nuevo_cobranza_combo_abierto: bool = False
+
+    # Buscador de cobranza de la edición (popover + filtro al tipear; única opción).
+    edit_cobranza_busqueda: str = ""
+    edit_cobranza_combo_abierto: bool = False
+
+    @rx.var
+    def cobranza_opciones_select(self) -> list[dict]:
+        """Opciones del select de cobranza: value = id (str), label legible."""
+        return [
+            {
+                "value": str(c.get("id")),
+                "label": f"{c.get('cod_cobranza') or ''} — {c.get('cobranza') or ''}",
+            }
+            for c in self.cobranzas_opciones
+        ]
+
+    @rx.var
+    def nuevo_cobranza_opciones(self) -> list[dict]:
+        """Opciones del buscador de cobranza del alta, filtradas al tipear."""
+        termino = self.nuevo_cobranza_busqueda.strip().lower()
+        if not termino:
+            return self.cobranza_opciones_select
+        return [
+            c for c in self.cobranza_opciones_select if termino in c["label"].lower()
+        ]
+
+    @rx.var
+    def edit_cobranza_opciones(self) -> list[dict]:
+        """Opciones del buscador de cobranza de la edición, filtradas al tipear."""
+        termino = self.edit_cobranza_busqueda.strip().lower()
+        if not termino:
+            return self.cobranza_opciones_select
+        return [
+            c for c in self.cobranza_opciones_select if termino in c["label"].lower()
+        ]
+
+    @rx.var
+    def cobranza_filtro_opciones(self) -> list[dict]:
+        """Opciones del combo multi-cobranza, acotadas por la búsqueda interna."""
+        termino = self.cobranza_busqueda.strip().lower()
+        if not termino:
+            return self.cobranza_opciones_select
+        return [
+            c for c in self.cobranza_opciones_select if termino in c["label"].lower()
+        ]
+
+    @rx.var
+    def nuevo_cobranza_etiqueta(self) -> str:
+        """Label de la cobranza elegida en el alta (texto del trigger)."""
+        return self._etiqueta_cobranza(self.nuevo_cobranza)
+
+    @rx.var
+    def edit_cobranza_etiqueta(self) -> str:
+        """Label de la cobranza elegida en la edición (texto del trigger)."""
+        return self._etiqueta_cobranza(self.edit_cobranza)
+
+    def _etiqueta_cobranza(self, valor: str) -> str:
+        """Label legible de un id de cobranza, o "" si no hay selección."""
+        if valor == TIPO_VACIO:
+            return ""
+        for opcion in self.cobranza_opciones_select:
+            if opcion["value"] == valor:
+                return opcion["label"]
+        return ""
+
+    @rx.event
+    def set_cobranza_busqueda(self, value: str):
+        self.cobranza_busqueda = value
+
+    @rx.event
+    def set_nuevo_cobranza(self, value: str):
+        self.nuevo_cobranza = value
+
+    @rx.event
+    def set_nuevo_cobranza_busqueda(self, value: str):
+        self.nuevo_cobranza_busqueda = value
+
+    @rx.event
+    def set_nuevo_cobranza_combo_abierto(self, value: bool):
+        self.nuevo_cobranza_combo_abierto = value
+        if not value:
+            self.nuevo_cobranza_busqueda = ""
+
+    @rx.event
+    def elegir_nuevo_cobranza(self, value: str):
+        self.nuevo_cobranza = value
+        self.nuevo_cobranza_busqueda = ""
+        self.nuevo_cobranza_combo_abierto = False
+
+    @rx.event
+    def set_edit_cobranza(self, value: str):
+        self.edit_cobranza = value
+
+    @rx.event
+    def set_edit_cobranza_busqueda(self, value: str):
+        self.edit_cobranza_busqueda = value
+
+    @rx.event
+    def set_edit_cobranza_combo_abierto(self, value: bool):
+        self.edit_cobranza_combo_abierto = value
+        if not value:
+            self.edit_cobranza_busqueda = ""
+
+    @rx.event
+    def elegir_edit_cobranza(self, value: str):
+        self.edit_cobranza = value
+        self.edit_cobranza_busqueda = ""
+        self.edit_cobranza_combo_abierto = False
+
+
+class ConceptosState(PaginableState, rx.State):
     """Listado y edición del catálogo de conceptos."""
 
     conceptos: list[dict] = []
@@ -394,14 +576,6 @@ class ConceptosState(rx.State):
     solo_extra_factura: bool = False
     sin_configurar: bool = False
     busqueda: str = ""
-
-    # Orden por columna (click en la cabecera de la tabla).
-    sort_col: str = ""
-    sort_dir: str = "asc"
-
-    # Paginación.
-    pagina: int = 1
-    por_pagina: int = 10
 
     # Diálogo de edición (se prellena desde la fila con ``abrir_edicion``).
     editando: bool = False
@@ -453,12 +627,6 @@ class ConceptosState(rx.State):
         return len(self.conceptos_filtrados)
 
     @rx.var
-    def total_paginas(self) -> int:
-        if self.por_pagina <= 0:
-            return 1
-        return max(1, -(-self.total_filtrados // self.por_pagina))
-
-    @rx.var
     def conceptos_pagina(self) -> list[dict]:
         """Slice de la página actual sobre los conceptos filtrados y ordenados."""
         inicio = (self.pagina - 1) * self.por_pagina
@@ -497,34 +665,6 @@ class ConceptosState(rx.State):
     @rx.event
     def set_busqueda(self, value: str):
         self.busqueda = value
-        self.pagina = 1
-
-    # --- Paginación ---------------------------------------------------------
-
-    @rx.event
-    def pagina_anterior(self):
-        """Va a la página anterior (no baja de 1)."""
-        if self.pagina <= 1:
-            return
-        self.pagina -= 1
-
-    @rx.event
-    def pagina_siguiente(self):
-        """Va a la página siguiente (no pasa ``total_paginas``)."""
-        if self.pagina >= self.total_paginas:
-            return
-        self.pagina += 1
-
-    # --- Orden por columna -------------------------------------------------
-
-    @rx.event
-    def set_sort(self, columna: str):
-        """Ordena por ``columna``; repetir la misma columna alterna asc/desc."""
-        if self.sort_col == columna:
-            self.sort_dir = "desc" if self.sort_dir == "asc" else "asc"
-        else:
-            self.sort_col = columna
-            self.sort_dir = "asc"
         self.pagina = 1
 
     # --- Edición -----------------------------------------------------------
@@ -687,7 +827,7 @@ class ConceptosState(rx.State):
         yield ConceptosState.load
 
 
-class PlanesState(rx.State):
+class PlanesState(PaginableState, rx.State):
     """Listado, alta, edición e inactivación del catálogo de planes.
 
     El borrado no se usa: un plan se inactiva con ``PUT /planes/{id}``.
@@ -702,14 +842,6 @@ class PlanesState(rx.State):
     filtro_tipo: str = TIPO_VACIO
     sin_configurar: bool = False
     busqueda: str = ""
-
-    # Orden por columna (click en la cabecera de la tabla).
-    sort_col: str = ""
-    sort_dir: str = "asc"
-
-    # Paginación.
-    pagina: int = 1
-    por_pagina: int = 10
 
     # Diálogo de edición.
     editando: bool = False
@@ -762,12 +894,6 @@ class PlanesState(rx.State):
         return len(self.planes_filtrados)
 
     @rx.var
-    def total_paginas(self) -> int:
-        if self.por_pagina <= 0:
-            return 1
-        return max(1, -(-self.total_filtrados // self.por_pagina))
-
-    @rx.var
     def planes_pagina(self) -> list[dict]:
         """Slice de la página actual sobre los planes filtrados y ordenados."""
         inicio = (self.pagina - 1) * self.por_pagina
@@ -813,22 +939,6 @@ class PlanesState(rx.State):
         self.busqueda = value
         self.pagina = 1
 
-    # --- Paginación ---------------------------------------------------------
-
-    @rx.event
-    def pagina_anterior(self):
-        """Va a la página anterior (no baja de 1)."""
-        if self.pagina <= 1:
-            return
-        self.pagina -= 1
-
-    @rx.event
-    def pagina_siguiente(self):
-        """Va a la página siguiente (no pasa ``total_paginas``)."""
-        if self.pagina >= self.total_paginas:
-            return
-        self.pagina += 1
-
     @rx.event
     async def toggle_activo(self, plan: dict):
         """Invierte ``active`` del plan con un PUT y recarga el listado."""
@@ -852,18 +962,6 @@ class PlanesState(rx.State):
             self.error = exc.detail
             return
         yield PlanesState.load
-
-    # --- Orden por columna -------------------------------------------------
-
-    @rx.event
-    def set_sort(self, columna: str):
-        """Ordena por ``columna``; repetir la misma columna alterna asc/desc."""
-        if self.sort_col == columna:
-            self.sort_dir = "desc" if self.sort_dir == "asc" else "asc"
-        else:
-            self.sort_col = columna
-            self.sort_dir = "asc"
-        self.pagina = 1
 
     # --- Edición -----------------------------------------------------------
 
@@ -1019,7 +1117,7 @@ class PlanesState(rx.State):
         yield PlanesState.load
 
 
-class CobranzasState(rx.State):
+class CobranzasState(PaginableState, rx.State):
     """Listado, alta y edición del catálogo de cobranzas.
 
     La API no expone DELETE de cobranzas, así que la UI no tiene borrar; el
@@ -1032,14 +1130,6 @@ class CobranzasState(rx.State):
 
     # Buscador (filtra cod_cobranza y cobranza, case-insensitive).
     busqueda: str = ""
-
-    # Orden por columna (click en la cabecera de la tabla).
-    sort_col: str = ""
-    sort_dir: str = "asc"
-
-    # Paginación.
-    pagina: int = 1
-    por_pagina: int = 10
 
     # Diálogo de edición (solo descripción).
     editando: bool = False
@@ -1091,14 +1181,8 @@ class CobranzasState(rx.State):
         return ordenar_filas(self.cobranzas_filtradas, self.sort_col, self.sort_dir)
 
     @rx.var
-    def total_filtradas(self) -> int:
+    def total_filtrados(self) -> int:
         return len(self.cobranzas_filtradas)
-
-    @rx.var
-    def total_paginas(self) -> int:
-        if self.por_pagina <= 0:
-            return 1
-        return max(1, -(-self.total_filtradas // self.por_pagina))
 
     @rx.var
     def cobranzas_pagina(self) -> list[dict]:
@@ -1238,32 +1322,6 @@ class CobranzasState(rx.State):
     @rx.event
     def set_busqueda(self, value: str):
         self.busqueda = value
-        self.pagina = 1
-
-    # --- Paginación ---------------------------------------------------------
-
-    @rx.event
-    def pagina_anterior(self):
-        """Va a la página anterior (no baja de 1)."""
-        if self.pagina <= 1:
-            return
-        self.pagina -= 1
-
-    @rx.event
-    def pagina_siguiente(self):
-        """Va a la página siguiente (no pasa ``total_paginas``)."""
-        if self.pagina >= self.total_paginas:
-            return
-        self.pagina += 1
-
-    @rx.event
-    def set_sort(self, columna: str):
-        """Ordena por ``columna``; repetir la misma columna alterna asc/desc."""
-        if self.sort_col == columna:
-            self.sort_dir = "desc" if self.sort_dir == "asc" else "asc"
-        else:
-            self.sort_col = columna
-            self.sort_dir = "asc"
         self.pagina = 1
 
     # --- Edición -----------------------------------------------------------
@@ -1551,7 +1609,7 @@ class CobranzasState(rx.State):
         yield CobranzasState.load
 
 
-class LineasState(rx.State):
+class LineasState(PaginableState, BuscadorCobranzaState, rx.State):
     """Listado, alta, edición e inactivación del catálogo de líneas.
 
     El borrado no se usa (se inactiva con ``PUT /lineas/{id}``). La edición no
@@ -1562,31 +1620,15 @@ class LineasState(rx.State):
     cargando: bool = False
     error: str = ""
 
-    # Cobranzas para el select del formulario (si falla, queda vacío).
-    cobranzas_opciones: list[dict] = []
-
     # Filtros de la tabla.
     solo_inactivas: bool = False
     busqueda: str = ""
     filtro_condicion: str = TIPO_VACIO
     cobranzas_filtro: list[str] = []
-    cobranza_busqueda: str = ""
-
-    # Orden por columna (click en la cabecera de la tabla).
-    sort_col: str = ""
-    sort_dir: str = "asc"
-
-    # Paginación.
-    pagina: int = 1
-    por_pagina: int = 10
 
     # Diálogo de edición (sin nro_linea ni suspendida).
     editando: bool = False
     edit_id: int = 0
-    edit_cobranza: str = TIPO_VACIO
-    # Buscador de cobranza de la edición (popover + filtro al tipear; única opción).
-    edit_cobranza_busqueda: str = ""
-    edit_cobranza_combo_abierto: bool = False
     edit_condicion: str = TIPO_VACIO
     edit_propietario: str = ""
     edit_usuario: str = ""
@@ -1622,10 +1664,6 @@ class LineasState(rx.State):
     # Diálogo de alta.
     nuevo_abierto: bool = False
     nuevo_nro_linea: str = ""
-    nuevo_cobranza: str = TIPO_VACIO
-    # Buscador de cobranza del alta (popover + filtro al tipear; única opción).
-    nuevo_cobranza_busqueda: str = ""
-    nuevo_cobranza_combo_abierto: bool = False
     nuevo_condicion: str = TIPO_VACIO
     nuevo_propietario: str = ""
     nuevo_usuario: str = ""
@@ -1683,16 +1721,6 @@ class LineasState(rx.State):
         return ordenar_filas(self.lineas_filtradas, self.sort_col, self.sort_dir)
 
     @rx.var
-    def cobranza_filtro_opciones(self) -> list[dict]:
-        """Opciones del combo de cobranza, acotadas por la búsqueda interna."""
-        termino = self.cobranza_busqueda.strip().lower()
-        if not termino:
-            return self.cobranza_opciones_select
-        return [
-            c for c in self.cobranza_opciones_select if termino in c["label"].lower()
-        ]
-
-    @rx.var
     def cobranza_filtro_resumen(self) -> str:
         """Texto del trigger del combo: cuántas cobranzas hay seleccionadas."""
         if not self.cobranzas_filtro:
@@ -1700,14 +1728,8 @@ class LineasState(rx.State):
         return f"Cobranzas ({len(self.cobranzas_filtro)})"
 
     @rx.var
-    def total_filtradas(self) -> int:
+    def total_filtrados(self) -> int:
         return len(self.lineas_filtradas)
-
-    @rx.var
-    def total_paginas(self) -> int:
-        if self.por_pagina <= 0:
-            return 1
-        return max(1, -(-self.total_filtradas // self.por_pagina))
 
     @rx.var
     def lineas_pagina(self) -> list[dict]:
@@ -1819,56 +1841,6 @@ class LineasState(rx.State):
         inicio = (self.consumos_pagina - 1) * self.consumos_por_pagina
         return self.consumos_filas_actuales[inicio : inicio + self.consumos_por_pagina]
 
-    @rx.var
-    def cobranza_opciones_select(self) -> list[dict]:
-        """Opciones del select de cobranza: value = id (str), label legible."""
-        return [
-            {
-                "value": str(c.get("id")),
-                "label": f"{c.get('cod_cobranza') or ''} — {c.get('cobranza') or ''}",
-            }
-            for c in self.cobranzas_opciones
-        ]
-
-    @rx.var
-    def nuevo_cobranza_opciones(self) -> list[dict]:
-        """Opciones del buscador de cobranza del alta, filtradas al tipear."""
-        termino = self.nuevo_cobranza_busqueda.strip().lower()
-        if not termino:
-            return self.cobranza_opciones_select
-        return [
-            c for c in self.cobranza_opciones_select if termino in c["label"].lower()
-        ]
-
-    @rx.var
-    def edit_cobranza_opciones(self) -> list[dict]:
-        """Opciones del buscador de cobranza de la edición, filtradas al tipear."""
-        termino = self.edit_cobranza_busqueda.strip().lower()
-        if not termino:
-            return self.cobranza_opciones_select
-        return [
-            c for c in self.cobranza_opciones_select if termino in c["label"].lower()
-        ]
-
-    @rx.var
-    def nuevo_cobranza_etiqueta(self) -> str:
-        """Label de la cobranza elegida en el alta (texto del trigger)."""
-        return self._etiqueta_cobranza(self.nuevo_cobranza)
-
-    @rx.var
-    def edit_cobranza_etiqueta(self) -> str:
-        """Label de la cobranza elegida en la edición (texto del trigger)."""
-        return self._etiqueta_cobranza(self.edit_cobranza)
-
-    def _etiqueta_cobranza(self, valor: str) -> str:
-        """Label legible de un id de cobranza, o "" si no hay selección."""
-        if valor == TIPO_VACIO:
-            return ""
-        for opcion in self.cobranza_opciones_select:
-            if opcion["value"] == valor:
-                return opcion["label"]
-        return ""
-
     def _nro_linea_de_url(self) -> str:
         """Helper (no event): nro_linea pedido por query param de la URL.
 
@@ -1959,10 +1931,6 @@ class LineasState(rx.State):
         self.pagina = 1
 
     @rx.event
-    def set_cobranza_busqueda(self, value: str):
-        self.cobranza_busqueda = value
-
-    @rx.event
     def toggle_cobranza_filtro(self, value: str, checked: bool):
         """Agrega o quita una cobranza de la selección múltiple."""
         if checked:
@@ -1977,32 +1945,6 @@ class LineasState(rx.State):
         self.cobranzas_filtro = []
         self.cobranza_busqueda = ""
         self.pagina = 1
-
-    @rx.event
-    def set_sort(self, columna: str):
-        """Ordena por ``columna``; repetir la misma columna alterna asc/desc."""
-        if self.sort_col == columna:
-            self.sort_dir = "desc" if self.sort_dir == "asc" else "asc"
-        else:
-            self.sort_col = columna
-            self.sort_dir = "asc"
-        self.pagina = 1
-
-    # --- Paginación ---------------------------------------------------------
-
-    @rx.event
-    def pagina_anterior(self):
-        """Va a la página anterior (no baja de 1)."""
-        if self.pagina <= 1:
-            return
-        self.pagina -= 1
-
-    @rx.event
-    def pagina_siguiente(self):
-        """Va a la página siguiente (no pasa ``total_paginas``)."""
-        if self.pagina >= self.total_paginas:
-            return
-        self.pagina += 1
 
     @rx.event
     async def toggle_activo(self, linea: dict):
@@ -2099,26 +2041,6 @@ class LineasState(rx.State):
             self.editando = True
         else:
             self._reset_edicion()
-
-    @rx.event
-    def set_edit_cobranza(self, value: str):
-        self.edit_cobranza = value
-
-    @rx.event
-    def set_edit_cobranza_busqueda(self, value: str):
-        self.edit_cobranza_busqueda = value
-
-    @rx.event
-    def set_edit_cobranza_combo_abierto(self, value: bool):
-        self.edit_cobranza_combo_abierto = value
-        if not value:
-            self.edit_cobranza_busqueda = ""
-
-    @rx.event
-    def elegir_edit_cobranza(self, value: str):
-        self.edit_cobranza = value
-        self.edit_cobranza_busqueda = ""
-        self.edit_cobranza_combo_abierto = False
 
     @rx.event
     def set_edit_condicion(self, value: str):
@@ -2393,26 +2315,6 @@ class LineasState(rx.State):
     @rx.event
     def set_nuevo_nro_linea(self, value: str):
         self.nuevo_nro_linea = value
-
-    @rx.event
-    def set_nuevo_cobranza(self, value: str):
-        self.nuevo_cobranza = value
-
-    @rx.event
-    def set_nuevo_cobranza_busqueda(self, value: str):
-        self.nuevo_cobranza_busqueda = value
-
-    @rx.event
-    def set_nuevo_cobranza_combo_abierto(self, value: bool):
-        self.nuevo_cobranza_combo_abierto = value
-        if not value:
-            self.nuevo_cobranza_busqueda = ""
-
-    @rx.event
-    def elegir_nuevo_cobranza(self, value: str):
-        self.nuevo_cobranza = value
-        self.nuevo_cobranza_busqueda = ""
-        self.nuevo_cobranza_combo_abierto = False
 
     @rx.event
     def set_nuevo_condicion(self, value: str):
@@ -4342,7 +4244,7 @@ class UsuariosState(AuthState):
         yield UsuariosState.load
 
 
-class EquiposState(rx.State):
+class EquiposState(PaginableState, BuscadorCobranzaState, rx.State):
     """Listado, alta y edición de equipos (dispositivos que se pagan en cuotas).
 
     La gestión de cuotas vive en el diálogo de edición: acá hay listado +
@@ -4359,7 +4261,6 @@ class EquiposState(rx.State):
 
     equipos: list[dict] = []
     lineas_opciones: list[dict] = []
-    cobranzas_opciones: list[dict] = []
     cargando: bool = False
     error: str = ""
 
@@ -4367,19 +4268,10 @@ class EquiposState(rx.State):
     busqueda: str = ""
     filtro_condicion: str = TIPO_VACIO
     filtro_cobranzas: list[str] = []
-    cobranza_busqueda: str = ""
     # Filtro técnico por id, para la apertura form→form (``?equipo_id=``): deja
     # la tabla en el equipo pedido. No tiene control visible, así que cualquier
     # cambio de filtro lo limpia (ver ``_limpiar_filtro_id``).
     filtro_equipo_id: int = 0
-
-    # Orden por columna (click en la cabecera de la tabla).
-    sort_col: str = ""
-    sort_dir: str = "asc"
-
-    # Paginación.
-    pagina: int = 1
-    por_pagina: int = 10
 
     # Diálogo de alta.
     nuevo_abierto: bool = False
@@ -4391,10 +4283,6 @@ class EquiposState(rx.State):
     nuevo_linea_combo_abierto: bool = False
     nuevo_descripcion: str = ""
     nuevo_nro_serie: str = ""
-    nuevo_cobranza: str = TIPO_VACIO
-    # Buscador de cobranza del alta (popover + filtro al tipear; única opción).
-    nuevo_cobranza_busqueda: str = ""
-    nuevo_cobranza_combo_abierto: bool = False
     nuevo_condicion: str = TIPO_VACIO
     # Primera cuota: ``value`` del combo de ciclos (el ``AAAAMM`` como string,
     # p. ej. "202601") o TIPO_VACIO. El payload lo manda como entero en
@@ -4421,10 +4309,6 @@ class EquiposState(rx.State):
     edit_id: int = 0
     edit_descripcion: str = ""
     edit_nro_serie: str = ""
-    edit_cobranza: str = TIPO_VACIO
-    # Buscador de cobranza de la edición (popover + filtro al tipear; única opción).
-    edit_cobranza_busqueda: str = ""
-    edit_cobranza_combo_abierto: bool = False
     edit_condicion: str = TIPO_VACIO
     edit_aniomes: str = TIPO_VACIO
     edit_valor_neto: str = ""
@@ -4516,66 +4400,6 @@ class EquiposState(rx.State):
         return self.edit_linea_cobranza_cod or self.edit_linea_cobranza_nombre or "—"
 
     @rx.var
-    def cobranza_opciones_select(self) -> list[dict]:
-        """Opciones del select de cobranza: value = id, label legible."""
-        return [
-            {
-                "value": str(c.get("id")),
-                "label": f"{c.get('cod_cobranza') or ''} — {c.get('cobranza') or ''}",
-            }
-            for c in self.cobranzas_opciones
-        ]
-
-    @rx.var
-    def nuevo_cobranza_opciones(self) -> list[dict]:
-        """Opciones del buscador de cobranza del alta, filtradas al tipear."""
-        termino = self.nuevo_cobranza_busqueda.strip().lower()
-        if not termino:
-            return self.cobranza_opciones_select
-        return [
-            c for c in self.cobranza_opciones_select if termino in c["label"].lower()
-        ]
-
-    @rx.var
-    def edit_cobranza_opciones(self) -> list[dict]:
-        """Opciones del buscador de cobranza de la edición, filtradas al tipear."""
-        termino = self.edit_cobranza_busqueda.strip().lower()
-        if not termino:
-            return self.cobranza_opciones_select
-        return [
-            c for c in self.cobranza_opciones_select if termino in c["label"].lower()
-        ]
-
-    @rx.var
-    def nuevo_cobranza_etiqueta(self) -> str:
-        """Label de la cobranza elegida en el alta (texto del trigger)."""
-        return self._etiqueta_cobranza(self.nuevo_cobranza)
-
-    @rx.var
-    def edit_cobranza_etiqueta(self) -> str:
-        """Label de la cobranza elegida en la edición (texto del trigger)."""
-        return self._etiqueta_cobranza(self.edit_cobranza)
-
-    def _etiqueta_cobranza(self, valor: str) -> str:
-        """Label legible de un id de cobranza, o "" si no hay selección."""
-        if valor == TIPO_VACIO:
-            return ""
-        for opcion in self.cobranza_opciones_select:
-            if opcion["value"] == valor:
-                return opcion["label"]
-        return ""
-
-    @rx.var
-    def cobranza_filtro_opciones(self) -> list[dict]:
-        """Opciones del combo multi-cobranza, acotadas por la búsqueda interna."""
-        termino = self.cobranza_busqueda.strip().lower()
-        if not termino:
-            return self.cobranza_opciones_select
-        return [
-            c for c in self.cobranza_opciones_select if termino in c["label"].lower()
-        ]
-
-    @rx.var
     def cobranza_filtro_resumen(self) -> str:
         if not self.filtro_cobranzas:
             return "Cobranzas (todas)"
@@ -4623,12 +4447,6 @@ class EquiposState(rx.State):
     @rx.var
     def total_filtrados(self) -> int:
         return len(self.equipos_filtrados)
-
-    @rx.var
-    def total_paginas(self) -> int:
-        if self.por_pagina <= 0:
-            return 1
-        return max(1, -(-self.total_filtrados // self.por_pagina))
 
     @rx.var
     def equipos_ordenados(self) -> list[dict]:
@@ -4852,10 +4670,6 @@ class EquiposState(rx.State):
         self.pagina = 1
 
     @rx.event
-    def set_cobranza_busqueda(self, value: str):
-        self.cobranza_busqueda = value
-
-    @rx.event
     def toggle_cobranza_filtro(self, value: str, checked: bool):
         self._limpiar_filtro_id()
         if checked:
@@ -4871,30 +4685,6 @@ class EquiposState(rx.State):
         self.filtro_cobranzas = []
         self.cobranza_busqueda = ""
         self.pagina = 1
-
-    @rx.event
-    def set_sort(self, columna: str):
-        """Ordena por ``columna``; repetir la misma columna alterna asc/desc."""
-        if self.sort_col == columna:
-            self.sort_dir = "desc" if self.sort_dir == "asc" else "asc"
-        else:
-            self.sort_col = columna
-            self.sort_dir = "asc"
-        self.pagina = 1
-
-    # --- Paginación ---------------------------------------------------------
-
-    @rx.event
-    def pagina_anterior(self):
-        if self.pagina <= 1:
-            return
-        self.pagina -= 1
-
-    @rx.event
-    def pagina_siguiente(self):
-        if self.pagina >= self.total_paginas:
-            return
-        self.pagina += 1
 
     # --- Alta ---------------------------------------------------------------
 
@@ -4977,26 +4767,6 @@ class EquiposState(rx.State):
     @rx.event
     def set_nuevo_nro_serie(self, value: str):
         self.nuevo_nro_serie = value
-
-    @rx.event
-    def set_nuevo_cobranza(self, value: str):
-        self.nuevo_cobranza = value
-
-    @rx.event
-    def set_nuevo_cobranza_busqueda(self, value: str):
-        self.nuevo_cobranza_busqueda = value
-
-    @rx.event
-    def set_nuevo_cobranza_combo_abierto(self, value: bool):
-        self.nuevo_cobranza_combo_abierto = value
-        if not value:
-            self.nuevo_cobranza_busqueda = ""
-
-    @rx.event
-    def elegir_nuevo_cobranza(self, value: str):
-        self.nuevo_cobranza = value
-        self.nuevo_cobranza_busqueda = ""
-        self.nuevo_cobranza_combo_abierto = False
 
     @rx.event
     def set_nuevo_condicion(self, value: str):
@@ -5446,26 +5216,6 @@ class EquiposState(rx.State):
     @rx.event
     def set_edit_nro_serie(self, value: str):
         self.edit_nro_serie = value
-
-    @rx.event
-    def set_edit_cobranza(self, value: str):
-        self.edit_cobranza = value
-
-    @rx.event
-    def set_edit_cobranza_busqueda(self, value: str):
-        self.edit_cobranza_busqueda = value
-
-    @rx.event
-    def set_edit_cobranza_combo_abierto(self, value: bool):
-        self.edit_cobranza_combo_abierto = value
-        if not value:
-            self.edit_cobranza_busqueda = ""
-
-    @rx.event
-    def elegir_edit_cobranza(self, value: str):
-        self.edit_cobranza = value
-        self.edit_cobranza_busqueda = ""
-        self.edit_cobranza_combo_abierto = False
 
     @rx.event
     def set_edit_condicion(self, value: str):
