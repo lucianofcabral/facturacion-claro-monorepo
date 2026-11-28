@@ -15,8 +15,8 @@ services:
   db:
     image: postgres:16-alpine
     environment:
-      POSTGRES_USER: ${DATABASE_USER:-claro}
-      POSTGRES_PASSWORD: ${DATABASE_PASSWORD:-claro}
+      POSTGRES_USER: ${DATABASE_USER:?DATABASE_USER es obligatorio (sin default)}
+      POSTGRES_PASSWORD: ${DATABASE_PASSWORD:?DATABASE_PASSWORD es obligatorio (sin default)}
       POSTGRES_DB: ${DATABASE_SCHEMA:-fact_claro}
     ports:
       # Expone la db en el host para tocarla (psql, DBeaver, etc.).
@@ -30,7 +30,7 @@ services:
       - ../sql/create_tables.sql:/docker-entrypoint-initdb.d/01_create_tables.sql:ro
       - ../sql/seed_dev.sql:/docker-entrypoint-initdb.d/02_seed_dev.sql:ro
     healthcheck:
-      test: ["CMD-SHELL", "pg_isready -U ${DATABASE_USER:-claro} -d ${DATABASE_SCHEMA:-fact_claro}"]
+      test: ["CMD-SHELL", "pg_isready -U ${DATABASE_USER:?DATABASE_USER es obligatorio} -d ${DATABASE_SCHEMA:-fact_claro}"]
       interval: 5s
       timeout: 5s
       retries: 10
@@ -50,8 +50,8 @@ services:
       - "8000:8000"
     environment:
       APP_ENV: prod
-      DATABASE_USER: ${DATABASE_USER:-claro}
-      DATABASE_PASSWORD: ${DATABASE_PASSWORD:-claro}
+      DATABASE_USER: ${DATABASE_USER:?DATABASE_USER es obligatorio (sin default)}
+      DATABASE_PASSWORD: ${DATABASE_PASSWORD:?DATABASE_PASSWORD es obligatorio (sin default)}
       DATABASE_HOST: db
       DATABASE_PORT: "5432"
       DATABASE_SCHEMA: ${DATABASE_SCHEMA:-fact_claro}
