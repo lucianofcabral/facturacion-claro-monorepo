@@ -27,3 +27,4 @@ Auditoría read-only → plan aprobado. Alcance elegido por el usuario: «Todo m
 - **L6** — T3 hecho: CORS por CORS_ORIGINS (requerido en prod, default localhost:3000). 527 unit passed.
 - **L7** — T4 hecho: credenciales DB `:?` (sin default `claro`); compose config falla sin vars y valida con ellas.
 - **L8** — T5 hecho: upload con límite IMPORT_MAX_BYTES (default 20 MiB), 413 por exceso. 528 unit passed.
+- **L9** — Cierre: suite completa (units + integración Postgres) **585 passed, 1 skipped** (1 warning preexistente de starlette). 5 tareas, 6 commits en `refactor-deuda-tecnica`. Pendiente de push/merge (decisión del usuario).
