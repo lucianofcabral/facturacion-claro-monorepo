@@ -11,6 +11,7 @@ import gzip
 from fastapi.testclient import TestClient
 
 from fact_claro_api.domain.entities import UsuarioEntity
+from fact_claro_api.infrastructure.config import Settings
 from fact_claro_api.presentation.deps import get_uow
 from fact_claro_api.presentation.main import create_app
 from fact_claro_api.presentation.schemas.ciclos import ImportarCicloResponse
@@ -80,6 +81,18 @@ def _client(uow: FakeUnitOfWork, role: str = "admin") -> TestClient:
 
 def _archivo(contenido: bytes) -> dict:
     return {"archivo": ("ciclo.csv.gz", contenido, "application/gzip")}
+
+
+def test_importar_archivo_mayor_al_limite_devuelve_413(monkeypatch) -> None:
+    monkeypatch.setattr(Settings, "import_max_bytes", 64)
+    uow = FakeUnitOfWork()
+    client = _client(uow)
+
+    resp = client.post("/ciclos/importar", files=_archivo(_gz(_fila())))
+
+    assert resp.status_code == 413
+    assert uow.commit_count == 0
+    assert uow.ciclos.get_x_keys(2024, 1) is None
 
 
 def test_importar_gz_valido_devuelve_200_con_los_conteos() -> None:

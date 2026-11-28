@@ -13,6 +13,7 @@ from fact_claro_api.application.use_cases.importar_ciclo import ImportarCicloUse
 from fact_claro_api.domain.dto.consultas import CicloConCierre
 from fact_claro_api.domain.entities import UsuarioEntity
 from fact_claro_api.domain.ports.uow import UnitOfWorkPort
+from fact_claro_api.infrastructure.config import Settings
 from fact_claro_api.presentation.deps import get_uow
 from fact_claro_api.presentation.schemas.ciclos import (
     ImportarCicloResponse,
@@ -61,6 +62,31 @@ async def importar_ciclo(
             status_code=403,
             detail="Solo administradores pueden reemplazar un ciclo",
         )
-    bytes_archivo = await archivo.read()
+    bytes_archivo = await _leer_con_limite(archivo, Settings.import_max_bytes)
     resultado = ImportarCicloUseCase(uow).execute(bytes_archivo, forzar_reemplazo)
     return ImportarCicloResponse(**dataclasses.asdict(resultado))
+
+
+async def _leer_con_limite(archivo: UploadFile, max_bytes: int) -> bytes:
+    """Lee el archivo subido en chunks y rechaza con 413 si excede max_bytes.
+
+    Evita cargar en memoria un archivo gigante antes de validarlo: corta en
+    cuanto se supera el tope, sin acumular el excedente.
+    """
+    trozos: list[bytes] = []
+    acumulado = 0
+    while True:
+        trozo = await archivo.read(1024 * 1024)
+        if not trozo:
+            break
+        acumulado += len(trozo)
+        if acumulado > max_bytes:
+            raise HTTPException(
+                status_code=413,
+                detail=(
+                    f"El archivo supera el tamaño máximo permitido "
+                    f"({max_bytes} bytes)"
+                ),
+            )
+        trozos.append(trozo)
+    return b"".join(trozos)

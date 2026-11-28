@@ -134,6 +134,9 @@ class Settings:
         DEFAULT_CORS_ORIGINS
     )
 
+    # Tamaño máximo del CSV de importación (bytes). Default 20 MiB.
+    import_max_bytes = int(os.environ.get("IMPORT_MAX_BYTES", str(20 * 1024 * 1024)))
+
     # 2. Fail fast: si falta config requerida, fallar acá y no en el primer query.
     _faltantes = validate_settings()
     if _faltantes:
