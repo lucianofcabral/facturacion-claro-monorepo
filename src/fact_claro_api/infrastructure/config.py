@@ -27,6 +27,29 @@ REQUIRED_DB_PIECES = (
 
 REQUIRED_APP_ENV = ("APP_ENV",)
 
+# Secretos JWT que se consideran inseguros (placeholders de dev/ejemplos).
+# En producción, cualquiera de estos valores se rechaza con fail-fast.
+JWT_SECRETS_INSEGUROS = frozenset(
+    {
+        "dev-secret-cambiar-en-produccion",
+        "dev-secret-cambialo-en-produccion",
+        "cambia-esto-en-produccion",
+    }
+)
+
+
+def _jwt_secret_inseguro(env: Mapping[str, str]) -> bool:
+    """True si en producción el JWT_SECRET falta o es un placeholder conocido.
+
+    En dev/test el secreto por defecto se tolera (warning en security.py); en
+    producción el token se firmaría con un secreto público y cualquiera podría
+    forjar un JWT de admin.
+    """
+    if (env.get("APP_ENV") or "").strip() != "prod":
+        return False
+    secreto = (env.get("JWT_SECRET") or "").strip()
+    return not secreto or secreto in JWT_SECRETS_INSEGUROS
+
 
 def validate_settings(env: Mapping[str, str] | None = None) -> list[str]:
     """Devuelve las variables requeridas ausentes o vacías (vacía si todo ok).
@@ -34,6 +57,7 @@ def validate_settings(env: Mapping[str, str] | None = None) -> list[str]:
     DATABASE_URL puede reemplazar a las piezas individuales de la base: si
     está definida, las piezas no se exigen. APP_ENV siempre es requerida:
     controla si la app corre con hot-reload (dev) y el nivel de log por defecto.
+    JWT_SECRET se exige en producción (y no puede ser un placeholder conocido).
     """
     env = os.environ if env is None else env
     faltantes: list[str] = []
@@ -44,6 +68,8 @@ def validate_settings(env: Mapping[str, str] | None = None) -> list[str]:
     faltantes.extend(
         var for var in REQUIRED_APP_ENV if not (env.get(var) or "").strip()
     )
+    if _jwt_secret_inseguro(env):
+        faltantes.append("JWT_SECRET")
     return faltantes
 
 
@@ -84,6 +110,11 @@ class Settings:
     database_host = os.environ.get("DATABASE_HOST", "").strip()
     database_schema = os.environ.get("DATABASE_SCHEMA", "").strip()
     database_port = os.environ.get("DATABASE_PORT", "").strip()
+
+    # Auth JWT: el secreto se exige en producción (ver validate_settings).
+    jwt_secret = os.environ.get("JWT_SECRET", "").strip()
+    jwt_algorithm = os.environ.get("JWT_ALGORITHM", "HS256").strip()
+    jwt_expire_minutes = int(os.environ.get("JWT_EXPIRE_MINUTES", "480"))
 
     # 2. Fail fast: si falta config requerida, fallar acá y no en el primer query.
     _faltantes = validate_settings()

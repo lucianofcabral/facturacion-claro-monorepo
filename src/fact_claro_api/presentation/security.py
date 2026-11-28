@@ -6,7 +6,6 @@ acá solo se emite y se valida el token de acceso.
 """
 
 import logging
-import os
 from datetime import UTC, datetime, timedelta
 
 import jwt
@@ -15,17 +14,20 @@ from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
 
 from fact_claro_api.domain.entities import UsuarioEntity
 from fact_claro_api.infrastructure.adapters.uow import SqlAlchemyUnitOfWork
-from fact_claro_api.infrastructure.config import Settings
+from fact_claro_api.infrastructure.config import JWT_SECRETS_INSEGUROS, Settings
 
 logger = logging.getLogger(__name__)
 
-JWT_ALGORITHM = os.getenv("JWT_ALGORITHM", "HS256")
-JWT_SECRET = os.getenv("JWT_SECRET", "dev-secret-cambiar-en-produccion")
-JWT_EXPIRE_MINUTES = int(os.getenv("JWT_EXPIRE_MINUTES", "480"))
+# El secreto/vencimiento vienen de Settings (validados al arranque: en producción
+# un JWT_SECRET ausente o placeholder hace fallar el import de la app).
+JWT_ALGORITHM = Settings.jwt_algorithm
+JWT_SECRET = Settings.jwt_secret
+JWT_EXPIRE_MINUTES = Settings.jwt_expire_minutes
 
-if JWT_SECRET == "dev-secret-cambiar-en-produccion":
+if JWT_SECRET in JWT_SECRETS_INSEGUROS or not JWT_SECRET:
     logger.warning(
-        "Usando JWT_SECRET por defecto; definilo en el entorno en producción"
+        "JWT_SECRET vacío o placeholder; en producción la app no arranca "
+        "(definí JWT_SECRET en el entorno)"
     )
 
 _bearer = HTTPBearer(auto_error=False)

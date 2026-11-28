@@ -54,7 +54,7 @@ def test_validate_settings_detecta_piezas_db_faltantes(monkeypatch):
     config = _reimportar_config(monkeypatch)
     env = {"APP_ENV": "prod"}
     faltantes = config.validate_settings(env)
-    assert set(faltantes) == set(REQUIRED_DB_PIECES)
+    assert set(faltantes) == set(REQUIRED_DB_PIECES) | {"JWT_SECRET"}
 
 
 def test_validate_settings_database_url_reemplaza_las_piezas(monkeypatch):
@@ -63,6 +63,7 @@ def test_validate_settings_database_url_reemplaza_las_piezas(monkeypatch):
     env = {
         "DATABASE_URL": "postgresql+psycopg://u:p@db:5432/fact_claro",
         "APP_ENV": "prod",
+        "JWT_SECRET": "un-secreto-real-y-largo",
     }
     assert config.validate_settings(env) == []
 
@@ -94,6 +95,43 @@ def test_import_falla_fast_sin_piezas_db(monkeypatch):
     assert exc_info.value.__class__.__name__ == "SettingsError"
     for var in ("DATABASE_USER", "DATABASE_PASSWORD", "DATABASE_HOST"):
         assert var in str(exc_info.value)
+
+
+def test_validate_settings_pide_jwt_secret_en_prod(monkeypatch):
+    _setenv_minimo(monkeypatch)
+    config = _reimportar_config(monkeypatch)
+    env = dict(ENV_MINIMO)
+    env["APP_ENV"] = "prod"
+    env["JWT_SECRET"] = ""
+    assert "JWT_SECRET" in config.validate_settings(env)
+
+
+def test_validate_settings_rechaza_jwt_secret_placeholder_en_prod(monkeypatch):
+    _setenv_minimo(monkeypatch)
+    config = _reimportar_config(monkeypatch)
+    env = dict(ENV_MINIMO)
+    env["APP_ENV"] = "prod"
+    env["JWT_SECRET"] = "dev-secret-cambialo-en-produccion"
+    assert "JWT_SECRET" in config.validate_settings(env)
+
+
+def test_validate_settings_permite_jwt_secret_real_en_prod(monkeypatch):
+    _setenv_minimo(monkeypatch)
+    config = _reimportar_config(monkeypatch)
+    env = dict(ENV_MINIMO)
+    env["APP_ENV"] = "prod"
+    env["JWT_SECRET"] = "un-secreto-real-y-largo"
+    assert config.validate_settings(env) == []
+
+
+def test_import_falla_fast_con_jwt_secret_placeholder_en_prod(monkeypatch):
+    _setenv_minimo(monkeypatch)
+    monkeypatch.setenv("APP_ENV", "prod")
+    monkeypatch.setenv("JWT_SECRET", "dev-secret-cambialo-en-produccion")
+    with pytest.raises(ValueError) as exc_info:
+        _reimportar_config(monkeypatch)
+    assert exc_info.value.__class__.__name__ == "SettingsError"
+    assert "JWT_SECRET" in str(exc_info.value)
 
 
 def test_import_ok_y_engine_disponible(monkeypatch):
