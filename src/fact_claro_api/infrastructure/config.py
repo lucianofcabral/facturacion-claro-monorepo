@@ -27,6 +27,15 @@ REQUIRED_DB_PIECES = (
 
 REQUIRED_APP_ENV = ("APP_ENV",)
 
+# Orígenes CORS permitidos por defecto (dev): el frontend Reflex local.
+# En producción CORS_ORIGINS es obligatoria (ver validate_settings).
+DEFAULT_CORS_ORIGINS = ("http://localhost:3000", "http://127.0.0.1:3000")
+
+
+def _parse_cors_origins(raw: str) -> list[str]:
+    """Parsea CORS_ORIGINS (separada por comas) ignorando vacíos."""
+    return [origen.strip() for origen in raw.split(",") if origen.strip()]
+
 # Secretos JWT que se consideran inseguros (placeholders de dev/ejemplos).
 # En producción, cualquiera de estos valores se rechaza con fail-fast.
 JWT_SECRETS_INSEGUROS = frozenset(
@@ -70,6 +79,10 @@ def validate_settings(env: Mapping[str, str] | None = None) -> list[str]:
     )
     if _jwt_secret_inseguro(env):
         faltantes.append("JWT_SECRET")
+    if (env.get("APP_ENV") or "").strip() == "prod" and not (
+        env.get("CORS_ORIGINS") or ""
+    ).strip():
+        faltantes.append("CORS_ORIGINS")
     return faltantes
 
 
@@ -115,6 +128,11 @@ class Settings:
     jwt_secret = os.environ.get("JWT_SECRET", "").strip()
     jwt_algorithm = os.environ.get("JWT_ALGORITHM", "HS256").strip()
     jwt_expire_minutes = int(os.environ.get("JWT_EXPIRE_MINUTES", "480"))
+
+    # CORS: orígenes permitidos; en producción debe venir de CORS_ORIGINS.
+    cors_origins = _parse_cors_origins(os.environ.get("CORS_ORIGINS", "")) or list(
+        DEFAULT_CORS_ORIGINS
+    )
 
     # 2. Fail fast: si falta config requerida, fallar acá y no en el primer query.
     _faltantes = validate_settings()

@@ -8,6 +8,7 @@ routers de la capa de presentación. No importa la UI (no existe): el core
 from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
 
+from fact_claro_api.infrastructure.config import Settings
 from fact_claro_api.presentation.errors import register_exception_handlers
 from fact_claro_api.presentation.routers import (
     asociacion,
@@ -27,7 +28,7 @@ def create_app() -> FastAPI:
 
     app.add_middleware(
         CORSMiddleware,
-        allow_origins=["*"],
+        allow_origins=Settings.cors_origins,
         allow_credentials=False,
         allow_methods=["*"],
         allow_headers=["*"],

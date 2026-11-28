@@ -54,7 +54,7 @@ def test_validate_settings_detecta_piezas_db_faltantes(monkeypatch):
     config = _reimportar_config(monkeypatch)
     env = {"APP_ENV": "prod"}
     faltantes = config.validate_settings(env)
-    assert set(faltantes) == set(REQUIRED_DB_PIECES) | {"JWT_SECRET"}
+    assert set(faltantes) == set(REQUIRED_DB_PIECES) | {"JWT_SECRET", "CORS_ORIGINS"}
 
 
 def test_validate_settings_database_url_reemplaza_las_piezas(monkeypatch):
@@ -64,6 +64,7 @@ def test_validate_settings_database_url_reemplaza_las_piezas(monkeypatch):
         "DATABASE_URL": "postgresql+psycopg://u:p@db:5432/fact_claro",
         "APP_ENV": "prod",
         "JWT_SECRET": "un-secreto-real-y-largo",
+        "CORS_ORIGINS": "http://localhost:3000",
     }
     assert config.validate_settings(env) == []
 
@@ -121,6 +122,7 @@ def test_validate_settings_permite_jwt_secret_real_en_prod(monkeypatch):
     env = dict(ENV_MINIMO)
     env["APP_ENV"] = "prod"
     env["JWT_SECRET"] = "un-secreto-real-y-largo"
+    env["CORS_ORIGINS"] = "http://localhost:3000"
     assert config.validate_settings(env) == []
 
 
@@ -140,6 +142,32 @@ def test_import_ok_y_engine_disponible(monkeypatch):
     assert config.Settings.engine.url
     assert config.Settings.session_factory
     assert config.Settings.database_schema == "fact_claro"
+
+
+def test_settings_parsea_cors_origins(monkeypatch):
+    _setenv_minimo(monkeypatch)
+    monkeypatch.setenv("CORS_ORIGINS", "http://localhost:3000, http://otro:8000")
+    config = _reimportar_config(monkeypatch)
+    assert config.Settings.cors_origins == [
+        "http://localhost:3000",
+        "http://otro:8000",
+    ]
+
+
+def test_settings_cors_origins_default_acotado_sin_variable(monkeypatch):
+    _setenv_minimo(monkeypatch)
+    monkeypatch.delenv("CORS_ORIGINS", raising=False)
+    config = _reimportar_config(monkeypatch)
+    assert "*" not in config.Settings.cors_origins
+
+
+def test_validate_settings_pide_cors_origins_en_prod(monkeypatch):
+    _setenv_minimo(monkeypatch)
+    config = _reimportar_config(monkeypatch)
+    env = dict(ENV_MINIMO)
+    env["APP_ENV"] = "prod"
+    env["JWT_SECRET"] = "un-secreto-real-y-largo"
+    assert "CORS_ORIGINS" in config.validate_settings(env)
 
 
 def test_engine_usa_piezas_y_no_database_url(monkeypatch):

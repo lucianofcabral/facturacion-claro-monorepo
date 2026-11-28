@@ -10,6 +10,7 @@ from fastapi.testclient import TestClient
 from fact_claro_api.application.limitador_intentos import LimitadorIntentosLogin
 from fact_claro_api.application.use_cases.autenticacion import hash_password
 from fact_claro_api.domain.entities import UsuarioEntity
+from fact_claro_api.infrastructure.config import Settings
 from fact_claro_api.presentation.deps import get_uow
 from fact_claro_api.presentation.limitador import get_limitador
 from fact_claro_api.presentation.main import create_app
@@ -145,3 +146,16 @@ def test_login_exitoso_resetea_el_contador() -> None:
         "/auth/login", json={"username": "admin", "password": "mal"}
     )
     assert resp.status_code == 401
+
+
+def test_cors_permite_origen_configurado_y_rechaza_otro(monkeypatch) -> None:
+    monkeypatch.setattr(Settings, "cors_origins", ["http://localhost:3000"])
+    client = _client()
+
+    resp_ok = client.get("/health", headers={"Origin": "http://localhost:3000"})
+    assert resp_ok.status_code == 200
+    assert resp_ok.headers.get("access-control-allow-origin") == "http://localhost:3000"
+
+    resp_otro = client.get("/health", headers={"Origin": "http://malicioso.example"})
+    assert resp_otro.status_code == 200
+    assert "access-control-allow-origin" not in resp_otro.headers

@@ -58,6 +58,7 @@ services:
       JWT_SECRET: ${JWT_SECRET:?JWT_SECRET es obligatorio en producción (sin placeholder)}
       JWT_ALGORITHM: ${JWT_ALGORITHM:-HS256}
       JWT_EXPIRE_MINUTES: ${JWT_EXPIRE_MINUTES:-480}
+      CORS_ORIGINS: ${CORS_ORIGINS:?CORS_ORIGINS es obligatorio en producción}
     depends_on:
       db:
         condition: service_healthy
