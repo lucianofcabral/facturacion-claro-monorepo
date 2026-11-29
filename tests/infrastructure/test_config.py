@@ -192,3 +192,30 @@ def test_database_url_sola_no_alcanza_para_el_engine(monkeypatch):
         _reimportar_config(monkeypatch)
     assert exc_info.value.__class__.__name__ == "SettingsError"
     assert "DATABASE_USER" in str(exc_info.value)
+
+
+def test_import_falla_fast_con_import_max_bytes_no_numerico(monkeypatch):
+    _setenv_minimo(monkeypatch)
+    monkeypatch.setenv("IMPORT_MAX_BYTES", "20MB")
+    with pytest.raises(ValueError) as exc_info:
+        _reimportar_config(monkeypatch)
+    assert exc_info.value.__class__.__name__ == "SettingsError"
+    assert "IMPORT_MAX_BYTES" in str(exc_info.value)
+
+
+def test_import_falla_fast_con_import_max_bytes_negativo(monkeypatch):
+    _setenv_minimo(monkeypatch)
+    monkeypatch.setenv("IMPORT_MAX_BYTES", "-1")
+    with pytest.raises(ValueError) as exc_info:
+        _reimportar_config(monkeypatch)
+    assert exc_info.value.__class__.__name__ == "SettingsError"
+    assert "IMPORT_MAX_BYTES" in str(exc_info.value)
+
+
+def test_import_falla_fast_con_jwt_expire_minutes_no_numerico(monkeypatch):
+    _setenv_minimo(monkeypatch)
+    monkeypatch.setenv("JWT_EXPIRE_MINUTES", "abc")
+    with pytest.raises(ValueError) as exc_info:
+        _reimportar_config(monkeypatch)
+    assert exc_info.value.__class__.__name__ == "SettingsError"
+    assert "JWT_EXPIRE_MINUTES" in str(exc_info.value)

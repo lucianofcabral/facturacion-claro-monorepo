@@ -115,6 +115,29 @@ def _url_engine(
     )
 
 
+def _entero_positivo(nombre: str, raw: str, default: int) -> int:
+    """Parsea una variable de entorno entera con fail-fast claro.
+
+    A diferencia del ``int()`` pelado (que lanzaba un ``ValueError`` crudo en el
+    import), si el valor no es un entero positivo levanta ``SettingsError``
+    nombrando la variable, consistente con el resto del fail-fast.
+    """
+    valor = (raw or "").strip()
+    if not valor:
+        return default
+    try:
+        entero = int(valor)
+    except ValueError:
+        raise SettingsError(
+            f"La variable {nombre} debe ser un entero; se recibió {valor!r}"
+        ) from None
+    if entero < 1:
+        raise SettingsError(
+            f"La variable {nombre} debe ser un entero positivo; se recibió {entero}"
+        )
+    return entero
+
+
 class Settings:
     # 1. Configuración leída del entorno (sin defaults inseguros)
     database_url = os.environ.get("DATABASE_URL", "").strip()
@@ -127,7 +150,9 @@ class Settings:
     # Auth JWT: el secreto se exige en producción (ver validate_settings).
     jwt_secret = os.environ.get("JWT_SECRET", "").strip()
     jwt_algorithm = os.environ.get("JWT_ALGORITHM", "HS256").strip()
-    jwt_expire_minutes = int(os.environ.get("JWT_EXPIRE_MINUTES", "480"))
+    jwt_expire_minutes = _entero_positivo(
+        "JWT_EXPIRE_MINUTES", os.environ.get("JWT_EXPIRE_MINUTES", ""), 480
+    )
 
     # CORS: orígenes permitidos; en producción debe venir de CORS_ORIGINS.
     cors_origins = _parse_cors_origins(os.environ.get("CORS_ORIGINS", "")) or list(
@@ -135,7 +160,9 @@ class Settings:
     )
 
     # Tamaño máximo del CSV de importación (bytes). Default 20 MiB.
-    import_max_bytes = int(os.environ.get("IMPORT_MAX_BYTES", str(20 * 1024 * 1024)))
+    import_max_bytes = _entero_positivo(
+        "IMPORT_MAX_BYTES", os.environ.get("IMPORT_MAX_BYTES", ""), 20 * 1024 * 1024
+    )
 
     # 2. Fail fast: si falta config requerida, fallar acá y no en el primer query.
     _faltantes = validate_settings()

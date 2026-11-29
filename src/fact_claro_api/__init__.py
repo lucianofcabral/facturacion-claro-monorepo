@@ -13,4 +13,10 @@ def main() -> None:
         factory=True,
         host="0.0.0.0",
         port=8000,
+        # Detrás de Caddy, request.client.host es la IP del proxy salvo que
+        # uvicorn procese los headers reenviados; sin esto el rate limiter de
+        # login agruparía a todos los clientes bajo la misma IP. La app no
+        # publica puertos (solo sale por Caddy), por eso "*" es aceptable acá.
+        proxy_headers=True,
+        forwarded_allow_ips="*",
     )

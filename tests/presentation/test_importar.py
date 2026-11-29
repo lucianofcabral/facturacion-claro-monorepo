@@ -170,3 +170,16 @@ def test_importar_sin_token_devuelve_401() -> None:
     )
 
     assert resp.status_code == 401
+
+
+def test_importar_archivo_igual_al_limite_devuelve_200(monkeypatch) -> None:
+    """El límite es inclusivo: un archivo exactamente de max_bytes se acepta."""
+    contenido = _gz(_fila())
+    monkeypatch.setattr(Settings, "import_max_bytes", len(contenido))
+    uow = FakeUnitOfWork()
+    client = _client(uow)
+
+    resp = client.post("/ciclos/importar", files=_archivo(contenido))
+
+    assert resp.status_code == 200
+    assert uow.commit_count == 1
