@@ -43,7 +43,7 @@ services:
     build:
       context: ..
       dockerfile: Dockerfile
-    image: fecca81/fact-claro-api:0.1.0
+    image: fecca81/fact-claro-api:${APP_IMAGE_TAG:-0.2.0}
     ports:
       # Dev: expone la API directa en el host (http://localhost:8000).
       # En producción sacá esta línea (la API solo sale por el rpxy).

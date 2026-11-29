@@ -56,8 +56,9 @@ curl -k https://localhost/conceptos -H "Authorization: Bearer <token>"
 
 1. **En tu máquina**: compilá y subí la imagen.
    ```bash
-   docker build -t fecca81/fact-claro-api:0.2.0 .
-   docker push fecca81/fact-claro-api:0.2.0
+   export APP_IMAGE_TAG=0.2.0   # o el tag que definiste en deploy/.env
+   docker build -t "fecca81/fact-claro-api:${APP_IMAGE_TAG}" .
+   docker push "fecca81/fact-claro-api:${APP_IMAGE_TAG}"
    ```
 2. **En el server**: copiá la carpeta `deploy/`, creá `deploy/.env` con valores reales
    (`JWT_SECRET` nuevo y `SITE_ADDRESS=<IP de LAN>`).
@@ -76,9 +77,10 @@ sin `build:`, sin puertos expuestos en `db`/`app`, y sin el seed de dev.
 
 1. Compilá y publicá la imagen con tag nuevo (que el server baje el código actual):
    ```bash
-   docker build -t fecca81/fact-claro-api:0.2.0 .
+   export APP_IMAGE_TAG=0.2.0
+   docker build -t "fecca81/fact-claro-api:${APP_IMAGE_TAG}" .
    docker login
-   docker push fecca81/fact-claro-api:0.2.0
+   docker push "fecca81/fact-claro-api:${APP_IMAGE_TAG}"
    ```
 2. Generá los secretos:
    ```bash
@@ -118,6 +120,7 @@ sin `build:`, sin puertos expuestos en `db`/`app`, y sin el seed de dev.
    | `CORS_ORIGINS` | `https://<IP-de-LAN>` (origen del frontend) |
    | `SITE_ADDRESS` | IP de LAN del server, ej. `192.168.1.50` |
    | `DATABASE_SCHEMA` | opcional, default `fact_claro` |
+   | `APP_IMAGE_TAG` | versión de la imagen, ej. `0.2.0` (bump al publicar) |
 
    Con los fixes de seguridad, si falta alguna obligatoria el deploy **falla a propósito**.
 5. **Deploy the stack**.
@@ -147,6 +150,29 @@ primer usuario admin a mano:
    ```bash
    curl -k -X POST https://<IP>/auth/login -H 'Content-Type: application/json' \
      -d '{"username":"admin","password":"TuClave123!"}'
+   ```
+
+## Publicar una versión nueva de la API (release checklist)
+
+El tag de la imagen vive en **un solo lugar**: `APP_IMAGE_TAG` en `deploy/.env`
+(en Portainer, la misma variable en la pestaña Environment). Los dos compose la
+referencian (`${APP_IMAGE_TAG:-0.2.0}`), así que no hay que editar los `.yml`.
+
+1. **Bump** el tag en `deploy/.env` (y reflejalo en `env.prod.example`):
+   ```bash
+   APP_IMAGE_TAG=0.3.0
+   ```
+2. **Build y push** de la imagen desde tu máquina:
+   ```bash
+   export APP_IMAGE_TAG=0.3.0
+   docker build -t "fecca81/fact-claro-api:${APP_IMAGE_TAG}" .
+   docker login
+   docker push "fecca81/fact-claro-api:${APP_IMAGE_TAG}"
+   ```
+3. **En el server** (o re-deploy del stack en Portainer): actualizá `APP_IMAGE_TAG`
+   al mismo valor y levantá:
+   ```bash
+   docker compose pull && docker compose up -d
    ```
 
 ## Restaurar el backup real en vez del seed

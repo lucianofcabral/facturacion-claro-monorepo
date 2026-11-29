@@ -38,7 +38,7 @@ services:
     networks: [internal]
 
   app:
-    image: fecca81/fact-claro-api:0.2.0
+    image: fecca81/fact-claro-api:${APP_IMAGE_TAG:-0.2.0}
     # Sin `ports:`: la API solo sale por rpxy.
     environment:
       APP_ENV: prod
