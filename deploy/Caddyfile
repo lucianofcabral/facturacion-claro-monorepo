@@ -55,9 +55,8 @@
         reverse_proxy app:8000
     }
 
-    # Todo lo demás → frontend (placeholder por ahora).
-    # La caché de estáticos del frontend real se ajusta en Fase 3 (Reflex).
+    # Todo lo demás → frontend Reflex (sirve páginas + websocket de estado en 8001).
     handle {
-        reverse_proxy frontend:80
+        reverse_proxy frontend:8001
     }
 }

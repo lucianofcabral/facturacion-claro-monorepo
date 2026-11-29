@@ -1,0 +1,10 @@
+# Artefactos locales que NO van a la imagen.
+.web
+__pycache__/
+*.py[cod]
+.ruff_cache/
+.states
+uploaded_files/
+assets/external/
+backend.zip
+frontend.zip

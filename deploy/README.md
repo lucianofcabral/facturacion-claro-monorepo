@@ -1,6 +1,6 @@
 # Despliegue de fact-claro — runbook
 
-Stack de 4 contenedores: `db` (Postgres) + `app` (FastAPI) + `frontend` (placeholder)
+Stack de 4 contenedores: `db` (Postgres) + `app` (FastAPI) + `frontend` (Reflex)
 + `rpxy` (Caddy, única puerta de entrada, TLS interno). Ver `docs/deployment-architecture.md`.
 
 ## Estructura
@@ -8,10 +8,10 @@ Stack de 4 contenedores: `db` (Postgres) + `app` (FastAPI) + `frontend` (placeho
 | Archivo | Qué es |
 | --- | --- |
 | `../Dockerfile` | Imagen de la API FastAPI (raíz del repo) |
+| `../frontend/Dockerfile` | Imagen del frontend Reflex |
 | `docker-compose.yml` | Stack de los 4 servicios (dev local) |
 | `docker-compose.prod.yml` | Stack de producción (Portainer) |
 | `Caddyfile` | Reverse proxy (TLS interno + ruteo API/frontend) |
-| `frontend/` | Placeholder; reemplazar por Reflex (Fase 3) |
 | `env.example` | Variables dev; copiar a `.env` |
 | `env.prod.example` | Variables producción; copiar a `.env` o definir en Portainer |
 
@@ -54,11 +54,13 @@ curl -k https://localhost/conceptos -H "Authorization: Bearer <token>"
 
 ## Desplegar en el server (lo hace el ingeniero)
 
-1. **En tu máquina**: compilá y subí la imagen.
+1. **En tu máquina**: compilá y subí las dos imágenes (API y frontend).
    ```bash
-   export APP_IMAGE_TAG=0.2.0   # o el tag que definiste en deploy/.env
+   export APP_IMAGE_TAG=0.2.0 FRONTEND_IMAGE_TAG=0.1.0
    docker build -t "fecca81/fact-claro-api:${APP_IMAGE_TAG}" .
+   docker build -t "fecca81/fact-claro-frontend:${FRONTEND_IMAGE_TAG}" frontend
    docker push "fecca81/fact-claro-api:${APP_IMAGE_TAG}"
+   docker push "fecca81/fact-claro-frontend:${FRONTEND_IMAGE_TAG}"
    ```
 2. **En el server**: copiá la carpeta `deploy/`, creá `deploy/.env` con valores reales
    (`JWT_SECRET` nuevo y `SITE_ADDRESS=<IP de LAN>`).
@@ -75,12 +77,14 @@ sin `build:`, sin puertos expuestos en `db`/`app`, y sin el seed de dev.
 
 ### Preparar en tu máquina
 
-1. Compilá y publicá la imagen con tag nuevo (que el server baje el código actual):
+1. Compilá y publicá las dos imágenes con tag nuevo (API y frontend):
    ```bash
-   export APP_IMAGE_TAG=0.2.0
+   export APP_IMAGE_TAG=0.2.0 FRONTEND_IMAGE_TAG=0.1.0
    docker build -t "fecca81/fact-claro-api:${APP_IMAGE_TAG}" .
+   docker build -t "fecca81/fact-claro-frontend:${FRONTEND_IMAGE_TAG}" frontend
    docker login
    docker push "fecca81/fact-claro-api:${APP_IMAGE_TAG}"
+   docker push "fecca81/fact-claro-frontend:${FRONTEND_IMAGE_TAG}"
    ```
 2. Generá los secretos:
    ```bash
@@ -94,8 +98,7 @@ sin `build:`, sin puertos expuestos en `db`/`app`, y sin el seed de dev.
    ├── deploy/
    │   ├── docker-compose.prod.yml
    │   ├── Caddyfile
-   │   ├── env.prod.example
-   │   └── frontend/
+   │   └── env.prod.example
    └── sql/
        └── create_tables.sql
    ```
@@ -120,7 +123,8 @@ sin `build:`, sin puertos expuestos en `db`/`app`, y sin el seed de dev.
    | `CORS_ORIGINS` | `https://<IP-de-LAN>` (origen del frontend) |
    | `SITE_ADDRESS` | IP de LAN del server, ej. `192.168.1.50` |
    | `DATABASE_SCHEMA` | opcional, default `fact_claro` |
-   | `APP_IMAGE_TAG` | versión de la imagen, ej. `0.2.0` (bump al publicar) |
+   | `APP_IMAGE_TAG` | versión de la imagen API, ej. `0.2.0` (bump al publicar) |
+   | `FRONTEND_IMAGE_TAG` | versión de la imagen frontend, ej. `0.1.0` (bump al publicar) |
 
    Con los fixes de seguridad, si falta alguna obligatoria el deploy **falla a propósito**.
 5. **Deploy the stack**.
@@ -152,25 +156,28 @@ primer usuario admin a mano:
      -d '{"username":"admin","password":"TuClave123!"}'
    ```
 
-## Publicar una versión nueva de la API (release checklist)
+## Publicar una versión nueva (release checklist)
 
-El tag de la imagen vive en **un solo lugar**: `APP_IMAGE_TAG` en `deploy/.env`
-(en Portainer, la misma variable en la pestaña Environment). Los dos compose la
-referencian (`${APP_IMAGE_TAG:-0.2.0}`), así que no hay que editar los `.yml`.
+Los tags viven en **un solo lugar**: `APP_IMAGE_TAG` y `FRONTEND_IMAGE_TAG` en
+`deploy/.env` (en Portainer, las mismas en la pestaña Environment). Los compose
+las referencian, así que no hay que editar los `.yml`.
 
-1. **Bump** el tag en `deploy/.env` (y reflejalo en `env.prod.example`):
+1. **Bump** los tags en `deploy/.env` (y reflejalos en `env.prod.example`):
    ```bash
    APP_IMAGE_TAG=0.3.0
+   FRONTEND_IMAGE_TAG=0.2.0
    ```
-2. **Build y push** de la imagen desde tu máquina:
+2. **Build y push** de ambas imágenes desde tu máquina:
    ```bash
-   export APP_IMAGE_TAG=0.3.0
+   export APP_IMAGE_TAG=0.3.0 FRONTEND_IMAGE_TAG=0.2.0
    docker build -t "fecca81/fact-claro-api:${APP_IMAGE_TAG}" .
+   docker build -t "fecca81/fact-claro-frontend:${FRONTEND_IMAGE_TAG}" frontend
    docker login
    docker push "fecca81/fact-claro-api:${APP_IMAGE_TAG}"
+   docker push "fecca81/fact-claro-frontend:${FRONTEND_IMAGE_TAG}"
    ```
-3. **En el server** (o re-deploy del stack en Portainer): actualizá `APP_IMAGE_TAG`
-   al mismo valor y levantá:
+3. **En el server** (o re-deploy del stack en Portainer): actualizá los tags al
+   mismo valor y levantá:
    ```bash
    docker compose pull && docker compose up -d
    ```

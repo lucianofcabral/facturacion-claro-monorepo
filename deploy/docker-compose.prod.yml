@@ -66,12 +66,14 @@ services:
     networks: [internal]
 
   frontend:
-    # Placeholder: reemplazar por la imagen Reflex cuando exista (Fase 3).
-    image: nginx:alpine
-    volumes:
-      - ./frontend:/usr/share/nginx/html:ro
-    mem_limit: 256m
-    cpus: "0.5"
+    image: fecca81/fact-claro-frontend:${FRONTEND_IMAGE_TAG:-0.1.0}
+    environment:
+      # El backend Reflex (server-side) llama a la API FastAPI por la red interna.
+      API_URL: http://app:8000
+    depends_on:
+      - app
+    mem_limit: 1g
+    cpus: "1.0"
     restart: unless-stopped
     networks: [internal]
 
