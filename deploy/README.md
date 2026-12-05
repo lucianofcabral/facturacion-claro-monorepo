@@ -22,6 +22,17 @@ cp deploy/env.example deploy/.env
 docker compose -f deploy/docker-compose.yml up -d --build
 ```
 
+> ⚠️ **Volumen compartido con `dev.sh`**: el volumen de Postgres de este stack
+> (`fact_claro_pgdata`) es el **mismo** que usa `dev.sh` — el `docker-compose.yml`
+> de la raíz lo declara como `external: fact-claro_fact_claro_pgdata`. El seed
+> (`02_seed_dev.sql`) **solo corre la primera vez que se crea el volumen**. Si el
+> volumen ya existe, el usuario `admin / Admin123!` no va a estar y el login de
+> abajo falla. Para arrancar limpio (borra la data compartida con `dev.sh`):
+>
+> ```bash
+> docker compose -f deploy/docker-compose.yml down -v
+> ```
+
 Esperá a que `db` y `app` queden **healthy** (`docker compose -f deploy/docker-compose.yml ps`),
 después:
 
@@ -51,24 +62,6 @@ curl -k -X POST https://localhost/auth/login \
 # Un catálogo autenticado
 curl -k https://localhost/conceptos -H "Authorization: Bearer <token>"
 ```
-
-## Desplegar en el server (lo hace el ingeniero)
-
-1. **En tu máquina**: compilá y subí las dos imágenes (API y frontend).
-   ```bash
-   export APP_IMAGE_TAG=0.2.0 FRONTEND_IMAGE_TAG=0.1.0
-   docker build -t "fecca81/fact-claro-api:${APP_IMAGE_TAG}" .
-   docker build -t "fecca81/fact-claro-frontend:${FRONTEND_IMAGE_TAG}" frontend
-   docker push "fecca81/fact-claro-api:${APP_IMAGE_TAG}"
-   docker push "fecca81/fact-claro-frontend:${FRONTEND_IMAGE_TAG}"
-   ```
-2. **En el server**: copiá la carpeta `deploy/`, creá `deploy/.env` con valores reales
-   (`JWT_SECRET` nuevo y `SITE_ADDRESS=<IP de LAN>`).
-3. Levantá sin rebuild:
-   ```bash
-   docker compose pull && docker compose up -d
-   ```
-4. Distribuí el root CA de Caddy en las PCs de los usuarios (una sola vez).
 
 ## Desplegar con Portainer (producción)
 
@@ -136,6 +129,10 @@ curl -k https://<IP-del-server>/health
 # → {"status":"ok"}
 ```
 
+Distribuí el root CA de Caddy en las PCs de los usuarios (una sola vez) para que
+entren por `https://<IP>` sin warning en el navegador. El certificado se obtiene
+del contenedor `rpxy` (ver "Probar local").
+
 ### Crear el primer admin (producción no usa seed)
 
 El stack de producción NO monta `seed_dev.sql`, así que la base arranca vacía. Creá el
@@ -158,16 +155,11 @@ primer usuario admin a mano:
 
 ## Publicar una versión nueva (release checklist)
 
-Los tags viven en **un solo lugar**: `APP_IMAGE_TAG` y `FRONTEND_IMAGE_TAG` en
-`deploy/.env` (en Portainer, las mismas en la pestaña Environment). Los compose
-las referencian, así que no hay que editar los `.yml`.
+Los tags viven en **un solo lugar** para producción: las variables `APP_IMAGE_TAG`
+y `FRONTEND_IMAGE_TAG` del stack en Portainer (pestaña Environment). Para dev local
+quedan en `deploy/.env`. Los compose las referencian, así que no hay que editar los `.yml`.
 
-1. **Bump** los tags en `deploy/.env` (y reflejalos en `env.prod.example`):
-   ```bash
-   APP_IMAGE_TAG=0.3.0
-   FRONTEND_IMAGE_TAG=0.2.0
-   ```
-2. **Build y push** de ambas imágenes desde tu máquina:
+1. **Build y push** de ambas imágenes con el tag nuevo, desde tu máquina:
    ```bash
    export APP_IMAGE_TAG=0.3.0 FRONTEND_IMAGE_TAG=0.2.0
    docker build -t "fecca81/fact-claro-api:${APP_IMAGE_TAG}" .
@@ -176,11 +168,9 @@ las referencian, así que no hay que editar los `.yml`.
    docker push "fecca81/fact-claro-api:${APP_IMAGE_TAG}"
    docker push "fecca81/fact-claro-frontend:${FRONTEND_IMAGE_TAG}"
    ```
-3. **En el server** (o re-deploy del stack en Portainer): actualizá los tags al
-   mismo valor y levantá:
-   ```bash
-   docker compose pull && docker compose up -d
-   ```
+2. **En Portainer**: actualizá `APP_IMAGE_TAG` y `FRONTEND_IMAGE_TAG` en la pestaña
+   Environment del stack `fact-claro` al mismo valor y hacé **re-deploy**
+   (Stacks → `fact-claro` → **Update the stack**).
 
 ## Restaurar el backup real en vez del seed
 
@@ -188,12 +178,33 @@ El seed (`02_seed_dev.sql`) solo corre la primera vez que se crea el volumen. Pa
 con datos reales:
 
 ```bash
-# Con el stack levantado
+# Con el stack levantado. -U es el DATABASE_USER de tu .env:
+#   dev  → claro     (env.example)
+#   prod → factclaro (env.prod.example)
 docker compose -f deploy/docker-compose.yml exec -T db psql -U claro -d fact_claro < backup.sql
 ```
 
-o, si querés partir de cero: `docker compose -f deploy/docker-compose.yml down -v` y levantás
-otra vez (corre `create_tables.sql`, sin seed si lo sacaste del mount).
+> ⚠️ `down -v` borra el volumen **compartido** con `dev.sh` (ver "Probar local").
+> Si querés partir de cero: `docker compose -f deploy/docker-compose.yml down -v` y
+> levantás otra vez (corre `create_tables.sql`, sin seed si lo sacaste del mount).
+
+## Aplicar los índices de performance
+
+`sql/create_tables.sql` no incluye todos los índices de las consultas calientes.
+El archivo `sql/add_performance_indexes.sql` los agrega (idempotente, con
+`IF NOT EXISTS`). Correlo **una vez** contra la base ya creada o recién restaurada:
+
+```bash
+# Dev (usuario claro, servicio db del stack)
+docker compose -f deploy/docker-compose.yml exec -T db psql -U claro -d fact_claro < sql/add_performance_indexes.sql
+```
+
+En producción (usuario `factclaro`, contenedor `fact-claro-db-1`) subí el `.sql` al
+server y ejecutá:
+
+```bash
+docker exec -i fact-claro-db-1 psql -U factclaro -d fact_claro < sql/add_performance_indexes.sql
+```
 
 ## Notas
 
