@@ -27,8 +27,10 @@ services:
       # Estos scripts corren SOLO la primera vez que se crea el volumen.
       # 01 = esquema, 02 = seed (dev). En producción, en lugar del seed,
       # restaurá el backup con psql (ver deploy/README.md).
-      - ../sql/create_tables.sql:/docker-entrypoint-initdb.d/01_create_tables.sql:ro
-      - ../sql/seed_dev.sql:/docker-entrypoint-initdb.d/02_seed_dev.sql:ro
+      # Los .sql viven en deploy/sql/ (copias de sql/ para que el stack sea
+      # autocontenido al subirlo a Portainer; mantenelas sincronizadas).
+      - ./sql/create_tables.sql:/docker-entrypoint-initdb.d/01_create_tables.sql:ro
+      - ./sql/seed_dev.sql:/docker-entrypoint-initdb.d/02_seed_dev.sql:ro
     healthcheck:
       test: ["CMD-SHELL", "pg_isready -U ${DATABASE_USER:?DATABASE_USER es obligatorio} -d ${DATABASE_SCHEMA:-fact_claro}"]
       interval: 5s
@@ -108,7 +110,10 @@ services:
     networks: [internal]
 
 volumes:
+  # Nombre canónico explícito: no depende del nombre del stack/proyecto (Portainer
+  # pisa `name:` con el nombre del stack). Así reutiliza el mismo volumen que dev.sh.
   fact_claro_pgdata:
+    name: fact-claro_fact_claro_pgdata
   caddy_data:
   caddy_config:
 

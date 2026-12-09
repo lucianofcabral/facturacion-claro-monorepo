@@ -14,6 +14,8 @@ Stack de 4 contenedores: `db` (Postgres) + `app` (FastAPI) + `frontend` (Reflex)
 | `Caddyfile` | Reverse proxy (TLS interno + ruteo API/frontend) |
 | `env.example` | Variables dev; copiar a `.env` |
 | `env.prod.example` | Variables producción; copiar a `.env` o definir en Portainer |
+| `sql/create_tables.sql` | Esquema (copia autocontenida para el stack; sincronizar con `../sql`) |
+| `sql/seed_dev.sql` | Seed de dev (solo lo monta `docker-compose.yml`) |
 
 ## Probar local (dev)
 
@@ -84,14 +86,13 @@ sin `build:`, sin puertos expuestos en `db`/`app`, y sin el seed de dev.
    openssl rand -hex 24   # DATABASE_PASSWORD
    openssl rand -hex 32   # JWT_SECRET
    ```
-3. Subí al server (o al volumen que vea Portainer) la carpeta `deploy/` **junto a la
-   carpeta `sql/`** (el compose monta `../sql/create_tables.sql`):
+3. Subí al server (o al volumen que vea Portainer) la carpeta `deploy/` **completa**
+   (el compose monta `./sql/create_tables.sql`, que ya viene adentro):
    ```
-   fact-claro/
-   ├── deploy/
-   │   ├── docker-compose.prod.yml
-   │   ├── Caddyfile
-   │   └── env.prod.example
+   deploy/
+   ├── docker-compose.prod.yml
+   ├── Caddyfile
+   ├── env.prod.example
    └── sql/
        └── create_tables.sql
    ```
@@ -99,13 +100,14 @@ sin `build:`, sin puertos expuestos en `db`/`app`, y sin el seed de dev.
 ### Crear el stack en Portainer
 
 1. **Stacks → + Add stack**.
-2. Nombre: `fact-claro`.
+2. Nombre: `fact-claro` (da igual el nombre del stack para la data: el volumen de
+   Postgres tiene `name:` fijo en el compose, así que no cambia con el nombre del stack).
 3. Build method: **Upload** (subís `docker-compose.prod.yml`) o **Web editor** (lo pegás).
-   ⚠️ Los `../sql/create_tables.sql` y `./Caddyfile` se resuelven contra el filesystem
-   del agente Portainer: el directorio del stack debe tener `deploy/` y `sql/` hermanos,
-   como en el árbol de arriba. Si Portainer te complica el path relativo, mové
-   `sql/create_tables.sql` dentro de `deploy/sql/` y cambiá el mount a
-   `./sql/create_tables.sql`.
+   ⚠️ Los mounts `./sql/create_tables.sql` y `./Caddyfile` se resuelven contra el
+   filesystem del agente Portainer: subí la carpeta `deploy/` completa (ya trae
+   `sql/create_tables.sql`). Los archivos `deploy/sql/*.sql` son copias de `sql/*.sql`
+   (fuente de verdad de `dev.sh`); mantenelas sincronizadas cuando cambies el esquema
+   o el seed.
 4. Pestaña **Environment variables**: definí las obligatorias (ver `env.prod.example`):
 
    | Variable | Cómo generarla |
