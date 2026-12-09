@@ -17,7 +17,7 @@ name: fact-claro
 
 services:
   db:
-    image: postgres:16-alpine
+    image: fecca81/fact-claro-db:${DB_IMAGE_TAG:-0.1.0}
     environment:
       POSTGRES_USER: ${DATABASE_USER:?DATABASE_USER es obligatorio (sin default)}
       POSTGRES_PASSWORD: ${DATABASE_PASSWORD:?DATABASE_PASSWORD es obligatorio (sin default)}
@@ -25,10 +25,9 @@ services:
     # Sin `ports:`: la base queda solo en la red interna (no accesible desde el host).
     volumes:
       - fact_claro_pgdata:/var/lib/postgresql/data
-      # Solo el esquema. El seed de dev (02_seed_dev.sql) NO se monta en producción.
-      # El .sql vive en deploy/sql/ (copia de sql/ para que el stack sea autocontenido
-      # al subirlo a Portainer; mantenela sincronizada).
-      - ./sql/create_tables.sql:/docker-entrypoint-initdb.d/01_create_tables.sql:ro
+      # Sin bind-mount de archivos: create_tables.sql va dentro de la imagen
+      # fecca81/fact-claro-db (db.Dockerfile). Así Portainer no falla al resolver
+      # mounts de archivos relativos (Web editor / Upload / Repository).
     healthcheck:
       test: ["CMD-SHELL", "pg_isready -U ${DATABASE_USER:?DATABASE_USER es obligatorio} -d ${DATABASE_SCHEMA:-fact_claro}"]
       interval: 5s
@@ -80,16 +79,17 @@ services:
     networks: [internal]
 
   rpxy:
-    image: caddy:2-alpine
+    image: fecca81/fact-claro-caddy:${CADDY_IMAGE_TAG:-0.1.0}
     environment:
       SITE_ADDRESS: ${SITE_ADDRESS:?SITE_ADDRESS es obligatorio (IP de LAN del server)}
     ports:
       - "80:80"
       - "443:443"
     volumes:
-      - ./Caddyfile:/etc/caddy/Caddyfile:ro
       - caddy_data:/data
       - caddy_config:/config
+      # Sin bind-mount del Caddyfile: va dentro de la imagen fecca81/fact-claro-caddy
+      # (caddy.Dockerfile). {$SITE_ADDRESS} se resuelve igual por environment.
     depends_on:
       - app
       - frontend

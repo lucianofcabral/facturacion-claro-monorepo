@@ -11,10 +11,12 @@ Stack de 4 contenedores: `db` (Postgres) + `app` (FastAPI) + `frontend` (Reflex)
 | `../frontend/Dockerfile` | Imagen del frontend Reflex |
 | `docker-compose.yml` | Stack de los 4 servicios (dev local) |
 | `docker-compose.prod.yml` | Stack de producción (Portainer) |
-| `Caddyfile` | Reverse proxy (TLS interno + ruteo API/frontend) |
+| `Caddyfile` | Reverse proxy (TLS interno + ruteo API/frontend); se hornea en `caddy.Dockerfile` |
+| `caddy.Dockerfile` | Imagen Caddy con el `Caddyfile` adentro (evita bind-mounts en Portainer) |
+| `db.Dockerfile` | Imagen Postgres con `create_tables.sql` adentro (evita bind-mounts en Portainer) |
 | `env.example` | Variables dev; copiar a `.env` |
 | `env.prod.example` | Variables producción; copiar a `.env` o definir en Portainer |
-| `sql/create_tables.sql` | Esquema (copia autocontenida para el stack; sincronizar con `../sql`) |
+| `sql/create_tables.sql` | Esquema (fuente de `db.Dockerfile`; sincronizar con `../sql`) |
 | `sql/seed_dev.sql` | Seed de dev (solo lo monta `docker-compose.yml`) |
 
 ## Probar local (dev)
@@ -72,42 +74,34 @@ sin `build:`, sin puertos expuestos en `db`/`app`, y sin el seed de dev.
 
 ### Preparar en tu máquina
 
-1. Compilá y publicá las dos imágenes con tag nuevo (API y frontend):
+1. Compilá y publicá las cuatro imágenes con tag nuevo (API, frontend, Caddy y DB):
    ```bash
-   export APP_IMAGE_TAG=0.2.0 FRONTEND_IMAGE_TAG=0.1.0
+   export APP_IMAGE_TAG=0.2.0 FRONTEND_IMAGE_TAG=0.1.0 CADDY_IMAGE_TAG=0.1.0 DB_IMAGE_TAG=0.1.0
    docker build -t "fecca81/fact-claro-api:${APP_IMAGE_TAG}" .
    docker build -t "fecca81/fact-claro-frontend:${FRONTEND_IMAGE_TAG}" frontend
+   docker build -f deploy/caddy.Dockerfile -t "fecca81/fact-claro-caddy:${CADDY_IMAGE_TAG}" deploy
+   docker build -f deploy/db.Dockerfile -t "fecca81/fact-claro-db:${DB_IMAGE_TAG}" deploy
    docker login
    docker push "fecca81/fact-claro-api:${APP_IMAGE_TAG}"
    docker push "fecca81/fact-claro-frontend:${FRONTEND_IMAGE_TAG}"
+   docker push "fecca81/fact-claro-caddy:${CADDY_IMAGE_TAG}"
+   docker push "fecca81/fact-claro-db:${DB_IMAGE_TAG}"
    ```
 2. Generá los secretos:
    ```bash
    openssl rand -hex 24   # DATABASE_PASSWORD
    openssl rand -hex 32   # JWT_SECRET
    ```
-3. Subí al server (o al volumen que vea Portainer) la carpeta `deploy/` **completa**
-   (el compose monta `./sql/create_tables.sql`, que ya viene adentro):
-   ```
-   deploy/
-   ├── docker-compose.prod.yml
-   ├── Caddyfile
-   ├── env.prod.example
-   └── sql/
-       └── create_tables.sql
-   ```
+3. En Portainer solo hace falta el `docker-compose.prod.yml`: el `Caddyfile` y el
+   esquema SQL ya van dentro de sus imágenes, así que no hay archivos que subir.
 
 ### Crear el stack en Portainer
 
 1. **Stacks → + Add stack**.
 2. Nombre: `fact-claro` (da igual el nombre del stack para la data: el volumen de
    Postgres tiene `name:` fijo en el compose, así que no cambia con el nombre del stack).
-3. Build method: **Upload** (subís `docker-compose.prod.yml`) o **Web editor** (lo pegás).
-   ⚠️ Los mounts `./sql/create_tables.sql` y `./Caddyfile` se resuelven contra el
-   filesystem del agente Portainer: subí la carpeta `deploy/` completa (ya trae
-   `sql/create_tables.sql`). Los archivos `deploy/sql/*.sql` son copias de `sql/*.sql`
-   (fuente de verdad de `dev.sh`); mantenelas sincronizadas cuando cambies el esquema
-   o el seed.
+3. Build method: **Upload**, **Web editor** o **Repository** — cualquiera sirve, porque
+   el compose no monta archivos (no hay paths relativos que resolver).
 4. Pestaña **Environment variables**: definí las obligatorias (ver `env.prod.example`):
 
    | Variable | Cómo generarla |
@@ -120,6 +114,8 @@ sin `build:`, sin puertos expuestos en `db`/`app`, y sin el seed de dev.
    | `DATABASE_SCHEMA` | opcional, default `fact_claro` |
    | `APP_IMAGE_TAG` | versión de la imagen API, ej. `0.2.0` (bump al publicar) |
    | `FRONTEND_IMAGE_TAG` | versión de la imagen frontend, ej. `0.1.0` (bump al publicar) |
+   | `CADDY_IMAGE_TAG` | versión de la imagen Caddy, ej. `0.1.0` (bump al cambiar el `Caddyfile`) |
+   | `DB_IMAGE_TAG` | versión de la imagen Postgres, ej. `0.1.0` (bump al cambiar el esquema) |
 
    Con los fixes de seguridad, si falta alguna obligatoria el deploy **falla a propósito**.
 5. **Deploy the stack**.
@@ -157,11 +153,13 @@ primer usuario admin a mano:
 
 ## Publicar una versión nueva (release checklist)
 
-Los tags viven en **un solo lugar** para producción: las variables `APP_IMAGE_TAG`
-y `FRONTEND_IMAGE_TAG` del stack en Portainer (pestaña Environment). Para dev local
-quedan en `deploy/.env`. Los compose las referencian, así que no hay que editar los `.yml`.
+Los tags viven en **un solo lugar** para producción: las variables `APP_IMAGE_TAG`,
+`FRONTEND_IMAGE_TAG`, `CADDY_IMAGE_TAG` y `DB_IMAGE_TAG` del stack en Portainer
+(pestaña Environment). Para dev local quedan en `deploy/.env`. Los compose las
+referencian, así que no hay que editar los `.yml`.
 
-1. **Build y push** de ambas imágenes con el tag nuevo, desde tu máquina:
+1. **Build y push** de las imágenes con el tag nuevo, desde tu máquina. `CADDY_IMAGE_TAG`
+   y `DB_IMAGE_TAG` solo se bump-ean cuando cambian `Caddyfile` o `create_tables.sql`:
    ```bash
    export APP_IMAGE_TAG=0.3.0 FRONTEND_IMAGE_TAG=0.2.0
    docker build -t "fecca81/fact-claro-api:${APP_IMAGE_TAG}" .
@@ -170,9 +168,8 @@ quedan en `deploy/.env`. Los compose las referencian, así que no hay que editar
    docker push "fecca81/fact-claro-api:${APP_IMAGE_TAG}"
    docker push "fecca81/fact-claro-frontend:${FRONTEND_IMAGE_TAG}"
    ```
-2. **En Portainer**: actualizá `APP_IMAGE_TAG` y `FRONTEND_IMAGE_TAG` en la pestaña
-   Environment del stack `fact-claro` al mismo valor y hacé **re-deploy**
-   (Stacks → `fact-claro` → **Update the stack**).
+2. **En Portainer**: actualizá los tags en la pestaña Environment del stack `fact-claro`
+   al mismo valor y hacé **re-deploy** (Stacks → `fact-claro` → **Update the stack**).
 
 ## Restaurar el backup real en vez del seed
 
