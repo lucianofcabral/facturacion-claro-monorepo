@@ -1,6 +1,15 @@
 # Reverse proxy de fact-claro.
 # Acceso por IP interna / localhost con TLS generado por la propia Caddy (CA interna).
 
+{
+    # Los navegadores no envían SNI al conectar a una IP literal (solo a dominios).
+    # Sin SNI, Caddy no puede elegir el certificado en el handshake TLS y responde
+    # con el alert `internal_error` (ERR_SSL_PROTOCOL_ERROR en el navegador).
+    # default_sni le dice a Caddy qué ServerName asumir cuando el ClientHello
+    # llega vacío, para que sirva el certificado de la IP configurada.
+    default_sni {$SITE_ADDRESS:localhost}
+}
+
 {$SITE_ADDRESS:localhost} {
     # CA interna: Caddy genera el certificado para la IP/localhost sin depender de
     # Let's Encrypt. Confiar el root CA una vez por máquina cliente (ver README).
