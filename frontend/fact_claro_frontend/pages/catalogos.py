@@ -7,9 +7,9 @@ tienen pantallas reales consumiendo la API.
 import reflex as rx
 
 from ..components.filtros import (
-    buscador_select,
     enum_select,
     multiselect_combo,
+    opciones_select,
     paginacion,
 )
 from ..components.layout import shell
@@ -1375,24 +1375,9 @@ def lineas_dialogo_detalle() -> rx.Component:
     )
 
 
-def lineas_select_cobranza(
-    opciones, value, etiqueta, busqueda, abierto, handlers
-) -> rx.Component:
-    """Buscador de cobranza de los formularios de línea (alta y edición)."""
-    return buscador_select(
-        opciones=opciones,
-        value=value,
-        etiqueta=etiqueta,
-        busqueda=busqueda,
-        abierto=abierto,
-        on_busqueda=handlers[0],
-        on_elegir=handlers[1],
-        on_abierto=handlers[2],
-        icon="wallet",
-        placeholder="Buscar por código o nombre…",
-        texto_vacio="Elegir cobranza…",
-        unidad="cobranzas",
-    )
+def lineas_select_cobranza(opciones, value, on_change) -> rx.Component:
+    """Select de cobranza de los formularios de línea (alta y edición)."""
+    return opciones_select(opciones, value, on_change)
 
 
 def lineas_dialogo_edicion() -> rx.Component:
@@ -1404,16 +1389,9 @@ def lineas_dialogo_edicion() -> rx.Component:
         campo(
             "Cobranza",
             lineas_select_cobranza(
-                LineasState.edit_cobranza_opciones,
+                LineasState.cobranza_opciones_select,
                 LineasState.edit_cobranza,
-                LineasState.edit_cobranza_etiqueta,
-                LineasState.edit_cobranza_busqueda,
-                LineasState.edit_cobranza_combo_abierto,
-                (
-                    LineasState.set_edit_cobranza_busqueda,
-                    LineasState.elegir_edit_cobranza,
-                    LineasState.set_edit_cobranza_combo_abierto,
-                ),
+                LineasState.elegir_edit_cobranza,
             ),
         ),
         campo(
@@ -1460,16 +1438,9 @@ def lineas_dialogo_nuevo() -> rx.Component:
         campo(
             "Cobranza",
             lineas_select_cobranza(
-                LineasState.nuevo_cobranza_opciones,
+                LineasState.cobranza_opciones_select,
                 LineasState.nuevo_cobranza,
-                LineasState.nuevo_cobranza_etiqueta,
-                LineasState.nuevo_cobranza_busqueda,
-                LineasState.nuevo_cobranza_combo_abierto,
-                (
-                    LineasState.set_nuevo_cobranza_busqueda,
-                    LineasState.elegir_nuevo_cobranza,
-                    LineasState.set_nuevo_cobranza_combo_abierto,
-                ),
+                LineasState.elegir_nuevo_cobranza,
             ),
         ),
         campo(

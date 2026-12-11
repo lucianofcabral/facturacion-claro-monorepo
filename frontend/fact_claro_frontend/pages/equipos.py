@@ -10,7 +10,6 @@ gestionan aparte, dentro del diálogo de edición.
 import reflex as rx
 
 from ..components.filtros import (
-    buscador_select,
     enum_select,
     multiselect_combo,
     opciones_select,
@@ -267,22 +266,13 @@ def equipos_dialogo_nuevo() -> rx.Component:
             rx.vstack(
                 rx.vstack(
                     rx.text("Línea", size="2", weight="medium"),
-                    # Buscador con filtro mientras se tipea: muestra nro,
-                    # propietario y cod cobranza de cada línea, y al elegir
+                    # Select de línea (611): el select de Radix funciona dentro
+                    # del diálogo modal, a diferencia del popover. Al elegir
                     # autocompleta la cobranza del equipo (editable abajo).
-                    buscador_select(
-                        opciones=EquiposState.lineas_buscador_opciones,
-                        value=EquiposState.nuevo_linea,
-                        etiqueta=EquiposState.nuevo_linea_etiqueta,
-                        busqueda=EquiposState.nuevo_linea_busqueda,
-                        abierto=EquiposState.nuevo_linea_combo_abierto,
-                        on_busqueda=EquiposState.set_nuevo_linea_busqueda,
-                        on_elegir=EquiposState.elegir_linea_nueva,
-                        on_abierto=EquiposState.set_nuevo_linea_combo_abierto,
-                        icon="phone",
-                        placeholder="Buscar por nro, propietario o cobranza…",
-                        texto_vacio="Elegir línea…",
-                        unidad="líneas",
+                    opciones_select(
+                        EquiposState.lineas_opciones_select,
+                        EquiposState.nuevo_linea,
+                        EquiposState.elegir_linea_nueva,
                     ),
                     spacing="1",
                     width="100%",
@@ -314,19 +304,10 @@ def equipos_dialogo_nuevo() -> rx.Component:
                 ),
                 rx.vstack(
                     rx.text("Cobranza", size="2", weight="medium"),
-                    buscador_select(
-                        opciones=EquiposState.nuevo_cobranza_opciones,
-                        value=EquiposState.nuevo_cobranza,
-                        etiqueta=EquiposState.nuevo_cobranza_etiqueta,
-                        busqueda=EquiposState.nuevo_cobranza_busqueda,
-                        abierto=EquiposState.nuevo_cobranza_combo_abierto,
-                        on_busqueda=EquiposState.set_nuevo_cobranza_busqueda,
-                        on_elegir=EquiposState.elegir_nuevo_cobranza,
-                        on_abierto=EquiposState.set_nuevo_cobranza_combo_abierto,
-                        icon="wallet",
-                        placeholder="Buscar por código o nombre…",
-                        texto_vacio="Elegir cobranza…",
-                        unidad="cobranzas",
+                    opciones_select(
+                        EquiposState.cobranza_opciones_select,
+                        EquiposState.nuevo_cobranza,
+                        EquiposState.elegir_nuevo_cobranza,
                     ),
                     spacing="1",
                     width="100%",
@@ -920,19 +901,10 @@ def equipos_dialogo_edicion() -> rx.Component:
                 ),
                 rx.vstack(
                     rx.text("Cobranza", size="2", weight="medium"),
-                    buscador_select(
-                        opciones=EquiposState.edit_cobranza_opciones,
-                        value=EquiposState.edit_cobranza,
-                        etiqueta=EquiposState.edit_cobranza_etiqueta,
-                        busqueda=EquiposState.edit_cobranza_busqueda,
-                        abierto=EquiposState.edit_cobranza_combo_abierto,
-                        on_busqueda=EquiposState.set_edit_cobranza_busqueda,
-                        on_elegir=EquiposState.elegir_edit_cobranza,
-                        on_abierto=EquiposState.set_edit_cobranza_combo_abierto,
-                        icon="wallet",
-                        placeholder="Buscar por código o nombre…",
-                        texto_vacio="Elegir cobranza…",
-                        unidad="cobranzas",
+                    opciones_select(
+                        EquiposState.cobranza_opciones_select,
+                        EquiposState.edit_cobranza,
+                        EquiposState.elegir_edit_cobranza,
                     ),
                     spacing="1",
                     width="100%",

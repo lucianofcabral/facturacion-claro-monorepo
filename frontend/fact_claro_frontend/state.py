@@ -102,6 +102,12 @@ TIPO_VACIO = "__vacio__"
 # neto + impuestos == bruto.
 IMPUESTOS_PCT_DEFAULT = "37.5"
 
+# Tope de opciones que se renderizan en los combos con buscador. Con el
+# listado completo (ej. 611 líneas), dibujar todas las filas en el popover
+# resultaba lento en el frontend; se muestra un tope y el resto se alcanza
+# tipeando en el buscador.
+LIMITE_OPCIONES_COMBO = 25
+
 TIPO_CONCEPTO_OPCIONES = [
     "Abonos y Servicios Mensuales",
     "Excedentes",
@@ -475,31 +481,28 @@ class BuscadorCobranzaState(rx.State, mixin=True):
     def nuevo_cobranza_opciones(self) -> list[dict]:
         """Opciones del buscador de cobranza del alta, filtradas al tipear."""
         termino = self.nuevo_cobranza_busqueda.strip().lower()
-        if not termino:
-            return self.cobranza_opciones_select
-        return [
-            c for c in self.cobranza_opciones_select if termino in c["label"].lower()
-        ]
+        opciones = self.cobranza_opciones_select
+        if termino:
+            opciones = [c for c in opciones if termino in c["label"].lower()]
+        return opciones[:LIMITE_OPCIONES_COMBO]
 
     @rx.var
     def edit_cobranza_opciones(self) -> list[dict]:
         """Opciones del buscador de cobranza de la edición, filtradas al tipear."""
         termino = self.edit_cobranza_busqueda.strip().lower()
-        if not termino:
-            return self.cobranza_opciones_select
-        return [
-            c for c in self.cobranza_opciones_select if termino in c["label"].lower()
-        ]
+        opciones = self.cobranza_opciones_select
+        if termino:
+            opciones = [c for c in opciones if termino in c["label"].lower()]
+        return opciones[:LIMITE_OPCIONES_COMBO]
 
     @rx.var
     def cobranza_filtro_opciones(self) -> list[dict]:
         """Opciones del combo multi-cobranza, acotadas por la búsqueda interna."""
         termino = self.cobranza_busqueda.strip().lower()
-        if not termino:
-            return self.cobranza_opciones_select
-        return [
-            c for c in self.cobranza_opciones_select if termino in c["label"].lower()
-        ]
+        opciones = self.cobranza_opciones_select
+        if termino:
+            opciones = [c for c in opciones if termino in c["label"].lower()]
+        return opciones[:LIMITE_OPCIONES_COMBO]
 
     @rx.var
     def nuevo_cobranza_etiqueta(self) -> str:
@@ -2733,13 +2736,10 @@ class CicloDetalleState(rx.State):
     def consumos_cobranza_filtro_opciones(self) -> list[dict]:
         """Opciones del combo multi-cobranza, acotadas por su búsqueda interna."""
         termino = self.consumos_cobranza_busqueda.strip().lower()
-        if not termino:
-            return self.consumos_opciones_cobranza
-        return [
-            c
-            for c in self.consumos_opciones_cobranza
-            if termino in c["label"].lower()
-        ]
+        opciones = self.consumos_opciones_cobranza
+        if termino:
+            opciones = [c for c in opciones if termino in c["label"].lower()]
+        return opciones[:LIMITE_OPCIONES_COMBO]
 
     @rx.var
     def consumos_cobranza_filtro_resumen(self) -> str:
@@ -4372,15 +4372,21 @@ class EquiposState(PaginableState, BuscadorCobranzaState, rx.State):
 
     @rx.var
     def lineas_buscador_opciones(self) -> list[dict]:
-        """Opciones del buscador de línea, acotadas por lo que se tipea."""
+        """Opciones del buscador de línea, acotadas por lo que se tipea.
+
+        Siempre devuelve a lo sumo ``LIMITE_OPCIONES_COMBO`` filas: con el
+        listado completo (611 líneas) el popover resultaba lento al dibujar
+        todas las opciones; el resto se alcanza filtrando.
+        """
         termino = self.nuevo_linea_busqueda.strip().lower()
-        if not termino:
-            return self.lineas_opciones_select
-        return [
-            opcion
-            for opcion in self.lineas_opciones_select
-            if termino in opcion["label"].lower()
-        ]
+        opciones = self.lineas_opciones_select
+        if termino:
+            opciones = [
+                opcion
+                for opcion in opciones
+                if termino in opcion["label"].lower()
+            ]
+        return opciones[:LIMITE_OPCIONES_COMBO]
 
     @rx.var
     def nuevo_linea_etiqueta(self) -> str:

@@ -157,6 +157,10 @@ def buscador_select(
         ),
         open=abierto,
         on_open_change=on_abierto,
+        # Dentro de un diálogo (Radix Dialog modal), el Popover modal también
+        # intenta atrapar el foco y choca: el contenido se ve pero no se puede
+        # hacer clic, tipear ni scrollear. modal=False lo desactiva.
+        modal=False,
     )
 
 
@@ -236,6 +240,9 @@ def multiselect_combo(
                 width="320px",
             ),
         ),
+        # Mismo motivo que buscador_select: evita el choque de foco con el
+        # diálogo modal cuando el combo va dentro de un formulario/diálogo.
+        modal=False,
     )
 
 
